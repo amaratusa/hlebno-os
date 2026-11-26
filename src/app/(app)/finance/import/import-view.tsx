@@ -46,7 +46,7 @@ export function ImportView({ accounts }: { accounts: { value: string; label: str
   return (
     <>
       <PageHeader title="Импорт банковской выписки" description="CSV или Excel (.xlsx). Колонки определяются по заголовкам: дата, сумма (или приход/расход), назначение, контрагент, статья. Повторная загрузка того же файла не создаёт дублей." />
-      <Section>
+      <Section padded>
         <div className="grid gap-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
           <div className="space-y-1.5">
             <Label>Счёт</Label>
@@ -64,13 +64,13 @@ export function ImportView({ accounts }: { accounts: { value: string; label: str
       </Section>
 
       {done && (
-        <Section className="mt-4">
+        <Section padded className="mt-4">
           <p className="text-sm">Загружено операций: <b className="num">{done.imported}</b>, пропущено дублей: <b className="num">{done.skipped}</b>. <Link href="/finance" className="underline">Перейти к операциям</Link></p>
         </Section>
       )}
 
       {preview && (
-        <Section
+        <Section padded
           className="mt-4"
           title={`Предпросмотр: ${preview.total} строк`}
           description={`Новых: ${fresh.length}, уже загружено ранее: ${preview.duplicates}, ошибок разбора: ${preview.errors.length}. Операции будут записаны как проведённые.`}

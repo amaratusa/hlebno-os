@@ -21,7 +21,7 @@ export default async function IntegrationsPage() {
       <PageHeader title="Интеграции" description="Статусы честные: подключено только то, что реально работает. Ключи доступа хранятся в переменных окружения сервера, не в базе и не в браузере." />
       <div className="grid gap-4 md:grid-cols-2">
         {INTEGRATIONS.map((i) => (
-          <Section key={i.name} title={<span className="flex items-center gap-2"><Plug className="size-4 text-muted-foreground" />{i.name}</span>} actions={<Pill tone={i.tone}>{i.status}</Pill>}>
+          <Section padded key={i.name} title={<span className="flex items-center gap-2"><Plug className="size-4 text-muted-foreground" />{i.name}</span>} actions={<Pill tone={i.tone}>{i.status}</Pill>}>
             <p className="text-sm">{i.now}</p>
             <p className="mt-2 text-xs text-muted-foreground">Дальше: {i.next}</p>
           </Section>

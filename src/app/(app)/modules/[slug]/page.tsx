@@ -22,10 +22,10 @@ export default async function PlannedModulePage({ params }: { params: Promise<{ 
     <>
       <PageHeader eyebrow={<Pill tone="info"><CalendarClock className="size-3" /> Запланировано · версия {m.release}</Pill>} title={m.title} description="Модуль ещё не реализован. Здесь нет данных и демонстрационных функций." />
       <div className="grid gap-4 md:grid-cols-2">
-        <Section title={<span className="flex items-center gap-2"><ModuleIcon name={m.icon} className="size-4 text-muted-foreground" />Что будет в модуле</span>}>
+        <Section padded title={<span className="flex items-center gap-2"><ModuleIcon name={m.icon} className="size-4 text-muted-foreground" />Что будет в модуле</span>}>
           <p className="text-sm leading-relaxed">{m.scope}</p>
         </Section>
-        <Section title="Что нужно для запуска">
+        <Section padded title="Что нужно для запуска">
           <p className="text-sm leading-relaxed">{m.needs}</p>
           <p className="mt-3 text-xs text-muted-foreground">Порядок и сроки — в <Link href="https://github.com/amaratusa/hlebno-os/blob/main/ROADMAP.md" className="underline">ROADMAP.md</Link>.</p>
         </Section>

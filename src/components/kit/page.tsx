@@ -14,7 +14,7 @@ export function PageHeader({ title, description, actions, eyebrow }: { title: st
   );
 }
 
-export function Section({ title, description, actions, children, className }: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Section({ title, description, actions, children, className, padded }: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; padded?: boolean }) {
   return (
     <section className={cn("rounded-xl border bg-card", className)}>
       {(title || actions) && (
@@ -26,7 +26,7 @@ export function Section({ title, description, actions, children, className }: { 
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div>{children}</div>
+      <div className={cn(padded && "p-4")}>{children}</div>
     </section>
   );
 }
@@ -39,9 +39,9 @@ export function Metric({ label, value, hint, tone, empty }: { label: string; val
         className={cn(
           "num mt-1 truncate text-lg font-semibold tracking-tight",
           empty && "text-sm font-normal text-muted-foreground",
-          tone === "olive" && "text-olive",
-          tone === "warning" && "text-warning",
-          tone === "danger" && "text-destructive",
+          !empty && tone === "olive" && "text-olive",
+          !empty && tone === "warning" && "text-warning",
+          !empty && tone === "danger" && "text-destructive",
         )}
       >
         {empty ? "Нет данных" : value}

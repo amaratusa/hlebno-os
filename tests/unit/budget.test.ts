@@ -7,9 +7,9 @@ const item = (o: Partial<BudgetItemInput>): BudgetItemInput => ({
 });
 
 describe("itemFigures", () => {
-  it("плановая позиция без оплат — не оплачена, факт 0", () => {
+  it("плановая позиция без оплат — не оплачена, факт 0, отклонения нет", () => {
     const f = itemFigures(item({ plannedKop: 300_000_000 }));
-    expect(f).toMatchObject({ planned: 300_000_000, fact: 0, paid: 0, remaining: 300_000_000, paymentStatus: "UNPAID", overBudget: 0 });
+    expect(f).toMatchObject({ planned: 300_000_000, fact: 0, paid: 0, remaining: 300_000_000, paymentStatus: "UNPAID", overBudget: 0, variance: 0 });
   });
   it("неподтверждённые оплаты не считаются оплаченными", () => {
     const f = itemFigures(item({ plannedKop: 1000, payments: [{ amountKop: 400, confirmed: false }] }));

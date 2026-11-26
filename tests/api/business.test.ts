@@ -105,14 +105,17 @@ describe("финансы: согласование и отчёты", () => {
   });
 
   it("отчёт: остаток, P&L, календарь", async () => {
+    // База тестов не очищается между запусками — P&L проверяется по приросту.
+    const url = "/finance/report?from=2026-01-01&to=2026-01-31";
+    const before = await owner.call("GET", url);
     const cats = await owner.call("GET", "/finance-categories");
     const revenue = cats.data.find((c: { group: string }) => c.group === "REVENUE");
     await owner.call("POST", "/transactions", { kind: "INCOME", status: "COMPLETED", amountKop: 200_000, date: "2026-01-25", accountId, categoryId: revenue.id, description: "Выручка", recurrence: "NONE" });
     await owner.call("POST", "/transactions", { kind: "EXPENSE", status: "PLANNED", amountKop: 70_000, date: "2099-01-05", accountId, description: `Аренда ${RUN}`, recurrence: "MONTHLY" });
-    const r = await owner.call("GET", "/finance/report?from=2026-01-01&to=2026-01-31");
+    const r = await owner.call("GET", url);
     expect(r.status).toBe(200);
-    expect(r.data.pnl.revenue).toBe(200_000);
-    expect(r.data.pnl.capex).toBe(50_000);
+    expect(r.data.pnl.revenue - before.data.pnl.revenue).toBe(200_000);
+    expect(r.data.pnl.capex).toBeGreaterThanOrEqual(50_000);
     const bal = r.data.balances.find((b: { id: string }) => b.id === accountId);
     // 1 000 000 начальный − 50 000 оплата печи − 25 000 упаковка + 100 возврат + 200 000 выручка
     expect(bal.balanceKop).toBe(1_000_000 - 50_000 - 25_000 + 100 + 200_000);

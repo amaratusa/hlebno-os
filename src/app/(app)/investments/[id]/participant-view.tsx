@@ -66,7 +66,7 @@ export function ParticipantView({ data, entities, canEdit }: { data: Data; entit
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Section title="Вклады" actions={canEdit && <Button size="sm" variant="outline" onClick={() => edit("Новый вклад", contributionFields, { type: "CASH", purpose: "CHARTER_CAPITAL", status: "PLANNED", date: today }, (x) => api("POST", `/participants/${p.id}/contributions`, x))}><Plus /> Вклад</Button>}>
+        <Section padded title="Вклады" actions={canEdit && <Button size="sm" variant="outline" onClick={() => edit("Новый вклад", contributionFields, { type: "CASH", purpose: "CHARTER_CAPITAL", status: "PLANNED", date: today }, (x) => api("POST", `/participants/${p.id}/contributions`, x))}><Plus /> Вклад</Button>}>
           {p.contributions.length === 0 ? <EmptyState title="Вкладов нет" /> : (
             <ul className="divide-y text-sm">
               {p.contributions.map((c) => (
@@ -84,7 +84,7 @@ export function ParticipantView({ data, entities, canEdit }: { data: Data; entit
           )}
         </Section>
 
-        <Section title="Займы участника ООО" description="Заём — долг ООО перед участником. Не увеличивает долю." actions={canEdit && <Button size="sm" variant="outline" onClick={() => edit("Новый заём", loanFields, { status: "PLANNED", issuedAt: today }, (x) => api("POST", `/participants/${p.id}/loans`, x))}><Plus /> Заём</Button>}>
+        <Section padded title="Займы участника ООО" description="Заём — долг ООО перед участником. Не увеличивает долю." actions={canEdit && <Button size="sm" variant="outline" onClick={() => edit("Новый заём", loanFields, { status: "PLANNED", issuedAt: today }, (x) => api("POST", `/participants/${p.id}/loans`, x))}><Plus /> Заём</Button>}>
           {p.loans.length === 0 ? <EmptyState title="Займов нет" /> : (
             <div className="space-y-3">
               {p.loans.map((l) => {
@@ -122,7 +122,7 @@ export function ParticipantView({ data, entities, canEdit }: { data: Data; entit
           )}
         </Section>
 
-        <Section title="Выплаты участнику" actions={canEdit && <Button size="sm" variant="outline" onClick={() => edit("Новая выплата", payoutFields, { type: "DIVIDEND", status: "PLANNED", date: today }, (x) => api("POST", `/participants/${p.id}/payouts`, x))}><Plus /> Выплата</Button>}>
+        <Section padded title="Выплаты участнику" actions={canEdit && <Button size="sm" variant="outline" onClick={() => edit("Новая выплата", payoutFields, { type: "DIVIDEND", status: "PLANNED", date: today }, (x) => api("POST", `/participants/${p.id}/payouts`, x))}><Plus /> Выплата</Button>}>
           {p.payouts.length === 0 ? <EmptyState title="Выплат нет" /> : (
             <ul className="divide-y text-sm">
               {p.payouts.map((x) => (
@@ -140,11 +140,11 @@ export function ParticipantView({ data, entities, canEdit }: { data: Data; entit
           )}
         </Section>
 
-        <Section title="Документы" description="Договоры займа, решения, расписки.">
+        <Section padded title="Документы" description="Договоры займа, решения, расписки.">
           <Attachments entityType="participant" entityId={p.id} items={data.attachments} canEdit={canEdit} />
         </Section>
       </div>
-      {p.notes && <Section title="Заметки" className="mt-4"><p className="whitespace-pre-wrap text-sm">{p.notes}</p></Section>}
+      {p.notes && <Section padded title="Заметки" className="mt-4"><p className="whitespace-pre-wrap text-sm">{p.notes}</p></Section>}
 
       {form && (
         <EntityFormDialog

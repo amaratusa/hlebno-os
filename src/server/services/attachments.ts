@@ -26,7 +26,7 @@ const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
 };
 
 function uploadDir() {
-  return path.resolve(process.env.UPLOAD_DIR ?? "./storage/uploads");
+  return path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR ?? "./storage/uploads");
 }
 
 function isEntityType(t: string): t is EntityType {
@@ -63,7 +63,7 @@ export async function upload(ctx: AuthCtx, entityType: string, entityId: string,
   const mime = file.type || "application/octet-stream";
   if (!ALLOWED_MIME.has(mime)) throw badRequest("Недопустимый тип файла. Разрешены PDF, изображения, документы Office, CSV");
   const key = `${new Date().toISOString().slice(0, 7)}/${randomUUID()}`;
-  const dest = path.join(uploadDir(), key);
+  const dest = path.join(/*turbopackIgnore: true*/ uploadDir(), key);
   await mkdir(path.dirname(dest), { recursive: true });
   await writeFile(dest, Buffer.from(await file.arrayBuffer()));
   const a = await db.attachment.create({
@@ -78,8 +78,8 @@ export async function download(ctx: AuthCtx, id: string) {
   if (!a || !isEntityType(a.entityType)) throw notFound("Файл не найден");
   assertPerm(ctx, PERMS[a.entityType].view);
   await checkEntity(ctx, a.entityType, a.entityId);
-  const full = path.join(uploadDir(), a.storageKey);
-  if (!full.startsWith(uploadDir())) throw notFound();
+  const full = path.join(/*turbopackIgnore: true*/ uploadDir(), a.storageKey);
+  if (!full.startsWith(uploadDir() + path.sep)) throw notFound();
   const data = await readFile(full).catch(() => null);
   if (!data) throw notFound("Файл отсутствует в хранилище");
   return { attachment: a, data };
@@ -91,7 +91,7 @@ export async function remove(ctx: AuthCtx, id: string) {
   assertPerm(ctx, PERMS[a.entityType].edit);
   await checkEntity(ctx, a.entityType, a.entityId);
   await db.attachment.delete({ where: { id } });
-  await unlink(path.join(uploadDir(), a.storageKey)).catch(() => undefined);
+  await unlink(path.join(/*turbopackIgnore: true*/ uploadDir(), a.storageKey)).catch(() => undefined);
   await audit(ctx, "attachment.deleted", a.entityType, a.entityId, { summary: a.fileName, before: a });
   return { ok: true };
 }

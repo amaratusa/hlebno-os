@@ -43,7 +43,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <Metric label="Плановые платежи" value={formatRub(outflow)} />
         <Metric label="Минимальный прогнозный остаток" value={formatRub(minBal)} tone={minBal < 0 ? "danger" : "default"} hint={gap ? `Кассовый разрыв с ${formatDate(gap.date)}` : overdue ? `Просрочено: ${overdue}` : undefined} />
       </div>
-      <Section>
+      <Section padded>
         {c.entries.length === 0 ? (
           <EmptyState title="Плановых операций нет" description={<>Добавьте операцию со статусом «Запланировано» в разделе <Link className="underline" href="/finance">Операции</Link>.</>} />
         ) : (

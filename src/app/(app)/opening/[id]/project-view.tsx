@@ -113,7 +113,7 @@ export function ProjectView(props: {
         <Metric label="Факт" value={formatRub(s.fact)} hint="по документам и подтверждённым оплатам" />
         <Metric label="Оплачено" value={formatRub(s.paid)} hint={s.paidPercent !== null ? `${s.paidPercent}% плана · подтверждено` : "подтверждённые оплаты"} tone="olive" />
         <Metric label="Остаток к оплате" value={formatRub(s.remaining)} hint={s.unconfirmed ? `ещё ${formatRub(s.unconfirmed)} ждут подтверждения` : undefined} />
-        <Metric label="Отклонение факт − план" value={formatRub(s.variance, { sign: true })} tone={s.variance > 0 ? "danger" : "default"} />
+        <Metric label="Отклонение факт − план" value={formatRub(s.variance, { sign: true })} tone={s.variance > 0 ? "danger" : "default"} hint="по позициям с известным фактом" />
         <Metric label="Лимит бюджета" value={s.limit === null ? "не задан" : formatRub(s.limit)} hint={s.limitLeft !== null ? `свободно ${formatRub(s.limitLeft)}` : undefined} tone={s.limitLeft !== null && s.limitLeft < 0 ? "danger" : "default"} />
       </div>
 

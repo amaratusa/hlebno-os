@@ -36,6 +36,8 @@ export function itemFigures(item: BudgetItemInput): BudgetItemFigures {
   const paid = sumKop(item.payments.filter((p) => p.confirmed).map((p) => p.amountKop));
   const unconfirmed = sumKop(item.payments.filter((p) => !p.confirmed).map((p) => p.amountKop));
   const fact = item.actualCostKop ?? paid;
+  // Отклонение считается только по позициям, где факт уже известен (документ или подтверждённая оплата).
+  const hasFact = item.actualCostKop !== null || paid > 0;
   const due = item.actualCostKop ?? item.plannedKop;
   const cancelled = item.status === "CANCELLED";
   let paymentStatus: PaymentStatus;
@@ -49,7 +51,7 @@ export function itemFigures(item: BudgetItemInput): BudgetItemFigures {
     paid,
     unconfirmed,
     remaining: cancelled ? 0 : Math.max(due - paid, 0),
-    variance: fact - item.plannedKop,
+    variance: hasFact ? fact - item.plannedKop : 0,
     overBudget: Math.max(fact - item.plannedKop, 0),
     paymentStatus,
   };
@@ -92,7 +94,7 @@ export function budgetSummary(items: BudgetItemInput[], limitKop: Kopecks | null
   const active = items.filter((i) => i.status !== "CANCELLED");
   const warnings: BudgetWarning[] = [];
   const cats = new Map<string, CategorySummary>();
-  let planned = 0, fact = 0, paid = 0, remaining = 0, unconfirmed = 0;
+  let planned = 0, fact = 0, paid = 0, remaining = 0, unconfirmed = 0, variance = 0;
 
   for (const item of active) {
     const f = itemFigures(item);
@@ -101,6 +103,7 @@ export function budgetSummary(items: BudgetItemInput[], limitKop: Kopecks | null
     paid += f.paid;
     remaining += f.remaining;
     unconfirmed += f.unconfirmed;
+    variance += f.variance;
     if (f.overBudget > 0) warnings.push({ type: "ITEM_OVER_PLAN", itemId: item.id, name: item.name, amount: f.overBudget });
     const due = item.actualCostKop ?? item.plannedKop;
     if (f.paid > due) warnings.push({ type: "PAID_OVER_DUE", itemId: item.id, name: item.name, amount: f.paid - due });
@@ -110,7 +113,7 @@ export function budgetSummary(items: BudgetItemInput[], limitKop: Kopecks | null
     c.planned += f.planned;
     c.fact += f.fact;
     c.paid += f.paid;
-    c.variance = c.fact - c.planned;
+    c.variance += f.variance;
     c.itemCount += 1;
     cats.set(item.categoryId, c);
   }
@@ -126,7 +129,7 @@ export function budgetSummary(items: BudgetItemInput[], limitKop: Kopecks | null
 
   return {
     planned, fact, paid, remaining, unconfirmed,
-    variance: fact - planned,
+    variance,
     limit: limitKop,
     limitLeft: limitKop === null ? null : limitKop - planned,
     paidPercent: planned > 0 ? Math.round((paid / planned) * 1000) / 10 : null,

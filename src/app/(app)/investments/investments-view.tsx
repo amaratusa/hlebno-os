@@ -78,7 +78,7 @@ export function InvestmentsView({ data, entities, canEdit }: { data: Data; entit
       </Section>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-5">
-        <Section title="История операций" className="lg:col-span-3">
+        <Section padded title="История операций" className="lg:col-span-3">
           {data.history.length === 0 ? (
             <EmptyState title="Операций нет" />
           ) : (
@@ -97,7 +97,7 @@ export function InvestmentsView({ data, entities, canEdit }: { data: Data; entit
             </ul>
           )}
         </Section>
-        <Section title="Сценарный калькулятор" description="Расчёт «что если». Ничего не сохраняет и не создаёт выплат." className="lg:col-span-2">
+        <Section padded title="Сценарный калькулятор" description="Расчёт «что если». Ничего не сохраняет и не создаёт выплат." className="lg:col-span-2">
           <Scenario participants={data.participants.map((p) => ({ id: p.id, name: p.displayName, shareBp: p.shareBp }))} />
         </Section>
       </div>

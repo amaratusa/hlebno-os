@@ -60,7 +60,7 @@ export function SupplierView({ data, canEdit }: { data: Data; canEdit: boolean }
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-3">
-        <Section title="Реквизиты и условия">
+        <Section padded title="Реквизиты и условия">
           <dl className="space-y-2 text-sm">
             {(s.phone || s.email) && (
               <div className="flex flex-wrap gap-3">
@@ -74,7 +74,7 @@ export function SupplierView({ data, canEdit }: { data: Data; canEdit: boolean }
             {info.every(([, v]) => !v) && !s.assortment && !s.phone && !s.email && <p className="text-muted-foreground">Реквизиты не заполнены.</p>}
           </dl>
         </Section>
-        <Section title="Контакты" actions={canEdit && <Button size="sm" variant="outline" onClick={() => setForm({ title: "Новый контакт", fields: contactFields, initial: {}, submit: (p) => api("POST", `/suppliers/${s.id}/contacts`, p) })}><Plus /> Контакт</Button>}>
+        <Section padded title="Контакты" actions={canEdit && <Button size="sm" variant="outline" onClick={() => setForm({ title: "Новый контакт", fields: contactFields, initial: {}, submit: (p) => api("POST", `/suppliers/${s.id}/contacts`, p) })}><Plus /> Контакт</Button>}>
           {s.contacts.length === 0 ? <EmptyState title="Контактов нет" /> : (
             <ul className="divide-y text-sm">
               {s.contacts.map((c) => (
@@ -86,12 +86,12 @@ export function SupplierView({ data, canEdit }: { data: Data; canEdit: boolean }
             </ul>
           )}
         </Section>
-        <Section title="Документы" description="Договоры, прайсы, сертификаты.">
+        <Section padded title="Документы" description="Договоры, прайсы, сертификаты.">
           <Attachments entityType="supplier" entityId={s.id} items={data.attachments} canEdit={canEdit} />
         </Section>
       </div>
 
-      <Section title="Прайс" className="mt-4" actions={canEdit && <Button size="sm" variant="outline" onClick={() => setForm({ title: "Новая цена", fields: priceFields, initial: { validFrom: todayMsk() }, submit: (p) => api("POST", `/suppliers/${s.id}/prices`, p) })}><Plus /> Цена</Button>}>
+      <Section padded title="Прайс" className="mt-4" actions={canEdit && <Button size="sm" variant="outline" onClick={() => setForm({ title: "Новая цена", fields: priceFields, initial: { validFrom: todayMsk() }, submit: (p) => api("POST", `/suppliers/${s.id}/prices`, p) })}><Plus /> Цена</Button>}>
         {s.prices.length === 0 ? <EmptyState title="Цен нет" description="Добавьте цены, чтобы сравнивать поставщиков." /> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[480px] text-sm">
@@ -113,7 +113,7 @@ export function SupplierView({ data, canEdit }: { data: Data; canEdit: boolean }
       </Section>
 
       {data.debtKop != null && (
-        <Section title="История закупок и платежей" className="mt-4">
+        <Section padded title="История закупок и платежей" className="mt-4">
           {purchases.length === 0 ? <EmptyState title="Закупок нет" description="Свяжите позиции сметы или расходы с этим поставщиком." /> : (
             <ul className="divide-y text-sm">
               {purchases.map((p) => (

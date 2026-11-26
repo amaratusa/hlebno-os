@@ -66,7 +66,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <Section title="Отчёт о прибылях и убытках" className="lg:col-span-3">
+        <Section padded title="Отчёт о прибылях и убытках" className="lg:col-span-3">
           {!p.hasData ? (
             <EmptyState title="Нет данных за период" description="P&L появится после проведённых операций с категориями." />
           ) : (
@@ -93,7 +93,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           )}
         </Section>
         <div className="space-y-4 lg:col-span-2">
-          <Section title="Остатки по счетам">
+          <Section padded title="Остатки по счетам">
             {r.balances.length === 0 ? (
               <EmptyState title="Нет счетов" />
             ) : (
@@ -104,13 +104,13 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
               </ul>
             )}
           </Section>
-          <Section title="Точка безубыточности" description="Сценарный расчёт, ничего не сохраняет.">
+          <Section padded title="Точка безубыточности" description="Сценарный расчёт, ничего не сохраняет.">
             <BreakEven fixedDefaultKop={p.hasData ? p.opex + p.payroll : 0} marginDefault={p.revenue > 0 ? Math.round(((p.revenue - p.cogs) / p.revenue) * 1000) / 10 : null} />
           </Section>
         </div>
       </div>
 
-      <Section title="Движение денежных средств по месяцам" className="mt-4">
+      <Section padded title="Движение денежных средств по месяцам" className="mt-4">
         {r.cashFlow.every((c) => c.inflow === 0 && c.outflow === 0) ? (
           <EmptyState title="Нет данных" description="Нет проведённых поступлений и платежей за период." />
         ) : (

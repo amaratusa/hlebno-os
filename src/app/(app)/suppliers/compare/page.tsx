@@ -17,7 +17,7 @@ export default async function ComparePage() {
     <>
       <Link href="/suppliers" className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" /> Поставщики</Link>
       <PageHeader title="Сравнение цен поставщиков" description="Последняя цена каждого поставщика по позиции. Позиции сопоставляются по названию и единице измерения." />
-      <Section>
+      <Section padded>
         {groups.length === 0 ? (
           <EmptyState icon={<Scale />} title="Нет цен для сравнения" description="Добавьте цены в карточках поставщиков." />
         ) : (

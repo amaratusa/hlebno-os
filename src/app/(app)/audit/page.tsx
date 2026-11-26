@@ -25,7 +25,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <PageHeader title="Журнал действий" description="Кто, что и когда изменил. Записи не редактируются и не удаляются из интерфейса." />
-      <Section actions={<AuditFilters entityTypes={ENTITY_LABELS} entityType={sp.entityType ?? ""} action={sp.action ?? ""} />}>
+      <Section padded actions={<AuditFilters entityTypes={ENTITY_LABELS} entityType={sp.entityType ?? ""} action={sp.action ?? ""} />}>
         {rows.length === 0 ? (
           <EmptyState title="Записей нет" />
         ) : (

@@ -62,7 +62,7 @@ export function ProfileView({ user, privileged, sessions }: {
         <div className="mb-4 rounded-xl border border-warning/40 bg-warning-soft p-3 text-sm dark:bg-warning/10">Пароль задан администратором — смените его на собственный.</div>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Section title="Смена пароля" description="Не короче 10 символов, буквы и цифры.">
+        <Section padded title="Смена пароля" description="Не короче 10 символов, буквы и цифры.">
           <form onSubmit={changePassword} className="space-y-3">
             <div className="space-y-1.5"><Label htmlFor="pw-cur">Текущий пароль</Label><Input id="pw-cur" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required /></div>
             <div className="grid grid-cols-2 gap-3">
@@ -73,7 +73,7 @@ export function ProfileView({ user, privileged, sessions }: {
           </form>
         </Section>
 
-        <Section
+        <Section padded
           title="Двухфакторная защита"
           description="Код из приложения-аутентификатора (Яндекс Ключ, Google Authenticator и др.)."
           actions={user.totpEnabled ? <Pill tone="olive"><ShieldCheck className="size-3" /> Включена</Pill> : <Pill tone={privileged ? "warning" : "neutral"}><ShieldAlert className="size-3" /> Выключена</Pill>}
@@ -110,7 +110,7 @@ export function ProfileView({ user, privileged, sessions }: {
           )}
         </Section>
 
-        <Section title="Активные сессии" description="Сессия истекает через 7 дней или после 24 часов бездействия." className="lg:col-span-2">
+        <Section padded title="Активные сессии" description="Сессия истекает через 7 дней или после 24 часов бездействия." className="lg:col-span-2">
           <ul className="divide-y text-sm">
             {sessions.map((s) => (
               <li key={s.id} className="flex items-center gap-3 py-2">

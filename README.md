@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ХЛЕБНО OS
 
-## Getting Started
+Внутренняя система управления пекарней ХЛЕБНО: открытие точки, финансы, инвестиции и собственники, поставщики. Управленческий учёт в рублях, интерфейс на русском, светлая и тёмная темы, работает на десктопе и телефоне (PWA).
 
-First, run the development server:
+> Статус: **MVP 0.1** (версия 1.0 дорожной карты). Модули вне MVP показаны в навигации как «Запланировано» — без демонстрационных данных и имитации функций. См. [ROADMAP.md](ROADMAP.md).
+
+## Что работает
+
+| Модуль | Возможности |
+|---|---|
+| Вход и безопасность | Email + пароль (bcrypt), серверные сессии в httpOnly-cookie, блокировка после 5 ошибок, 2FA (TOTP, QR-код), смена пароля, список и завершение сессий |
+| Роли и права | 11 ролей из ТЗ, матрица разрешений, индивидуальные «разрешить/запретить», доступ по юрлицам, проверка на сервере в каждом сервисе, защита от эскалации прав |
+| Главная | Показатели только из сохранённых данных («Нет данных», если их нет), периоды, настройка виджетов, проекты открытия, платежи, задачи, поставки |
+| Открытие бизнеса | Проекты, смета по 15 категориям, план-факт, оплаты с подтверждением (неподтверждённые не считаются оплатой), лимит бюджета и предупреждения о превышениях, чек-листы и задачи, документы и фото, экспорт сметы в Excel/PDF |
+| Финансы | Счета и кассы с остатками, операции (поступление/расход/перевод), регулярные платежи, заявки на расход и согласование, P&L, движение денег по месяцам, платёжный календарь с прогнозом кассового разрыва, точка безубыточности, импорт выписки CSV/XLSX без дублей, экспорт в Excel/PDF |
+| Инвестиции и собственники | Участники ООО, доли (не предполагаются — «не определена», пока не внесены), вклады в УК и имущество, займы участников отдельно от вкладов, погашения, выплаты, история, сценарный калькулятор (окупаемость, распределение по долям — без проведения выплат) |
+| Поставщики | Карточки с реквизитами и условиями, контакты, прайсы, сравнение цен, документы, история закупок и задолженность (по связанным позициям сметы и расходам) |
+| Сервис | Глобальный поиск (⌘K), уведомления из данных, переключатель точки, горячие клавиши, журнал действий, статусы интеграций, REST API + OpenAPI |
+
+Стартовые данные (seed): юрлицо «ООО (наименование уточняется)», точка в Санкт-Петербурге, проект «Открытие пекарни в Санкт-Петербурге» с позицией «Покупка готового бизнеса» — 3 000 000 ₽, **план, не оплачено**, чек-лист из 8 задач без дат и ответственных, справочники категорий. Других цифр, людей и долей сид не создаёт.
+
+## Стек
+
+Next.js 16 (App Router, TypeScript) · Tailwind CSS 4 · shadcn/ui (Radix) · Lucide · Recharts · Prisma 7 + PostgreSQL · Zod · Vitest · exceljs, pdfkit · Docker. Подробно — [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Быстрый старт (локально)
+
+Нужны Node.js 22+, PostgreSQL 15+ (или Docker).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env            # заполните DATABASE_URL, SESSION_SECRET, SEED_ADMIN_*
+npm install                     # postinstall выполнит prisma generate
+npx prisma migrate deploy       # создать таблицы
+npm run db:seed                 # справочники, проект, первый пользователь из SEED_ADMIN_*
+npm run dev                     # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Первый вход — `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`. После входа включите 2FA в «Настройки → Профиль и безопасность».
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Docker Compose
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+cp .env.example .env            # обязательно POSTGRES_PASSWORD, SESSION_SECRET
+docker compose up -d --build
+docker compose exec app npx prisma migrate deploy
+docker compose exec app npx tsx prisma/seed.ts   # или задайте SEED_* и выполните один раз
+```
 
-## Learn More
+Приложение слушает `127.0.0.1:3000`. Для доступа извне нужен обратный прокси с HTTPS (см. [SECURITY.md](SECURITY.md)).
 
-To learn more about Next.js, take a look at the following resources:
+## Команды
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Команда | Назначение |
+|---|---|
+| `npm run dev` | Разработка |
+| `npm run typecheck` | Проверка типов |
+| `npm run lint` | ESLint |
+| `npm run test` | Все тесты (unit + API) |
+| `npm run test:unit` | Расчёты, деньги, импорт, TOTP, шифрование, RBAC |
+| `npm run test:api` | API-сценарии на отдельной базе `TEST_DATABASE_URL` |
+| `npm run build` | Production-сборка (standalone) |
+| `npm run check` | typecheck + lint + test + build |
+| `scripts/backup.sh` | Дамп БД и архив файлов |
+| `scripts/restore.sh` | Восстановление дампа (с подтверждением) |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Документация
 
-## Deploy on Vercel
+- [ARCHITECTURE.md](ARCHITECTURE.md) — устройство приложения, слои, API
+- [DATABASE.md](DATABASE.md) — модель данных, деньги, миграции, резервные копии
+- [DESIGN.md](DESIGN.md) — дизайн-система, палитра, компоненты
+- [SECURITY.md](SECURITY.md) — аутентификация, права, защита данных, эксплуатация
+- [INTEGRATIONS.md](INTEGRATIONS.md) — банк, касса, 1С, сайт, Telegram
+- [ROADMAP.md](ROADMAP.md) — версии 1.0–4.0
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Важно
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Это управленческий учёт. Он не заменяет бухгалтерский и налоговый учёт ООО.
+- Суммы хранятся в целых копейках, без плавающей точки.
+- Секреты — только в переменных окружения. В репозитории есть лишь `.env.example`.

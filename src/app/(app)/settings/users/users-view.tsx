@@ -50,7 +50,7 @@ export function UsersView({ users, entities, permissions, rolePermissions, me }:
           ]}
         />
       </Section>
-      <Section title="Матрица ролей" description="Базовые разрешения каждой роли." className="mt-4">
+      <Section padded title="Матрица ролей" description="Базовые разрешения каждой роли." className="mt-4">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-xs">
             <thead><tr className="border-b"><th className="py-2 text-left font-normal text-muted-foreground">Разрешение</th>{ROLES.map((r) => <th key={r} className="px-1 font-normal text-muted-foreground">{ROLE_LABELS[r]}</th>)}</tr></thead>

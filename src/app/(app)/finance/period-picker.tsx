@@ -17,10 +17,10 @@ export function PeriodPicker({ from, to }: { from: string; to: string }) {
     router.push(`?${p.toString()}`);
   }
   return (
-    <div className="flex items-center gap-1.5">
-      <Input type="date" value={f} onChange={(e) => setF(e.target.value)} className="h-8 w-[140px]" aria-label="С даты" />
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Input type="date" value={f} onChange={(e) => setF(e.target.value)} className="h-8 w-[136px]" aria-label="С даты" />
       <span className="text-muted-foreground">—</span>
-      <Input type="date" value={t} onChange={(e) => setT(e.target.value)} className="h-8 w-[140px]" aria-label="По дату" />
+      <Input type="date" value={t} onChange={(e) => setT(e.target.value)} className="h-8 w-[136px]" aria-label="По дату" />
       <Button size="sm" variant="outline" onClick={apply}>Показать</Button>
     </div>
   );
