@@ -1,6 +1,8 @@
 import { db } from "../../db";
 import { assertPerm, can, type AuthCtx } from "../../auth/context";
-import { badRequest, conflict } from "../../errors";
+import { badRequest, conflict, forbidden, notFound } from "../../errors";
+import { audit } from "../../audit";
+import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
 import { accrual, shiftMinutes } from "@/lib/calc/payroll";
 import { parseDateOnly } from "@/lib/dates";
@@ -97,3 +99,14 @@ export const financeBudgetDef: ResourceDef = {
   view: ["finance.view"], edit: "finance.edit", entityScoped: true, orderBy: [{ month: "desc" }],
   include: { category: { select: { id: true, name: true, kind: true } } },
 };
+
+/** Исполнитель отмечает статус своей задачи (достаточно права tasks.view). */
+export async function setTaskStatus(ctx: AuthCtx, id: string, status: "TODO" | "IN_PROGRESS" | "BLOCKED" | "DONE") {
+  assertPerm(ctx, "tasks.view");
+  const t = await db.workTask.findUnique({ where: { id } });
+  if (!t) throw notFound("Задача не найдена");
+  if (!can(ctx, "tasks.edit") && t.assigneeId !== ctx.user.id) throw forbidden("Это не ваша задача");
+  const upd = await db.workTask.update({ where: { id }, data: { status, completedAt: status === "DONE" ? new Date() : null } });
+  await audit(ctx, "work-tasks.status", "work-tasks", id, { summary: `${t.title}: ${t.status} → ${status}` });
+  return serialize(upd);
+}

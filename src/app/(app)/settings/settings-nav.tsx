@@ -10,6 +10,7 @@ export function SettingsNav({ users, company }: { users: boolean; company: boole
     { href: "/settings", label: "Профиль и безопасность", show: true },
     { href: "/settings/users", label: "Пользователи и роли", show: users },
     { href: "/settings/company", label: "Компания и точки", show: company },
+    { href: "/settings/system", label: "Система", show: company },
   ].filter((t) => t.show);
   return (
     <nav className="-mx-3 mb-5 flex gap-1 overflow-x-auto border-b px-3 sm:-mx-6 sm:px-6" aria-label="Разделы настроек">

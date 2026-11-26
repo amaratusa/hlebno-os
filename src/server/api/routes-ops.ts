@@ -143,6 +143,7 @@ export const opsRoutes: RouteDef[] = [
     return ppl.timesheet(ctx, { from: q.from ?? addDays(todayMsk(), -29), to: q.to ?? todayMsk() });
   } }),
   ...crud(ppl.documentDef, "Documents"),
+  r({ method: "POST", path: "/work-tasks/:id/status", tag: "Tasks", summary: "Статус своей задачи", body: z.object({ status: z.enum(["TODO", "IN_PROGRESS", "BLOCKED", "DONE"]) }), handler: ({ ctx, params, body }) => ppl.setTaskStatus(ctx, params.id, body.status) }),
   ...crud(ppl.workTaskDef, "Tasks"),
 
   // ── Бюджеты и баланс ──
