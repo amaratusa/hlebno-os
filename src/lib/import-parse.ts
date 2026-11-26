@@ -64,7 +64,7 @@ const SYNONYMS: Record<string, string[]> = {
   type: ["тип", "вид операции", "type"],
 };
 
-function norm(s: Cell): string {
+export function norm(s: Cell): string {
   return String(s ?? "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
 }
 
@@ -103,7 +103,7 @@ function isValid(s: string) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-function amountCell(v: Cell): Kopecks | null {
+export function amountCell(v: Cell): Kopecks | null {
   if (v === null || v === undefined || v === "") return null;
   if (typeof v === "number") return Math.round(v * 100);
   return parseRubles(String(v).replace(/[^\d,.\-\s\u00a0]/g, ""));

@@ -1,6 +1,7 @@
 import { z, ZodError, type ZodType } from "zod";
 import { AppError, forbidden } from "../errors";
-import { ctxFromRequest, type AuthCtx } from "../auth/context";
+import { clientIp, ctxFromRequest, type AuthCtx } from "../auth/context";
+import { hit, LIMITS } from "../rate-limit";
 
 export type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
@@ -28,6 +29,8 @@ export interface RouteDef<B = unknown> {
   multipart?: boolean;
   /** Ответ 201 Created. */
   created?: boolean;
+  /** Дополнительный лимит частоты (по IP) для чувствительных маршрутов. */
+  limit?: keyof typeof LIMITS;
   handler: (args: HandlerArgs<B>) => Promise<unknown>;
 }
 
@@ -104,6 +107,14 @@ export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
       }
       if (!found) return json({ error: { code: pathMatched ? "method_not_allowed" : "not_found", message: pathMatched ? "Метод не поддерживается" : "Маршрут не найден" } }, pathMatched ? 405 : 404);
       const { route, params } = found;
+      const ip = clientIp(req) ?? "unknown";
+      const wait = hit(`api:${ip}`, LIMITS.api) ?? (route.limit ? hit(`${route.limit}:${ip}`, LIMITS[route.limit]) : null);
+      if (wait !== null) {
+        return new Response(JSON.stringify({ error: { code: "rate_limited", message: `Слишком много запросов. Повторите через ${wait} с` } }), {
+          status: 429,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Retry-After": String(wait) },
+        });
+      }
       if (method !== "GET") checkOrigin(req);
       let ctx: AuthCtx | null = null;
       if (route.auth !== false) {

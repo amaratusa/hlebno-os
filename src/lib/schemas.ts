@@ -6,13 +6,13 @@ const MAX_KOP = 1_000_000_000_000_00; // 1 трлн ₽
 export const kop = z.number().int("Сумма должна быть в копейках").min(0, "Сумма не может быть отрицательной").max(MAX_KOP);
 export const kopPositive = kop.min(1, "Сумма должна быть больше нуля");
 export const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Дата в формате ГГГГ-ММ-ДД");
-const text = (max = 500) => z.string().trim().max(max);
-const reqText = (max = 200) => z.string().trim().min(1, "Обязательное поле").max(max);
-const optText = (max = 2000) => text(max).nullish().transform((v) => (v ? v : null));
-const optId = z.string().max(40).nullish().transform((v) => (v ? v : null));
-const optDate = dateOnly.nullish().or(z.literal("")).transform((v) => (v ? v : null));
-const optKop = kop.nullish().transform((v) => (v === undefined ? null : v));
-const inn = z.string().trim().regex(/^(\d{10}|\d{12})$/, "ИНН — 10 или 12 цифр").nullish().or(z.literal("")).transform((v) => (v ? v : null));
+export const text = (max = 500) => z.string().trim().max(max);
+export const reqText = (max = 200) => z.string().trim().min(1, "Обязательное поле").max(max);
+export const optText = (max = 2000) => text(max).nullish().transform((v) => (v ? v : null));
+export const optId = z.string().max(40).nullish().transform((v) => (v ? v : null));
+export const optDate = dateOnly.nullish().or(z.literal("")).transform((v) => (v ? v : null));
+export const optKop = kop.nullish().transform((v) => (v === undefined ? null : v));
+export const inn = z.string().trim().regex(/^(\d{10}|\d{12})$/, "ИНН — 10 или 12 цифр").nullish().or(z.literal("")).transform((v) => (v ? v : null));
 
 export const roleEnum = z.enum(["OWNER", "CEO", "ADMIN", "FINANCE_MANAGER", "ACCOUNTANT", "OUTLET_MANAGER", "TECHNOLOGIST", "BAKER", "STOREKEEPER", "SELLER", "COURIER"]);
 

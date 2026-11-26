@@ -54,6 +54,12 @@ const FINANCE_CATEGORIES: [string, TxKind, CategoryGroup][] = [
   ["Выплаты участникам", "EXPENSE", "FINANCING_OUT"],
 ];
 
+/** Категории ассортимента из ТЗ §10 (справочник, без товаров и цен). */
+const PRODUCT_CATEGORIES = [
+  "Ремесленный хлеб", "Выпечка", "Пироги", "Киши", "Кулинария", "Сэндвичи", "Кондитерские изделия",
+  "Сыры", "Молочная продукция", "Рыба", "Мясная гастрономия", "Напитки", "Подарочные наборы",
+];
+
 const START_CHECKLIST: [string, string][] = [
   ["Юридическое", "Зарегистрировать ООО"],
   ["Юридическое", "Определить участников ООО и доли"],
@@ -71,6 +77,10 @@ async function main() {
   }
   for (const [name, kind, group] of FINANCE_CATEGORIES) {
     await db.financeCategory.upsert({ where: { name_kind: { name, kind } }, update: {}, create: { name, kind, group, isSystem: true } });
+  }
+
+  for (const [i, name] of PRODUCT_CATEGORIES.entries()) {
+    await db.productCategory.upsert({ where: { name }, update: {}, create: { name, sortOrder: i } });
   }
 
   let entity = await db.legalEntity.findFirst({ orderBy: { createdAt: "asc" } });

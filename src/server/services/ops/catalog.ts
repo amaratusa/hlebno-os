@@ -1,0 +1,89 @@
+import { db } from "../../db";
+import { assertPerm, can, type AuthCtx } from "../../auth/context";
+import { conflict } from "../../errors";
+import { serialize } from "../common";
+import type { ResourceDef } from "../resource";
+import { costOf, recipeInclude } from "./recipes";
+import { marginBp, markupBp } from "@/lib/calc/recipe";
+import { productCategorySchema, productSchema } from "@/lib/schemas-ops";
+
+export const productCategoryDef: ResourceDef = {
+  key: "product-categories", model: "productCategory", label: "Категория", titleField: "name", schema: productCategorySchema,
+  view: ["assortment.view", "sales.view", "orders.view"], edit: "assortment.edit", orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  include: { _count: { select: { products: true } } },
+  beforeDelete: async (_c, row) => {
+    if (await db.product.count({ where: { categoryId: row.id as string } })) throw conflict("В категории есть товары");
+  },
+};
+
+export const productDef: ResourceDef = {
+  key: "products", model: "product", label: "Товар", titleField: "name", schema: productSchema,
+  view: ["assortment.view", "sales.view", "orders.view"], edit: "assortment.edit",
+  include: { category: { select: { id: true, name: true } }, supplier: { select: { id: true, name: true } } }, orderBy: { name: "asc" },
+  prepare: async (_ctx, data) => {
+    // Доступность по точкам: только существующие точки.
+    const ids = (data.outletIds as string[]) ?? [];
+    if (ids.length) data.outletIds = (await db.outlet.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((o) => o.id);
+    return data;
+  },
+  beforeDelete: async (_c, row) => {
+    const id = row.id as string;
+    const [s, o, r] = await Promise.all([db.saleLine.count({ where: { productId: id } }), db.orderLine.count({ where: { productId: id } }), db.recipe.count({ where: { productId: id } })]);
+    if (s || o || r) throw conflict("Товар используется в продажах, заказах или техкартах — снимите признак «активен»");
+  },
+};
+
+/** Ассортимент с расчётной себестоимостью по активной техкарте и маржинальностью. */
+export async function listProducts(ctx: AuthCtx) {
+  assertPerm(ctx, "assortment.view");
+  const [products, recipes] = await Promise.all([
+    db.product.findMany({ include: { category: { select: { id: true, name: true } }, supplier: { select: { id: true, name: true } }, stockItem: { select: { id: true } } }, orderBy: { name: "asc" } }),
+    db.recipe.findMany({ where: { status: "ACTIVE", productId: { not: null } }, include: recipeInclude }),
+  ]);
+  const byProduct = new Map(recipes.map((r) => [r.productId!, r]));
+  const showRecipeCost = can(ctx, "recipes.view") || can(ctx, "assortment.edit");
+  return products.map((p) => {
+    const r = byProduct.get(p.id);
+    const recipeCost = r && showRecipeCost ? costOf(r).unitCostKop : null;
+    const cost = recipeCost ?? (p.manualCostKop === null ? null : Number(p.manualCostKop));
+    const price = p.priceKop === null ? null : Number(p.priceKop);
+    return {
+      ...serialize(p),
+      recipeId: r?.id ?? null,
+      costKop: cost,
+      costSource: recipeCost !== null ? "recipe" : cost !== null ? "manual" : null,
+      marginBp: price !== null && cost !== null ? marginBp(price, cost) : null,
+      markupBp: price !== null && cost !== null ? markupBp(price, cost) : null,
+    };
+  });
+}
+
+/** Создать складскую позицию «готовая продукция» для товара (для учёта выпуска и остатков). */
+export async function linkProductStock(ctx: AuthCtx, productId: string) {
+  assertPerm(ctx, "assortment.edit");
+  const p = await db.product.findUnique({ where: { id: productId }, include: { stockItem: true } });
+  if (!p) throw conflict("Товар не найден");
+  if (p.stockItem) return serialize(p.stockItem);
+  const item = await db.stockItem.create({
+    data: { name: p.name, sku: p.sku, kind: "FINISHED", unit: p.isWeighted ? "кг" : "шт", productId: p.id, shelfLifeDays: p.shelfLifeHours ? Math.ceil(p.shelfLifeHours / 24) : null, storage: p.storage },
+  });
+  return serialize(item);
+}
+
+/** Публичный каталог для интернет-магазина (по ключу SITE_API_KEY). Только опубликованные активные товары. */
+export async function publicCatalog() {
+  const [rows, outlets] = await Promise.all([
+    db.product.findMany({ where: { isActive: true, showOnSite: true }, include: { category: true }, orderBy: { name: "asc" } }),
+    db.outlet.findMany({ select: { id: true, name: true, city: true, address: true, status: true } }),
+  ]);
+  return {
+    generatedAt: new Date().toISOString(),
+    currency: "RUB",
+    outlets,
+    products: rows.map((p) => ({
+      id: p.id, sku: p.sku, barcode: p.barcode, name: p.name, category: p.category?.name ?? null, description: p.description,
+      composition: p.composition, allergens: p.allergens, nutrition: p.nutrition, unit: p.unit, weightGrams: p.weightGrams, isWeighted: p.isWeighted,
+      priceKop: p.priceKop === null ? null : Number(p.priceKop), shelfLifeHours: p.shelfLifeHours, storage: p.storage, outletIds: p.outletIds,
+    })),
+  };
+}

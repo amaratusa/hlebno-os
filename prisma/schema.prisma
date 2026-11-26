@@ -31,13 +31,15 @@ model LegalEntity {
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
 
-  outlets      Outlet[]
-  accounts     Account[]
-  participants Participant[]
-  projects     OpeningProject[]
-  transactions Transaction[]
-  members      UserLegalEntity[]
-  imports      ImportBatch[]
+  outlets        Outlet[]
+  accounts       Account[]
+  participants   Participant[]
+  projects       OpeningProject[]
+  transactions   Transaction[]
+  members        UserLegalEntity[]
+  imports        ImportBatch[]
+  warehouses     Warehouse[]
+  purchaseOrders PurchaseOrder[]
 }
 
 enum OutletStatus {
@@ -62,6 +64,10 @@ model Outlet {
   projects     OpeningProject[]
   accounts     Account[]
   transactions Transaction[]
+  warehouses   Warehouse[]
+  sales        Sale[]
+  orders       Order[]
+  employees    Employee[]
 
   @@index([legalEntityId])
 }
@@ -109,9 +115,15 @@ model User {
   memberships UserLegalEntity[]
   auditLogs   AuditLog[]
 
-  createdProjects  OpeningProject[] @relation("ProjectCreator")
-  responsibleItems BudgetItem[]     @relation("ItemResponsible")
-  assignedTasks    ProjectTask[]    @relation("TaskAssignee")
+  createdProjects  OpeningProject[]     @relation("ProjectCreator")
+  responsibleItems BudgetItem[]         @relation("ItemResponsible")
+  assignedTasks    ProjectTask[]        @relation("TaskAssignee")
+  resetTokens      PasswordResetToken[]
+  backupCodes      BackupCode[]
+  productionTasks  ProductionTask[]     @relation("ProductionAssignee")
+  deliveries       Delivery[]           @relation("DeliveryCourier")
+  employee         Employee?            @relation("EmployeeUser")
+  workTasks        WorkTask[]           @relation("WorkTaskAssignee")
 }
 
 model UserPermission {
@@ -506,6 +518,7 @@ model FinanceCategory {
   createdAt  DateTime      @default(now())
 
   transactions Transaction[]
+  budgets      FinanceBudget[]
 
   @@unique([name, kind])
 }
@@ -606,10 +619,14 @@ model Supplier {
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
-  contacts     SupplierContact[]
-  prices       SupplierPrice[]
-  budgetItems  BudgetItem[]
-  transactions Transaction[]
+  contacts       SupplierContact[]
+  prices         SupplierPrice[]
+  budgetItems    BudgetItem[]
+  transactions   Transaction[]
+  products       Product[]
+  stockItems     StockItem[]
+  purchaseOrders PurchaseOrder[]
+  documents      Document[]
 }
 
 model SupplierContact {
@@ -635,4 +652,754 @@ model SupplierPrice {
   createdAt  DateTime @default(now())
 
   @@index([itemName])
+}
+
+// ═════════════════════════ Версия 2: полный контур ═════════════════════════
+// Количества — целые тысячные доли единицы измерения (*Milli): 1 кг = 1000, 1 шт = 1000.
+
+// ───────────────────────── Безопасность ─────────────────────────
+
+model PasswordResetToken {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model BackupCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// ───────────────────────── Ассортимент ─────────────────────────
+
+model ProductCategory {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+  products  Product[]
+}
+
+model Product {
+  id              String           @id @default(cuid())
+  name            String
+  sku             String?          @unique
+  barcode         String?
+  categoryId      String?
+  category        ProductCategory? @relation(fields: [categoryId], references: [id])
+  description     String?
+  composition     String?
+  allergens       String?
+  nutrition       String?
+  unit            String           @default("шт")
+  weightGrams     Int?
+  isWeighted      Boolean          @default(false)
+  manualCostKop   BigInt?
+  priceKop        BigInt?
+  shelfLifeHours  Int?
+  storage         String?
+  supplierId      String?
+  supplier        Supplier?        @relation(fields: [supplierId], references: [id])
+  requiresMarking Boolean          @default(false)
+  isActive        Boolean          @default(true)
+  showOnSite      Boolean          @default(false)
+  outletIds       String[]         @default([])
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  recipes    Recipe[]
+  stockItem  StockItem?
+  saleLines  SaleLine[]
+  orderLines OrderLine[]
+}
+
+// ───────────────────────── Склад ─────────────────────────
+
+enum ItemKind {
+  RAW
+  PACKAGING
+  FINISHED
+  OTHER
+}
+
+model Warehouse {
+  id            String      @id @default(cuid())
+  legalEntityId String
+  legalEntity   LegalEntity @relation(fields: [legalEntityId], references: [id])
+  outletId      String?
+  outlet        Outlet?     @relation(fields: [outletId], references: [id])
+  name          String
+  comment       String?
+  isArchived    Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+
+  movements       StockMovement[]  @relation("MovementFrom")
+  incoming        StockMovement[]  @relation("MovementTo")
+  stocktakes      Stocktake[]
+  purchaseOrders  PurchaseOrder[]
+  productionTasks ProductionTask[]
+}
+
+model StockItem {
+  id            String    @id @default(cuid())
+  name          String
+  sku           String?
+  kind          ItemKind  @default(RAW)
+  unit          String    @default("кг")
+  minQtyMilli   Int?
+  costKop       BigInt?
+  supplierId    String?
+  supplier      Supplier? @relation(fields: [supplierId], references: [id])
+  productId     String?   @unique
+  product       Product?  @relation(fields: [productId], references: [id])
+  shelfLifeDays Int?
+  storage       String?
+  isArchived    Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  movements      StockMovement[]
+  ingredients    RecipeIngredient[]
+  poLines        PurchaseOrderLine[]
+  stocktakeLines StocktakeLine[]
+
+  @@index([name])
+}
+
+enum MovementType {
+  RECEIPT
+  ISSUE
+  TRANSFER
+  WRITE_OFF
+  ADJUSTMENT
+  PRODUCTION_IN
+  PRODUCTION_OUT
+}
+
+model StockMovement {
+  id               String          @id @default(cuid())
+  legalEntityId    String
+  warehouseId      String
+  warehouse        Warehouse       @relation("MovementFrom", fields: [warehouseId], references: [id])
+  toWarehouseId    String?
+  toWarehouse      Warehouse?      @relation("MovementTo", fields: [toWarehouseId], references: [id])
+  itemId           String
+  item             StockItem       @relation(fields: [itemId], references: [id])
+  type             MovementType
+  /// Для ADJUSTMENT может быть отрицательным; для остальных типов — положительное количество.
+  qtyMilli         Int
+  unitCostKop      BigInt?
+  date             DateTime        @db.Date
+  batchCode        String?
+  expiryDate       DateTime?       @db.Date
+  reason           String?
+  purchaseOrderId  String?
+  purchaseOrder    PurchaseOrder?  @relation(fields: [purchaseOrderId], references: [id])
+  productionTaskId String?
+  productionTask   ProductionTask? @relation(fields: [productionTaskId], references: [id])
+  stocktakeId      String?
+  createdById      String?
+  createdAt        DateTime        @default(now())
+
+  @@index([warehouseId, itemId])
+  @@index([itemId, date])
+}
+
+enum StocktakeStatus {
+  DRAFT
+  POSTED
+}
+
+model Stocktake {
+  id            String          @id @default(cuid())
+  legalEntityId String
+  warehouseId   String
+  warehouse     Warehouse       @relation(fields: [warehouseId], references: [id])
+  date          DateTime        @db.Date
+  status        StocktakeStatus @default(DRAFT)
+  comment       String?
+  createdById   String?
+  postedAt      DateTime?
+  createdAt     DateTime        @default(now())
+  lines         StocktakeLine[]
+}
+
+model StocktakeLine {
+  id            String    @id @default(cuid())
+  stocktakeId   String
+  stocktake     Stocktake @relation(fields: [stocktakeId], references: [id], onDelete: Cascade)
+  itemId        String
+  item          StockItem @relation(fields: [itemId], references: [id])
+  expectedMilli Int
+  actualMilli   Int?
+
+  @@unique([stocktakeId, itemId])
+}
+
+// ───────────────────────── Закупки ─────────────────────────
+
+enum PurchaseStatus {
+  DRAFT
+  APPROVED
+  SENT
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id            String         @id @default(cuid())
+  number        Int            @default(autoincrement())
+  legalEntityId String
+  legalEntity   LegalEntity    @relation(fields: [legalEntityId], references: [id])
+  supplierId    String
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+  warehouseId   String
+  warehouse     Warehouse      @relation(fields: [warehouseId], references: [id])
+  status        PurchaseStatus @default(DRAFT)
+  date          DateTime       @db.Date
+  expectedDate  DateTime?      @db.Date
+  comment       String?
+  approvedById  String?
+  approvedAt    DateTime?
+  sentAt        DateTime?
+  receivedAt    DateTime?
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  lines     PurchaseOrderLine[]
+  movements StockMovement[]
+
+  @@unique([number])
+}
+
+model PurchaseOrderLine {
+  id            String        @id @default(cuid())
+  orderId       String
+  order         PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  itemId        String
+  item          StockItem     @relation(fields: [itemId], references: [id])
+  qtyMilli      Int
+  priceKop      BigInt
+  receivedMilli Int           @default(0)
+}
+
+// ───────────────────────── Технологические карты ─────────────────────────
+
+enum RecipeStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum IngredientRole {
+  FLOUR
+  WATER
+  STARTER
+  OTHER
+}
+
+model Recipe {
+  id               String       @id @default(cuid())
+  /// Общий идентификатор всех версий одной рецептуры.
+  familyId         String
+  version          Int          @default(1)
+  name             String
+  productId        String?
+  product          Product?     @relation(fields: [productId], references: [id])
+  status           RecipeStatus @default(DRAFT)
+  /// Выход партии, штук (или единиц продукта).
+  yieldQty         Int          @default(1)
+  unitWeightGrams  Int?
+  lossBp           Int?
+  starterType      String?
+  doughTempC       Int?
+  fermentation     String?
+  proofing         String?
+  bakeTempC        Int?
+  bakeMinutes      Int?
+  steps            String?
+  packagingCostKop BigInt?
+  directCostKop    BigInt?
+  targetMarginBp   Int?
+  notes            String?
+  createdById      String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  ingredients RecipeIngredient[]
+  tasks       ProductionTask[]
+
+  @@unique([familyId, version])
+}
+
+model RecipeIngredient {
+  id        String         @id @default(cuid())
+  recipeId  String
+  recipe    Recipe         @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  itemId    String
+  item      StockItem      @relation(fields: [itemId], references: [id])
+  /// Количество на партию в тысячных единицы сырья (для кг — граммы).
+  qtyMilli  Int
+  role      IngredientRole @default(OTHER)
+  sortOrder Int            @default(0)
+  comment   String?
+}
+
+// ───────────────────────── Производство ─────────────────────────
+
+enum ProductionStatus {
+  PLANNED
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+model ProductionTask {
+  id            String           @id @default(cuid())
+  legalEntityId String
+  warehouseId   String
+  warehouse     Warehouse        @relation(fields: [warehouseId], references: [id])
+  date          DateTime         @db.Date
+  recipeId      String
+  recipe        Recipe           @relation(fields: [recipeId], references: [id])
+  plannedQty    Int
+  actualQty     Int?
+  defectQty     Int?
+  status        ProductionStatus @default(PLANNED)
+  assigneeId    String?
+  assignee      User?            @relation("ProductionAssignee", fields: [assigneeId], references: [id])
+  batchCode     String?
+  batchCostKop  BigInt?
+  unitCostKop   BigInt?
+  comment       String?
+  completedAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  movements StockMovement[]
+
+  @@index([date])
+}
+
+// ───────────────────────── Продажи ─────────────────────────
+
+enum PaymentMethod {
+  CASH
+  CARD
+  ONLINE
+  MIXED
+  OTHER
+}
+
+enum SaleSource {
+  MANUAL
+  IMPORT
+  IIKO
+  SABY
+  SITE
+}
+
+model Sale {
+  id            String        @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  outlet        Outlet        @relation(fields: [outletId], references: [id])
+  receiptNo     String?
+  soldAt        DateTime
+  totalKop      BigInt
+  discountKop   BigInt        @default(0)
+  paymentMethod PaymentMethod @default(CARD)
+  isReturn      Boolean       @default(false)
+  source        SaleSource    @default(MANUAL)
+  importKey     String?       @unique
+  createdById   String?
+  createdAt     DateTime      @default(now())
+
+  lines SaleLine[]
+
+  @@index([outletId, soldAt])
+  @@index([soldAt])
+}
+
+model SaleLine {
+  id        String   @id @default(cuid())
+  saleId    String
+  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id])
+  name      String
+  category  String?
+  qtyMilli  Int
+  amountKop BigInt
+  costKop   BigInt?
+}
+
+// ───────────────────────── Клиенты, заказы, доставка, маркетинг ─────────────────────────
+
+model Customer {
+  id               String    @id @default(cuid())
+  name             String
+  phone            String?
+  email            String?
+  birthday         DateTime? @db.Date
+  pdConsent        Boolean   @default(false)
+  pdConsentAt      DateTime?
+  marketingConsent Boolean   @default(false)
+  tags             String?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  orders Order[]
+
+  @@index([phone])
+}
+
+enum OrderStatus {
+  NEW
+  CONFIRMED
+  IN_PRODUCTION
+  READY
+  DELIVERING
+  DONE
+  CANCELLED
+}
+
+enum OrderSource {
+  SITE
+  PHONE
+  OUTLET
+  MESSENGER
+  OTHER
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  REFUNDED
+}
+
+model Order {
+  id             String        @id @default(cuid())
+  number         Int           @default(autoincrement())
+  legalEntityId  String
+  outletId       String?
+  outlet         Outlet?       @relation(fields: [outletId], references: [id])
+  customerId     String?
+  customer       Customer?     @relation(fields: [customerId], references: [id])
+  source         OrderSource   @default(PHONE)
+  status         OrderStatus   @default(NEW)
+  paymentStatus  PaymentStatus @default(UNPAID)
+  dueAt          DateTime?
+  isDelivery     Boolean       @default(false)
+  address        String?
+  zoneId         String?
+  zone           DeliveryZone? @relation(fields: [zoneId], references: [id])
+  deliveryFeeKop BigInt        @default(0)
+  discountKop    BigInt        @default(0)
+  totalKop       BigInt        @default(0)
+  promoCodeId    String?
+  promoCode      PromoCode?    @relation(fields: [promoCodeId], references: [id])
+  externalId     String?       @unique
+  comment        String?
+  createdById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  lines    OrderLine[]
+  delivery Delivery?
+
+  @@unique([number])
+  @@index([status])
+}
+
+model OrderLine {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id])
+  name      String
+  qtyMilli  Int
+  priceKop  BigInt
+  amountKop BigInt
+}
+
+model DeliveryZone {
+  id          String   @id @default(cuid())
+  name        String
+  priceKop    BigInt   @default(0)
+  minOrderKop BigInt?
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  orders      Order[]
+}
+
+enum DeliveryStatus {
+  PLANNED
+  ASSIGNED
+  IN_TRANSIT
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+model Delivery {
+  id          String         @id @default(cuid())
+  orderId     String         @unique
+  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  courierId   String?
+  courier     User?          @relation("DeliveryCourier", fields: [courierId], references: [id])
+  status      DeliveryStatus @default(PLANNED)
+  scheduledAt DateTime?
+  deliveredAt DateTime?
+  comment     String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+}
+
+enum CampaignStatus {
+  PLANNED
+  ACTIVE
+  DONE
+  CANCELLED
+}
+
+model Campaign {
+  id        String         @id @default(cuid())
+  name      String
+  channel   String
+  status    CampaignStatus @default(PLANNED)
+  startDate DateTime       @db.Date
+  endDate   DateTime?      @db.Date
+  budgetKop BigInt?
+  spentKop  BigInt         @default(0)
+  goal      String?
+  notes     String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  promoCodes PromoCode[]
+}
+
+model PromoCode {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  campaignId  String?
+  campaign    Campaign? @relation(fields: [campaignId], references: [id])
+  discountBp  Int?
+  discountKop BigInt?
+  validFrom   DateTime? @db.Date
+  validTo     DateTime? @db.Date
+  maxUses     Int?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+
+  orders Order[]
+}
+
+// ───────────────────────── Сотрудники ─────────────────────────
+
+enum PayType {
+  HOURLY
+  SHIFT
+  MONTHLY
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  FIRED
+}
+
+model Employee {
+  id               String         @id @default(cuid())
+  legalEntityId    String
+  outletId         String?
+  outlet           Outlet?        @relation(fields: [outletId], references: [id])
+  userId           String?        @unique
+  user             User?          @relation("EmployeeUser", fields: [userId], references: [id])
+  fullName         String
+  position         String
+  phone            String?
+  email            String?
+  hiredOn          DateTime?      @db.Date
+  firedOn          DateTime?      @db.Date
+  payType          PayType        @default(HOURLY)
+  rateKop          BigInt?
+  status           EmployeeStatus @default(ACTIVE)
+  medicalBookUntil DateTime?      @db.Date
+  notes            String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  shifts Shift[]
+}
+
+enum ShiftStatus {
+  PLANNED
+  DONE
+  ABSENT
+}
+
+model Shift {
+  id           String      @id @default(cuid())
+  employeeId   String
+  employee     Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  outletId     String?
+  date         DateTime    @db.Date
+  startTime    String
+  endTime      String
+  breakMinutes Int         @default(0)
+  status       ShiftStatus @default(PLANNED)
+  comment      String?
+  createdAt    DateTime    @default(now())
+
+  @@index([date])
+}
+
+// ───────────────────────── Документы и задачи ─────────────────────────
+
+enum DocumentType {
+  CONTRACT
+  INVOICE
+  ACT
+  WAYBILL
+  LICENSE
+  CERTIFICATE
+  LEASE
+  HR
+  OTHER
+}
+
+enum DocumentStatus {
+  DRAFT
+  ACTIVE
+  EXPIRED
+  ARCHIVED
+}
+
+model Document {
+  id            String         @id @default(cuid())
+  legalEntityId String?
+  title         String
+  type          DocumentType   @default(OTHER)
+  number        String?
+  docDate       DateTime?      @db.Date
+  validUntil    DateTime?      @db.Date
+  counterparty  String?
+  supplierId    String?
+  supplier      Supplier?      @relation(fields: [supplierId], references: [id])
+  amountKop     BigInt?
+  status        DocumentStatus @default(ACTIVE)
+  notes         String?
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+enum WorkTaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  DONE
+}
+
+enum Priority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+model WorkTask {
+  id          String         @id @default(cuid())
+  title       String
+  description String?
+  status      WorkTaskStatus @default(TODO)
+  priority    Priority       @default(NORMAL)
+  dueDate     DateTime?      @db.Date
+  assigneeId  String?
+  assignee    User?          @relation("WorkTaskAssignee", fields: [assigneeId], references: [id])
+  outletId    String?
+  createdById String?
+  completedAt DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+}
+
+// ───────────────────────── Бюджеты ─────────────────────────
+
+model FinanceBudget {
+  id            String          @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  categoryId    String
+  category      FinanceCategory @relation(fields: [categoryId], references: [id])
+  /// Месяц в формате ГГГГ-ММ.
+  month         String
+  plannedKop    BigInt
+  comment       String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([legalEntityId, month])
+}
+
+// ───────────────────────── Интеграции и AI ─────────────────────────
+
+model IntegrationState {
+  key         String    @id
+  enabled     Boolean   @default(false)
+  settings    Json?
+  lastCheckAt DateTime?
+  lastStatus  String?
+  lastError   String?
+  lastSyncAt  DateTime?
+  updatedAt   DateTime  @updatedAt
+}
+
+model IntegrationLog {
+  id          String   @id @default(cuid())
+  integration String
+  action      String
+  status      String
+  message     String?
+  details     Json?
+  /// Ключ идемпотентности: защита от повторной обработки одного события.
+  dedupeKey   String?  @unique
+  createdAt   DateTime @default(now())
+
+  @@index([integration, createdAt])
+}
+
+model AiQuery {
+  id        String   @id @default(cuid())
+  userId    String
+  question  String
+  intent    String?
+  answer    String
+  usedModel Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }

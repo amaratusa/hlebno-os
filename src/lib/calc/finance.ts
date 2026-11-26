@@ -16,6 +16,7 @@ export interface TxInput {
   date: string; // YYYY-MM-DD
   accountId: string;
   toAccountId?: string | null;
+  categoryId?: string | null;
   categoryGroup?: CategoryGroup | null;
   categoryName?: string | null;
   description?: string;

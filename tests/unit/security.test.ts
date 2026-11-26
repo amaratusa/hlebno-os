@@ -56,6 +56,10 @@ describe("RBAC", () => {
     const p = resolvePermissions("SELLER", [{ permission: "suppliers.view", effect: "ALLOW" }, { permission: "dashboard.view", effect: "DENY" }, { permission: "bogus", effect: "ALLOW" }]);
     expect(p.has("suppliers.view")).toBe(true);
     expect(p.has("dashboard.view")).toBe(false);
-    expect(p.size).toBe(1);
+    expect(p.has("bogus" as never)).toBe(false);
+    expect(p.size).toBe(resolvePermissions("SELLER", []).size); // +1 ALLOW, −1 DENY
+    expect(ROLE_PERMISSIONS.BAKER).not.toContain("recipes.view");
+    expect(ROLE_PERMISSIONS.COURIER).toEqual(expect.arrayContaining(["delivery.own"]));
+    expect(ROLE_PERMISSIONS.COURIER).not.toContain("delivery.view");
   });
 });

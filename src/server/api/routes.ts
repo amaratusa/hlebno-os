@@ -15,21 +15,34 @@ import { buildExport, type ExportKind } from "../services/exports";
 import { fileResponse, toPdf, toXlsx } from "../export";
 import { clientIp, cookieOptions, SESSION_COOKIE, SESSION_TTL_MS } from "../auth/context";
 import { badRequest } from "../errors";
+import { opsRoutes } from "./routes-ops";
+import * as recovery from "../services/recovery";
+import * as O from "@/lib/schemas-ops";
+import { hit, LIMITS } from "../rate-limit";
 
 const ok = { ok: true };
 
 export const routes: RouteDef[] = [
   // ── Аутентификация ──
   r({
-    method: "POST", path: "/auth/login", tag: "Auth", summary: "Вход по email и паролю", auth: false, body: S.loginSchema,
+    method: "POST", path: "/auth/login", tag: "Auth", summary: "Вход по email и паролю", auth: false, limit: "login", body: S.loginSchema,
     handler: async ({ req, body }) => {
+      const wait = hit(`loginEmail:${body.email}`, LIMITS.loginEmail);
+      if (wait !== null) throw badRequest(`Слишком много попыток входа для этого адреса. Повторите через ${Math.ceil(wait / 60)} мин`);
       const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent") });
       return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired }), {
         headers: { "Content-Type": "application/json", "Set-Cookie": `${SESSION_COOKIE}=${res.token}; ${cookieOptions(SESSION_TTL_MS / 1000)}` },
       });
     },
   }),
-  r({ method: "POST", path: "/auth/2fa/verify", tag: "Auth", summary: "Второй фактор при входе", allowPending2fa: true, body: S.totpSchema, handler: ({ ctx, body }) => auth.verifySecondFactor(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/forgot", tag: "Auth", summary: "Восстановление пароля по email", auth: false, limit: "forgot", body: O.forgotSchema, handler: ({ req, body }) => recovery.forgotPassword(body.email, clientIp(req)) }),
+  r({ method: "POST", path: "/auth/reset", tag: "Auth", summary: "Установить новый пароль по ссылке", auth: false, limit: "reset", body: O.resetPasswordSchema, handler: ({ req, body }) => recovery.resetPassword(body.token, body.newPassword, clientIp(req)) }),
+  r({ method: "POST", path: "/auth/2fa/backup", tag: "Auth", summary: "Вход по резервному коду", allowPending2fa: true, limit: "twoFactor", body: O.backupCodeLoginSchema, handler: ({ ctx, body }) => recovery.verifyBackupCode(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/backup-codes", tag: "Auth", summary: "Создать резервные коды 2FA", body: z.object({ password: z.string().min(1).max(200) }), handler: ({ ctx, body }) => recovery.generateBackupCodes(ctx, body.password) }),
+  r({ method: "GET", path: "/auth/2fa/backup-codes", tag: "Auth", summary: "Сколько резервных кодов осталось", handler: ({ ctx }) => recovery.backupCodesLeft(ctx) }),
+  r({ method: "POST", path: "/users/:id/reset-link", tag: "Users", summary: "Ссылка на сброс пароля (резервный путь без почты)", handler: ({ ctx, params }) => recovery.adminResetLink(ctx, params.id) }),
+  r({ method: "POST", path: "/users/:id/reset-2fa", tag: "Users", summary: "Сбросить 2FA пользователя", handler: ({ ctx, params }) => recovery.adminReset2fa(ctx, params.id) }),
+  r({ method: "POST", path: "/auth/2fa/verify", tag: "Auth", summary: "Второй фактор при входе", allowPending2fa: true, limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.verifySecondFactor(ctx, body.code) }),
   r({
     method: "POST", path: "/auth/logout", tag: "Auth", summary: "Выход", allowPending2fa: true,
     handler: async ({ ctx }) => {
@@ -184,4 +197,5 @@ export const routes: RouteDef[] = [
       return fileResponse(buf, fileName, format);
     },
   }),
+  ...opsRoutes,
 ];

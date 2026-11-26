@@ -16,13 +16,18 @@ const ALLOWED_MIME = new Set([
   "application/msword", "application/vnd.ms-excel", "text/csv", "text/plain",
 ]);
 
-type EntityType = "project" | "budgetItem" | "supplier" | "participant" | "transaction";
+type EntityType = "project" | "budgetItem" | "supplier" | "participant" | "transaction" | "product" | "recipe" | "document" | "employee" | "purchaseOrder";
 const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
   project: { view: "opening.view", edit: "opening.edit" },
   budgetItem: { view: "opening.view", edit: "opening.edit" },
   supplier: { view: "suppliers.view", edit: "suppliers.edit" },
   participant: { view: "investments.view", edit: "investments.edit" },
   transaction: { view: "finance.view", edit: "finance.edit" },
+  product: { view: "assortment.view", edit: "assortment.edit" },
+  recipe: { view: "recipes.view", edit: "recipes.edit" },
+  document: { view: "documents.view", edit: "documents.edit" },
+  employee: { view: "staff.view", edit: "staff.edit" },
+  purchaseOrder: { view: "purchasing.view", edit: "purchasing.edit" },
 };
 
 function uploadDir() {
@@ -41,8 +46,22 @@ async function checkEntity(ctx: AuthCtx, type: EntityType, id: string) {
     case "budgetItem": legalEntityId = (await db.budgetItem.findUnique({ where: { id }, include: { project: true } }))?.project.legalEntityId ?? null; break;
     case "participant": legalEntityId = (await db.participant.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
     case "transaction": legalEntityId = (await db.transaction.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "employee": legalEntityId = (await db.employee.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "purchaseOrder": legalEntityId = (await db.purchaseOrder.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "document": {
+      const d = await db.document.findUnique({ where: { id } });
+      if (!d) throw notFound("Объект не найден");
+      if (d.legalEntityId) assertEntity(ctx, d.legalEntityId);
+      return;
+    }
     case "supplier":
       if (!(await db.supplier.findUnique({ where: { id } }))) throw notFound("Объект не найден");
+      return;
+    case "product":
+      if (!(await db.product.findUnique({ where: { id } }))) throw notFound("Объект не найден");
+      return;
+    case "recipe":
+      if (!(await db.recipe.findUnique({ where: { id } }))) throw notFound("Объект не найден");
       return;
   }
   if (!legalEntityId) throw notFound("Объект не найден");

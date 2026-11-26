@@ -98,6 +98,7 @@ export async function disable2fa(ctx: AuthCtx, password: string, code: string) {
   if (!(await verifyPassword(password, user.passwordHash))) throw badRequest("Неверный пароль");
   if (!user.totpSecret || !verifyTotp(decrypt(user.totpSecret), code)) throw badRequest("Неверный код");
   await db.user.update({ where: { id: user.id }, data: { totpEnabled: false, totpSecret: null } });
+  await db.backupCode.deleteMany({ where: { userId: user.id } });
   await audit(ctx, "auth.2fa_disabled", "user", user.id);
   return { ok: true };
 }

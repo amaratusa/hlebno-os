@@ -3,7 +3,12 @@ import { parseDateOnly } from "@/lib/dates";
 /** Поля-даты без времени: в API передаются как YYYY-MM-DD. */
 const DATE_ONLY = new Set([
   "date", "paidAt", "dueDate", "deliveryDate", "targetDate", "openingDate", "issuedAt", "validFrom", "recurrenceUntil",
+  "expiryDate", "expectedDate", "startDate", "endDate", "validTo", "birthday", "hiredOn", "firedOn", "medicalBookUntil",
+  "docDate", "validUntil",
 ]);
+
+/** Поля «дата и время» (ISO-строка во входных данных). */
+const DATE_TIME = new Set(["soldAt", "dueAt", "scheduledAt", "deliveredAt", "pdConsentAt"]);
 
 type Serialized<T> = T extends bigint
   ? number
@@ -43,6 +48,7 @@ export function toDb<T extends Record<string, unknown>>(input: T): any {
     if (v === undefined) continue;
     if (k.endsWith("Kop")) out[k] = v === null ? null : BigInt(v as number);
     else if (DATE_ONLY.has(k)) out[k] = v === null ? null : parseDateOnly(v as string);
+    else if (DATE_TIME.has(k)) out[k] = v === null ? null : new Date(v as string);
     else out[k] = v;
   }
   return out;

@@ -7,7 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(req: NextRequest) {
   const hasSession = req.cookies.has("hos_session");
   const { pathname } = req.nextUrl;
-  if (!hasSession && pathname !== "/login") {
+  if (!hasSession && !["/login", "/forgot-password", "/reset-password"].includes(pathname)) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
@@ -17,5 +17,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons|offline.html|login|forbidden).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons|offline.html|login|forgot-password|reset-password|forbidden).*)"],
 };

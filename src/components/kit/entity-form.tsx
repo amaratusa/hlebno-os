@@ -13,7 +13,9 @@ import { ApiError } from "@/lib/api-client";
 import { kopToInput, parseRubles } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
-export type FieldType = "text" | "textarea" | "money" | "number" | "date" | "select" | "checkbox" | "percent" | "email" | "password";
+export type FieldType =
+  | "text" | "textarea" | "money" | "number" | "integer" | "qty" | "date" | "time" | "datetime" | "select" | "multiselect"
+  | "checkbox" | "percent" | "email" | "password" | "tel";
 
 export interface Field {
   name: string;
@@ -30,14 +32,27 @@ export interface Field {
   showIf?: (values: Record<string, unknown>) => boolean;
   /** Разрешить отрицательные суммы. */
   signed?: boolean;
+  /** Единица измерения справа в поле (кг, шт, мин). */
+  suffix?: string;
 }
 
 type Values = Record<string, unknown>;
 
+/** ISO-строка → значение для <input type="datetime-local"> во времени браузера. */
+function isoToLocalInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function toFormValue(f: Field, v: unknown): unknown {
   if (f.type === "money") return typeof v === "number" ? kopToInput(v) : "";
   if (f.type === "percent") return typeof v === "number" ? String(v / 100).replace(".", ",") : "";
-  if (f.type === "number") return typeof v === "number" ? String(v).replace(".", ",") : "";
+  if (f.type === "number" || f.type === "integer") return typeof v === "number" ? String(v).replace(".", ",") : "";
+  if (f.type === "qty") return typeof v === "number" ? String(v / 1000).replace(".", ",") : "";
+  if (f.type === "datetime") return typeof v === "string" && v ? isoToLocalInput(v) : "";
+  if (f.type === "multiselect") return Array.isArray(v) ? v : [];
   if (f.type === "checkbox") return !!v;
   return v ?? "";
 }
@@ -50,7 +65,7 @@ export function formToPayload(fields: Field[], values: Values): { payload: Value
     if (f.showIf && !f.showIf(values)) continue;
     const raw = values[f.name];
     const str = typeof raw === "string" ? raw.trim() : raw;
-    if (f.required && (str === "" || str === undefined || str === null)) {
+    if (f.required && (str === "" || str === undefined || str === null || (Array.isArray(str) && str.length === 0))) {
       errors[f.name] = "Обязательное поле";
       continue;
     }
@@ -76,6 +91,28 @@ export function formToPayload(fields: Field[], values: Values): { payload: Value
         else payload[f.name] = n;
         break;
       }
+      case "integer": {
+        if (str === "") { payload[f.name] = null; break; }
+        const n = Number(String(str).replace(",", "."));
+        if (!Number.isInteger(n)) errors[f.name] = "Введите целое число";
+        else payload[f.name] = n;
+        break;
+      }
+      case "qty": {
+        if (str === "") { payload[f.name] = null; break; }
+        const n = Number(String(str).replace(/\s/g, "").replace(",", "."));
+        if (!Number.isFinite(n) || (!f.signed && n < 0)) errors[f.name] = "Введите количество, например 2,5";
+        else payload[f.name] = Math.round(n * 1000);
+        break;
+      }
+      case "datetime": {
+        if (str === "") { payload[f.name] = null; break; }
+        const d = new Date(String(str));
+        if (Number.isNaN(d.getTime())) errors[f.name] = "Некорректная дата и время";
+        else payload[f.name] = d.toISOString();
+        break;
+      }
+      case "multiselect": payload[f.name] = Array.isArray(raw) ? raw : []; break;
       case "checkbox": payload[f.name] = !!raw; break;
       case "select": payload[f.name] = str === "" || str === "__none" ? null : str; break;
       default: payload[f.name] = str === "" ? null : str;
@@ -178,7 +215,20 @@ function FieldInput({ field: f, value, error, onChange }: { field: Field; value:
     );
   }
   if (f.type === "textarea") control = <Textarea {...common} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} rows={3} />;
-  else if (f.type === "select")
+  else if (f.type === "multiselect") {
+    const arr = Array.isArray(value) ? (value as string[]) : [];
+    control = (
+      <div id={id} className="grid max-h-48 gap-1.5 overflow-y-auto rounded-md border p-2 sm:grid-cols-2">
+        {(f.options ?? []).length === 0 && <p className="text-xs text-muted-foreground">{f.emptyLabel ?? "Нет вариантов"}</p>}
+        {(f.options ?? []).map((o) => (
+          <label key={o.value} className="flex items-center gap-2 text-sm">
+            <Checkbox checked={arr.includes(o.value)} onCheckedChange={(c) => onChange(c === true ? [...arr, o.value] : arr.filter((x) => x !== o.value))} />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    );
+  } else if (f.type === "select")
     control = (
       <Select value={String(value || (f.allowEmpty ? "__none" : ""))} onValueChange={(v) => onChange(v === "__none" ? "" : v)}>
         <SelectTrigger {...common} className="w-full">
@@ -193,17 +243,19 @@ function FieldInput({ field: f, value, error, onChange }: { field: Field; value:
       </Select>
     );
   else {
-    const suffix = f.type === "money" ? "₽" : f.type === "percent" ? "%" : null;
+    const suffix = f.type === "money" ? "₽" : f.type === "percent" ? "%" : f.suffix ?? null;
+    const numeric = f.type === "money" || f.type === "number" || f.type === "percent" || f.type === "qty" || f.type === "integer";
+    const htmlType = { date: "date", email: "email", password: "password", time: "time", datetime: "datetime-local", tel: "tel" }[f.type as string] ?? "text";
     control = (
       <div className="relative">
         <Input
           {...common}
-          type={f.type === "date" ? "date" : f.type === "email" ? "email" : f.type === "password" ? "password" : "text"}
-          inputMode={f.type === "money" || f.type === "number" || f.type === "percent" ? "decimal" : undefined}
+          type={htmlType}
+          inputMode={numeric ? "decimal" : undefined}
           value={String(value ?? "")}
           onChange={(e) => onChange(e.target.value)}
           placeholder={f.placeholder}
-          className={cn(suffix && "pr-7", (f.type === "money" || f.type === "percent" || f.type === "number") && "num")}
+          className={cn(suffix && (suffix.length > 1 ? "pr-12" : "pr-7"), numeric && "num")}
           autoComplete={f.type === "password" ? "new-password" : "off"}
         />
         {suffix && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>}

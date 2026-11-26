@@ -132,6 +132,7 @@ export async function loadTxInputs(ctx: AuthCtx, f: TxFilter): Promise<TxInput[]
     kind: t.kind,
     status: t.status,
     amountKop: toKop(t.amountKop),
+    categoryId: t.categoryId,
     date: t.date.toISOString().slice(0, 10),
     accountId: t.accountId,
     toAccountId: t.toAccountId,
