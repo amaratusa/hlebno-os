@@ -32,7 +32,7 @@ export function OnboardingBanner({ o }: { o: Onboarding }) {
         <Rocket className="mt-0.5 size-5 text-olive" />
         <div className="min-w-0 flex-1">
           <div className="font-medium">Первый запуск: настроено {o.done} из {o.total}</div>
-          <p className="text-sm text-muted-foreground">{next ? <>Следующий шаг — {next.title.toLowerCase()}: {next.detail.toLowerCase()}.</> : "Осталось несколько необязательных шагов."}</p>
+          <p className="text-sm text-muted-foreground">{next ? <>Следующий шаг — «{next.title}»: {next.detail}.</> : "Осталось несколько необязательных шагов."}</p>
           <div className="mt-2 max-w-md"><Progress value={(o.done / o.total) * 100} /></div>
         </div>
         <div className="flex gap-2">
