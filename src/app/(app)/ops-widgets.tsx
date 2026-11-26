@@ -30,12 +30,12 @@ export function OnboardingBanner({ o }: { o: Onboarding }) {
     <div className="mb-4 rounded-xl border border-olive/40 bg-olive/5 p-4">
       <div className="flex flex-wrap items-start gap-3">
         <Rocket className="mt-0.5 size-5 text-olive" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[12rem] flex-1">
           <div className="font-medium">Первый запуск: настроено {o.done} из {o.total}</div>
           <p className="text-sm text-muted-foreground">{next ? <>Следующий шаг — «{next.title}»: {next.detail}.</> : "Осталось несколько необязательных шагов."}</p>
           <div className="mt-2 max-w-md"><Progress value={(o.done / o.total) * 100} /></div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex w-full gap-2 sm:w-auto">
           {next && <Button size="sm" asChild><Link href={next.href}>Перейти</Link></Button>}
           <Button size="sm" variant="outline" asChild><Link href="/onboarding">Чек-лист</Link></Button>
           {o.canManage && <Button size="icon" variant="ghost" aria-label="Скрыть" onClick={async () => { await api("PATCH", "/settings/onboarding.dismissed", { value: true }); toast.success("Чек-лист скрыт. Вернуть — в «Настройки → Система»."); router.refresh(); }}><X /></Button>}
