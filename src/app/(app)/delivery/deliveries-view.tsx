@@ -1,0 +1,109 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Bike, MapPin, Phone } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { EmptyState, PageHeader, Pill, Section, type Tone } from "@/components/kit/page";
+import { DataTable } from "@/components/kit/data-table";
+import { EntityFormDialog } from "@/components/kit/entity-form";
+import { api } from "@/lib/api-client";
+import { formatRub } from "@/lib/money";
+import { formatDateTime } from "@/lib/dates";
+import { DELIVERY_STATUS_LABELS, options, ORDER_PAYMENT_LABELS } from "@/lib/labels";
+
+type Opt = { value: string; label: string };
+type St = keyof typeof DELIVERY_STATUS_LABELS;
+interface Row {
+  id: string; status: St; scheduledAt: string | null; deliveredAt: string | null; comment: string | null; courierId: string | null; courier: { name: string } | null;
+  order: { id: string; number: number; address: string | null; dueAt: string | null; totalKop: number; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; comment: string | null; zone: { name: string } | null; customer: { name: string; phone: string | null } | null };
+}
+const TONE: Record<St, Tone> = { PLANNED: "warning", ASSIGNED: "info", IN_TRANSIT: "info", DELIVERED: "olive", FAILED: "danger", CANCELLED: "neutral" };
+const ACTIVE: St[] = ["PLANNED", "ASSIGNED", "IN_TRANSIT"];
+
+export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; couriers: Opt[]; full: boolean; own: boolean }) {
+  const router = useRouter();
+  const [edit, setEdit] = useState<Row | null>(null);
+  const quick = async (r: Row, status: St) => {
+    try {
+      await api("PATCH", `/deliveries/${r.id}`, { status, courierId: r.courierId, scheduledAt: r.scheduledAt, comment: r.comment });
+      toast.success(DELIVERY_STATUS_LABELS[status]);
+      router.refresh();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+  };
+
+  if (own) {
+    const active = rows.filter((r) => ACTIVE.includes(r.status));
+    return (
+      <>
+        <PageHeader title="Мои доставки" description="Отмечайте «в пути» и «доставлено» — заказ обновится автоматически." />
+        {active.length === 0 ? <Section padded><EmptyState icon={<Bike />} title="Назначенных доставок нет" /></Section> : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {active.map((r) => (
+              <Section key={r.id} padded title={`Заказ №${r.order.number}`} actions={<Pill tone={TONE[r.status]}>{DELIVERY_STATUS_LABELS[r.status]}</Pill>}>
+                <div className="space-y-1.5 text-sm">
+                  <div className="flex gap-2"><MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />{r.order.address ?? "—"}</div>
+                  {r.order.customer && <div className="flex gap-2"><Phone className="mt-0.5 size-4 shrink-0 text-muted-foreground" />{r.order.customer.name}{r.order.customer.phone && <a className="text-olive" href={`tel:${r.order.customer.phone}`}>{r.order.customer.phone}</a>}</div>}
+                  <div className="text-muted-foreground">{r.order.dueAt ? `К ${formatDateTime(r.order.dueAt)} · ` : ""}{formatRub(r.order.totalKop)} · {ORDER_PAYMENT_LABELS[r.order.paymentStatus]}</div>
+                  {r.order.comment && <div className="text-muted-foreground">{r.order.comment}</div>}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {r.status !== "IN_TRANSIT" && <Button size="sm" variant="outline" onClick={() => quick(r, "IN_TRANSIT")}>В пути</Button>}
+                  <Button size="sm" onClick={() => quick(r, "DELIVERED")}>Доставлено</Button>
+                  <Button size="sm" variant="ghost" onClick={() => quick(r, "FAILED")}>Не доставлено</Button>
+                </div>
+              </Section>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader title="Доставка" description="Доставки создаются из заказов с признаком «доставка». Назначьте курьера — он увидит доставку в своём кабинете." />
+      <Section>
+        <DataTable
+          rows={rows}
+          search={(r) => `${r.order.number} ${r.order.address ?? ""} ${r.order.customer?.name ?? ""} ${r.courier?.name ?? ""}`}
+          searchPlaceholder="Заказ, адрес, клиент, курьер"
+          filters={[
+            { key: "st", label: "Статус", options: [{ value: "active", label: "Активные" }, ...options(DELIVERY_STATUS_LABELS)], get: (r) => r.status, match: (r, v) => (v === "active" ? ACTIVE.includes(r.status) : r.status === v) },
+            { key: "c", label: "Курьер", options: couriers, get: (r) => r.courierId },
+          ]}
+          initialFilters={{ st: "active" }}
+          onRowClick={full ? (r) => setEdit(r) : undefined}
+          actions={full ? [
+            { label: "Назначить / изменить", onSelect: (r) => setEdit(r) },
+            { label: "В пути", hidden: (r) => r.status === "IN_TRANSIT" || !ACTIVE.includes(r.status), onSelect: (r) => quick(r, "IN_TRANSIT") },
+            { label: "Доставлено", hidden: (r) => !ACTIVE.includes(r.status), onSelect: (r) => quick(r, "DELIVERED") },
+          ] : undefined}
+          empty={<EmptyState icon={<Bike />} title="Доставок нет" description="Создайте заказ с доставкой в разделе «Заказы»." action={<Button size="sm" variant="outline" asChild><Link href="/orders">Заказы</Link></Button>} />}
+          columns={[
+            { key: "n", header: "Заказ", sort: (r) => r.order.number, cell: (r) => <Link className="num font-medium hover:underline" href={`/orders/${r.order.id}`} onClick={(e) => e.stopPropagation()}>№{r.order.number}</Link> },
+            { key: "when", header: "Когда", sort: (r) => r.scheduledAt ?? r.order.dueAt, cell: (r) => <span className="num">{r.scheduledAt ? formatDateTime(r.scheduledAt) : r.order.dueAt ? formatDateTime(r.order.dueAt) : "—"}</span> },
+            { key: "addr", header: "Адрес", cell: (r) => <div className="min-w-0 max-w-[320px]"><div className="truncate">{r.order.address ?? "—"}</div><div className="truncate text-xs text-muted-foreground">{[r.order.zone?.name, r.order.customer?.name, r.order.customer?.phone].filter(Boolean).join(" · ")}</div></div> },
+            { key: "c", header: "Курьер", hideSm: true, cell: (r) => r.courier?.name ?? <span className="text-muted-foreground">не назначен</span> },
+            { key: "st", header: "Статус", cell: (r) => <Pill tone={TONE[r.status]}>{DELIVERY_STATUS_LABELS[r.status]}</Pill> },
+          ]}
+        />
+      </Section>
+      <EntityFormDialog
+        open={edit !== null}
+        onOpenChange={(o) => !o && setEdit(null)}
+        title={edit ? `Доставка заказа №${edit.order.number}` : ""}
+        fields={[
+          { name: "courierId", label: "Курьер", type: "select", options: couriers, allowEmpty: true, emptyLabel: "Не назначен" },
+          { name: "status", label: "Статус", type: "select", required: true, options: options(DELIVERY_STATUS_LABELS) },
+          { name: "scheduledAt", label: "Плановое время", type: "datetime" },
+          { name: "comment", label: "Комментарий", type: "text", wide: true },
+        ]}
+        initial={(edit ?? {}) as never}
+        onSubmit={async (p) => { await api("PATCH", `/deliveries/${edit!.id}`, p); toast.success("Сохранено"); router.refresh(); }}
+      />
+    </>
+  );
+}

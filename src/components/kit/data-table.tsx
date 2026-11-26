@@ -32,6 +32,8 @@ export interface Filter<T> {
   label: string;
   options: { value: string; label: string }[];
   get: (row: T) => string | null | undefined;
+  /** Своё сравнение (например, групповое значение «открытые»). */
+  match?: (row: T, value: string) => boolean;
 }
 
 export function DataTable<T extends { id: string }>({
@@ -62,7 +64,7 @@ export function DataTable<T extends { id: string }>({
       if (needle && search && !search(r).toLowerCase().includes(needle)) return false;
       for (const f of filters) {
         const v = fv[f.key];
-        if (v && v !== "__all" && f.get(r) !== v) return false;
+        if (v && v !== "__all" && !(f.match ? f.match(r, v) : f.get(r) === v)) return false;
       }
       return true;
     });

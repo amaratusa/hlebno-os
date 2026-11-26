@@ -39,3 +39,9 @@ export async function employeeOptions(ctx: AuthCtx): Promise<Opt[]> {
 export async function financeCategoryOptions(): Promise<(Opt & { kind: string })[]> {
   return (await db.financeCategory.findMany({ where: { isArchived: false, kind: { not: "TRANSFER" } }, orderBy: [{ kind: "asc" }, { name: "asc" }] })).map((c) => ({ value: c.id, label: `${c.kind === "INCOME" ? "Доход" : "Расход"}: ${c.name}`, kind: c.kind }));
 }
+export async function customerOptions(): Promise<Opt[]> {
+  return (await db.customer.findMany({ orderBy: { name: "asc" }, take: 5000 })).map((c) => ({ value: c.id, label: c.phone ? `${c.name} · ${c.phone}` : c.name }));
+}
+export async function zoneOptions(): Promise<(Opt & { priceKop: number; minOrderKop: number | null })[]> {
+  return (await db.deliveryZone.findMany({ where: { isActive: true }, orderBy: { name: "asc" } })).map((z) => ({ value: z.id, label: z.name, priceKop: Number(z.priceKop), minOrderKop: z.minOrderKop === null ? null : Number(z.minOrderKop) }));
+}

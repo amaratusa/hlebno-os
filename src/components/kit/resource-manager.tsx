@@ -19,7 +19,7 @@ type Row = { id: string } & Record<string, unknown>;
  */
 export function ResourceManager<T extends Row>({
   title, description, apiPath, rows, fields, columns, filters, search, searchPlaceholder, canEdit, newLabel = "Добавить", entityLabel,
-  createInitial = {}, toInitial, empty, onRowClick, extraActions = [], headerActions, hideHeader, onCreated, deleteHint, editTitle, beforeTable,
+  createInitial = {}, toInitial, empty, onRowClick, extraActions = [], headerActions, hideHeader, onCreated, deleteHint, editTitle, beforeTable, initialSearch, initialFilters,
 }: {
   title: string;
   description?: ReactNode;
@@ -44,6 +44,8 @@ export function ResourceManager<T extends Row>({
   deleteHint?: string;
   editTitle?: (row: T) => string;
   beforeTable?: ReactNode;
+  initialSearch?: string;
+  initialFilters?: Record<string, string>;
 }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -80,6 +82,8 @@ export function ResourceManager<T extends Row>({
           filters={filters}
           search={search}
           searchPlaceholder={searchPlaceholder}
+          initialSearch={initialSearch}
+          initialFilters={initialFilters}
           actions={actions.length ? actions : undefined}
           onRowClick={onRowClick ?? (canEdit ? (r) => setEditing(r) : undefined)}
           empty={<EmptyState icon={empty.icon} title={empty.title} description={empty.description} action={add} />}
