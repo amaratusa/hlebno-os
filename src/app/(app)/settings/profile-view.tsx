@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { ROLE_LABELS, type RoleCode } from "@/lib/labels";
 import { formatDateTime } from "@/lib/dates";
+import { BackupCodes } from "./backup-codes";
 import { api, ApiError } from "@/lib/api-client";
 
 type Sess = { id: string; createdAt: string; lastSeenAt: string; ip: string | null; userAgent: string | null; current: boolean };
@@ -79,6 +80,7 @@ export function ProfileView({ user, privileged, sessions }: {
           actions={user.totpEnabled ? <Pill tone="olive"><ShieldCheck className="size-3" /> Включена</Pill> : <Pill tone={privileged ? "warning" : "neutral"}><ShieldAlert className="size-3" /> Выключена</Pill>}
         >
           {user.totpEnabled ? (
+            <>
             <form onSubmit={disable2fa} className="space-y-3">
               <p className="text-sm text-muted-foreground">Чтобы отключить, введите пароль и текущий код.</p>
               <div className="grid grid-cols-2 gap-3">
@@ -87,6 +89,8 @@ export function ProfileView({ user, privileged, sessions }: {
               </div>
               <Button type="submit" size="sm" variant="outline">Отключить 2FA</Button>
             </form>
+            <BackupCodes />
+            </>
           ) : setup ? (
             <form onSubmit={enable2fa} className="space-y-3">
               <div className="flex flex-wrap items-start gap-4">

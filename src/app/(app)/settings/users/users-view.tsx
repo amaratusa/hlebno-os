@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, ShieldCheck } from "lucide-react";
+import { Copy, Link2, Plus, ShieldCheck, ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -180,6 +180,7 @@ function UserDialog({ user, entities, permissions, rolePermissions, me, onClose,
               </div>
             </div>
           )}
+          {user && !self && !locked && <AccessRecovery user={user} onChanged={onSaved} />}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>Отмена</Button>
             <Button type="submit" disabled={busy || locked}>{user ? "Сохранить" : "Создать"}</Button>
@@ -187,5 +188,37 @@ function UserDialog({ user, entities, permissions, rolePermissions, me, onClose,
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function AccessRecovery({ user, onChanged }: { user: User; onChanged: () => void }) {
+  const [link, setLink] = useState<{ link: string; emailed: boolean; expiresInMinutes: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function makeLink() {
+    setBusy(true);
+    try { setLink(await api("POST", `/users/${user.id}/reset-link`)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); } finally { setBusy(false); }
+  }
+  async function reset2fa() {
+    if (!window.confirm(`Сбросить 2FA для ${user.name}? Пользователь войдёт только по паролю и должен будет настроить 2FA заново.`)) return;
+    setBusy(true);
+    try { await api("POST", `/users/${user.id}/reset-2fa`); toast.success("2FA сброшена, сессии пользователя завершены"); onChanged(); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); } finally { setBusy(false); }
+  }
+  return (
+    <div className="space-y-2 rounded-lg border p-3 text-sm">
+      <div className="font-medium">Восстановление доступа</div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={makeLink}><Link2 /> Ссылка для сброса пароля</Button>
+        {user.totpEnabled && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={reset2fa}><ShieldOff /> Сбросить 2FA</Button>}
+      </div>
+      {link && (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">{link.emailed ? "Ссылка также отправлена на почту пользователя." : "Почта не настроена — передайте ссылку лично."} Действует {link.expiresInMinutes} мин, одноразовая.</p>
+          <div className="flex gap-2">
+            <Input readOnly value={link.link} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} aria-label="Ссылка для сброса" />
+            <Button type="button" size="icon" variant="outline" aria-label="Копировать" onClick={() => { navigator.clipboard?.writeText(link.link); toast.success("Скопировано"); }}><Copy /></Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

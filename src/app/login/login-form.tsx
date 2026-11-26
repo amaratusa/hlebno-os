@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { api, ApiError } from "@/lib/api-client";
 
 export function LoginForm({ initialStep }: { initialStep: "password" | "2fa" }) {
   const [step, setStep] = useState(initialStep);
+  const [backup, setBackup] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -26,7 +28,8 @@ export function LoginForm({ initialStep }: { initialStep: "password" | "2fa" }) 
           return;
         }
       } else {
-        await api("POST", "/auth/2fa/verify", { code });
+        if (backup) await api("POST", "/auth/2fa/backup", { code });
+        else await api("POST", "/auth/2fa/verify", { code });
       }
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка сбрасывает клиентское состояние после смены сессии
       window.location.href = "/";
@@ -53,12 +56,20 @@ export function LoginForm({ initialStep }: { initialStep: "password" | "2fa" }) 
         </>
       ) : (
         <div className="grid gap-1.5">
-          <Label htmlFor="code">Код из приложения-аутентификатора</Label>
-          <Input id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} className="num text-center text-lg tracking-[0.4em]" autoFocus />
+          <Label htmlFor="code">{backup ? "Резервный код (xxxx-xxxx)" : "Код из приложения-аутентификатора"}</Label>
+          {backup ? (
+            <Input id="code" autoComplete="one-time-code" maxLength={9} value={code} onChange={(e) => setCode(e.target.value.trim())} className="num text-center text-lg tracking-widest" autoFocus />
+          ) : (
+            <Input id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} className="num text-center text-lg tracking-[0.4em]" autoFocus />
+          )}
+          <button type="button" className="justify-self-start text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setBackup(!backup); setCode(""); setError(null); }}>
+            {backup ? "Ввести код из приложения" : "Нет доступа к приложению? Войти по резервному коду"}
+          </button>
         </div>
       )}
       {error && <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-destructive">{error}</p>}
       <Button type="submit" disabled={busy}>{busy ? "Проверяем…" : step === "password" ? "Войти" : "Подтвердить"}</Button>
+      {step === "password" && <Link href="/forgot-password" className="justify-self-center text-sm text-muted-foreground underline-offset-2 hover:underline">Забыли пароль?</Link>}
     </form>
   );
 }

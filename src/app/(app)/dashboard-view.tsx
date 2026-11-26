@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { CalendarClock, ListChecks, PackageOpen, Settings2, Store, Truck, Lock } from "lucide-react";
+import { CalendarClock, ListChecks, Settings2, Store, Truck, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -18,6 +18,7 @@ import { api } from "@/lib/api-client";
 import type { dashboardData } from "@/server/services/misc";
 import type { financeReport } from "@/server/services/finance";
 import { cn } from "@/lib/utils";
+import { OnboardingBanner, SalesWidget, StockWidget, TodayWidget, type Onboarding, type Ops } from "./ops-widgets";
 
 type Data = Awaited<ReturnType<typeof dashboardData>>;
 type Finance = Awaited<ReturnType<typeof financeReport>> | null;
@@ -30,6 +31,7 @@ const WIDGETS = [
   { key: "deliveries", label: "Ближайшие поставки" },
   { key: "sales", label: "Продажи по категориям и топ товаров" },
   { key: "stock", label: "Критические остатки" },
+  { key: "today", label: "Сегодня: заказы, производство, мои задачи" },
 ] as const;
 
 export function DashboardView(props: {
@@ -43,7 +45,11 @@ export function DashboardView(props: {
   canOpening: boolean;
   widgets: string[] | null;
   deliveries: { id: string; name: string; date: string; supplier: string | null; projectId: string }[];
+  ops: Ops;
+  onboarding: Onboarding;
+  budget: { expensePlan: number; expenseFact: number; incomePlan: number; incomeFact: number } | null;
 }) {
+  const { ops, budget } = props;
   const { data, finance, canFinance } = props;
   const router = useRouter();
   const [enabled, setEnabled] = useState<string[]>(props.widgets ?? WIDGETS.map((w) => w.key));
@@ -90,6 +96,7 @@ export function DashboardView(props: {
           </>
         }
       />
+      <OnboardingBanner o={props.onboarding} />
 
       {canFinance ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -101,9 +108,10 @@ export function DashboardView(props: {
           <Metric label="Себестоимость продаж" value={formatRub(pnl?.cogs ?? 0)} empty={!has} />
           <Metric label="Денежные остатки" value={formatRub(finance?.totalBalance ?? 0)} hint={finance?.hasAccounts ? `${finance.balances.length} счетов` : "Счета не добавлены"} empty={!finance?.hasAccounts} />
           <Metric label="Дебиторка / кредиторка" value={`${formatRub(finance?.debts.receivable ?? 0)} / ${formatRub(finance?.debts.payable ?? 0)}`} hint="по плановым операциям" empty={!finance?.txCount} />
-          <Metric label="Средний чек" value="" empty hint="нужны данные кассы (iiko / Saby)" />
-          <Metric label="Количество покупок" value="" empty hint="нужны данные кассы" />
-          <Metric label="Выполнение финплана" value="" empty hint="финансовый план не задан" />
+          <Metric label="Средний чек" value={ops.sales?.avgCheckKop != null ? formatRub(ops.sales.avgCheckKop) : ""} empty={ops.sales?.avgCheckKop == null} hint={ops.sales?.avgCheckKop != null ? "7 дней, по чекам" : "нужны данные кассы"} />
+          <Metric label="Покупок сегодня" value={ops.sales?.hasData ? String(ops.sales.todayChecks) : ""} empty={!ops.sales?.hasData} hint={ops.sales?.hasData ? `выручка ${formatRub(ops.sales.todayKop)}` : "нужны данные кассы"} />
+          <Metric label="Выполнение финплана" value={budget && budget.incomePlan > 0 ? `${Math.round((budget.incomeFact / budget.incomePlan) * 100)}%` : ""} empty={!budget || budget.incomePlan === 0}
+            hint={budget && budget.incomePlan > 0 ? `доходы месяца; расходы ${budget.expensePlan ? Math.round((budget.expenseFact / budget.expensePlan) * 100) + "% плана" : "без плана"}` : "бюджет месяца не задан"} />
           <Metric label="На согласовании" value={String(finance?.pendingApproval ?? 0)} hint="расходов" />
         </div>
       ) : (
@@ -220,16 +228,9 @@ export function DashboardView(props: {
           </Section>
         )}
 
-        {on("sales") && (
-          <Section title="Продажи по категориям · топ товаров">
-            <EmptyState icon={<PackageOpen />} title="Нет данных о продажах" description="Появятся после подключения кассы (iiko или Saby) или импорта отчётов продаж — версия 3.0." />
-          </Section>
-        )}
-        {on("stock") && (
-          <Section title="Критические остатки">
-            <EmptyState icon={<PackageOpen />} title="Складской учёт ещё не ведётся" description="Модуль «Склад» запланирован в версии 2.0." />
-          </Section>
-        )}
+        {on("today") && (ops.orders || ops.production || ops.myTasks) && <TodayWidget ops={ops} />}
+        {on("sales") && ops.sales && <SalesWidget s={ops.sales} />}
+        {on("stock") && ops.criticalStock && <StockWidget items={ops.criticalStock} />}
       </div>
 
       <Dialog open={customize} onOpenChange={setCustomize}>
