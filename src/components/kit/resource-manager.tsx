@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Plus } from "lucide-react";
@@ -48,6 +48,7 @@ export function ResourceManager<T extends Row>({
   initialFilters?: Record<string, string>;
 }) {
   const router = useRouter();
+  const urlQ = useSearchParams().get("q") ?? undefined;
   const confirm = useConfirm();
   const [editing, setEditing] = useState<T | "new" | null>(null);
   const actions: RowAction<T>[] = canEdit
@@ -82,7 +83,7 @@ export function ResourceManager<T extends Row>({
           filters={filters}
           search={search}
           searchPlaceholder={searchPlaceholder}
-          initialSearch={initialSearch}
+          initialSearch={initialSearch || urlQ}
           initialFilters={initialFilters}
           actions={actions.length ? actions : undefined}
           onRowClick={onRowClick ?? (canEdit ? (r) => setEditing(r) : undefined)}

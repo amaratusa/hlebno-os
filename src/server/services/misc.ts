@@ -5,6 +5,7 @@ import { budgetSummary, warningText } from "@/lib/calc/budget";
 import { formatRub, toKop } from "@/lib/money";
 import { todayMsk, addDays, parseDateOnly } from "@/lib/dates";
 import type { Prisma } from "@/generated/prisma/client";
+import { criticalStock } from "./ops/insights";
 
 export interface SearchResult { type: string; id: string; title: string; subtitle?: string; href: string }
 
@@ -35,6 +36,31 @@ export async function search(ctx: AuthCtx, q: string): Promise<SearchResult[]> {
   if (can(ctx, "finance.view")) {
     const t = await db.transaction.findMany({ where: { legalEntityId: ents, OR: [{ description: contains }, { counterparty: contains }] }, orderBy: { date: "desc" }, take: 8 });
     out.push(...t.map((x) => ({ type: "Операция", id: x.id, title: x.description, subtitle: `${x.date.toISOString().slice(0, 10)} · ${formatRub(toKop(x.amountKop))}`, href: `/finance?q=${encodeURIComponent(x.description)}` })));
+  }
+  const [products, items, recipes, customers, employees, documents, tasks] = await Promise.all([
+    can(ctx, "assortment.view") ? db.product.findMany({ where: { OR: [{ name: contains }, { sku: contains }] }, take: 6 }) : [],
+    can(ctx, "warehouse.view") || can(ctx, "purchasing.view") ? db.stockItem.findMany({ where: { OR: [{ name: contains }, { sku: contains }] }, take: 6 }) : [],
+    can(ctx, "recipes.view") ? db.recipe.findMany({ where: { name: contains }, take: 5 }) : [],
+    can(ctx, "customers.view") ? db.customer.findMany({ where: { OR: [{ name: contains }, { phone: contains }, { email: contains }] }, take: 5 }) : [],
+    can(ctx, "staff.view") ? db.employee.findMany({ where: { legalEntityId: ents, OR: [{ fullName: contains }, { phone: contains }] }, take: 5 }) : [],
+    can(ctx, "documents.view") ? db.document.findMany({ where: { OR: [{ legalEntityId: ents }, { legalEntityId: null }], AND: [{ OR: [{ title: contains }, { number: contains }] }] }, take: 5 }) : [],
+    can(ctx, "tasks.view") ? db.workTask.findMany({ where: { title: contains, ...(can(ctx, "tasks.edit") ? {} : { assigneeId: ctx.user.id }) }, take: 5 }) : [],
+  ]);
+  out.push(...products.map((x) => ({ type: "Товар", id: x.id, title: x.name, subtitle: x.sku ?? undefined, href: `/assortment/${x.id}` })));
+  out.push(...items.map((x) => ({ type: "Номенклатура склада", id: x.id, title: x.name, subtitle: x.sku ?? undefined, href: `/warehouse/items?q=${encodeURIComponent(x.name)}` })));
+  out.push(...recipes.map((x) => ({ type: "Техкарта", id: x.id, title: x.name, href: `/recipes/${x.id}` })));
+  out.push(...customers.map((x) => ({ type: "Клиент", id: x.id, title: x.name, subtitle: x.phone ?? undefined, href: `/customers?q=${encodeURIComponent(x.name)}` })));
+  out.push(...employees.map((x) => ({ type: "Сотрудник", id: x.id, title: x.fullName, href: `/staff?q=${encodeURIComponent(x.fullName)}` })));
+  out.push(...documents.map((x) => ({ type: "Документ", id: x.id, title: x.title, subtitle: x.number ?? undefined, href: `/documents/${x.id}` })));
+  out.push(...tasks.map((x) => ({ type: "Задача", id: x.id, title: x.title, href: `/tasks?q=${encodeURIComponent(x.title)}` })));
+  const num = /^\d{1,9}$/.test(term.replace(/^№\s*/, "")) ? Number(term.replace(/^№\s*/, "")) : null;
+  if (num !== null && can(ctx, "orders.view")) {
+    const o = await db.order.findMany({ where: { legalEntityId: ents, number: num }, include: { customer: { select: { name: true } } }, take: 3 });
+    out.push(...o.map((x) => ({ type: "Заказ", id: x.id, title: `Заказ №${x.number}`, subtitle: x.customer?.name, href: `/orders/${x.id}` })));
+  }
+  if (num !== null && can(ctx, "purchasing.view")) {
+    const o = await db.purchaseOrder.findMany({ where: { legalEntityId: ents, number: num }, include: { supplier: { select: { name: true } } }, take: 3 });
+    out.push(...o.map((x) => ({ type: "Заявка поставщику", id: x.id, title: `Заявка №${x.number}`, subtitle: x.supplier?.name, href: `/purchasing/${x.id}` })));
   }
   if (can(ctx, "users.manage")) {
     const u = await db.user.findMany({ where: { OR: [{ name: contains }, { email: contains }] }, take: 5 });
@@ -96,6 +122,30 @@ export async function notifications(ctx: AuthCtx): Promise<Notice[]> {
   if (can(ctx, "finance.view")) {
     const n = await db.transaction.count({ where: { legalEntityId: ents, status: "PLANNED", recurrence: "NONE", date: { lt: parseDateOnly(today) } } });
     if (n) out.push({ id: "overdue-pay", level: "critical", title: `Просроченные плановые платежи: ${n}`, href: "/finance/calendar" });
+  }
+  const todayD = parseDateOnly(today);
+  const in30 = parseDateOnly(addDays(today, 30));
+  if (can(ctx, "warehouse.view") || can(ctx, "purchasing.view")) {
+    const crit = await criticalStock(ctx);
+    if (crit.length) out.push({ id: "crit-stock", level: "critical", title: `Ниже минимального остатка: ${crit.length}`, detail: crit.slice(0, 4).map((c) => c.name).join(", "), href: "/purchasing/recommendations" });
+    const exp = await db.stockMovement.count({ where: { legalEntityId: ents, type: { in: ["RECEIPT", "PRODUCTION_IN"] }, expiryDate: { gte: todayD, lte: parseDateOnly(addDays(today, 3)) } } });
+    if (exp) out.push({ id: "exp-batches", level: "warning", title: `Партии с истекающим сроком (3 дня): ${exp}`, detail: "Проверьте остатки и спишите просроченное", href: "/warehouse" });
+  }
+  if (can(ctx, "orders.view")) {
+    const n = await db.order.count({ where: { legalEntityId: ents, status: "NEW" } });
+    if (n) out.push({ id: "new-orders", level: "info", title: `Новые заказы: ${n}`, detail: "Ожидают подтверждения", href: "/orders" });
+  }
+  if (can(ctx, "documents.view")) {
+    const n = await db.document.count({ where: { OR: [{ legalEntityId: ents }, { legalEntityId: null }], status: { not: "ARCHIVED" }, validUntil: { not: null, lte: in30 } } });
+    if (n) out.push({ id: "docs-exp", level: "warning", title: `Документы истекают в течение 30 дней или просрочены: ${n}`, href: "/documents" });
+  }
+  if (can(ctx, "staff.view")) {
+    const n = await db.employee.count({ where: { legalEntityId: ents, status: { not: "FIRED" }, medicalBookUntil: { not: null, lte: in30 } } });
+    if (n) out.push({ id: "med-books", level: "warning", title: `Медкнижки: истекают или просрочены у ${n} сотр.`, href: "/staff" });
+  }
+  if (can(ctx, "tasks.view")) {
+    const n = await db.workTask.count({ where: { assigneeId: ctx.user.id, status: { not: "DONE" }, dueDate: { lt: todayD } } });
+    if (n) out.push({ id: "my-overdue", level: "warning", title: `Ваши просроченные задачи: ${n}`, href: "/tasks" });
   }
   return out;
 }
