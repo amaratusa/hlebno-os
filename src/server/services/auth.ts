@@ -1,0 +1,132 @@
+import { db } from "../db";
+import { audit } from "../audit";
+import { badRequest, unauthorized } from "../errors";
+import { hashToken, randomToken, encrypt, decrypt } from "../auth/crypto";
+import { dummyVerify, hashPassword, passwordProblems, verifyPassword } from "../auth/password";
+import { generateTotpSecret, otpauthUri, verifyTotp } from "../auth/totp";
+import { SESSION_TTL_MS, type AuthCtx } from "../auth/context";
+import { PRIVILEGED_ROLES } from "../auth/permissions";
+import type { RoleCode } from "@/lib/labels";
+
+const MAX_FAILED = 5;
+const LOCK_MS = 15 * 60 * 1000;
+
+
+export async function login(email: string, password: string, meta: { ip: string | null; userAgent: string | null }) {
+  const user = await db.user.findUnique({ where: { email: email.toLowerCase() } });
+  if (!user || !user.isActive) {
+    await dummyVerify(password);
+    await audit(null, "auth.login_failed", "user", null, { summary: `Неудачный вход: ${email}` });
+    throw unauthorized("Неверный email или пароль");
+  }
+  if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    throw unauthorized("Слишком много попыток. Повторите через 15 минут");
+  }
+  const ok = await verifyPassword(password, user.passwordHash);
+  if (!ok) {
+    const failed = user.failedLogins + 1;
+    await db.user.update({
+      where: { id: user.id },
+      data: { failedLogins: failed >= MAX_FAILED ? 0 : failed, lockedUntil: failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MS) : null },
+    });
+    await audit(null, "auth.login_failed", "user", user.id, { summary: `Неверный пароль: ${email}` });
+    throw unauthorized("Неверный email или пароль");
+  }
+  await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  const token = randomToken();
+  const session = await db.session.create({
+    data: {
+      tokenHash: hashToken(token),
+      userId: user.id,
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+      twoFactorPending: user.totpEnabled,
+      ip: meta.ip,
+      userAgent: meta.userAgent?.slice(0, 300) ?? null,
+    },
+  });
+  await audit({ user: { id: user.id } as AuthCtx["user"], ip: meta.ip }, "auth.login", "session", session.id, {
+    summary: user.totpEnabled ? "Вход: ожидается код 2FA" : "Вход в систему",
+  });
+  return { token, twoFactorRequired: user.totpEnabled };
+}
+
+export async function verifySecondFactor(ctx: AuthCtx, code: string) {
+  if (!ctx.twoFactorPending) return { ok: true };
+  const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  if (!user.totpSecret || !verifyTotp(decrypt(user.totpSecret), code)) {
+    await audit(ctx, "auth.2fa_failed", "session", ctx.sessionId);
+    throw unauthorized("Неверный код");
+  }
+  await db.session.update({ where: { id: ctx.sessionId }, data: { twoFactorPending: false } });
+  await audit(ctx, "auth.2fa_passed", "session", ctx.sessionId);
+  return { ok: true };
+}
+
+export async function logout(ctx: AuthCtx | null) {
+  if (!ctx) return;
+  await db.session.update({ where: { id: ctx.sessionId }, data: { revokedAt: new Date() } });
+  await audit(ctx, "auth.logout", "session", ctx.sessionId);
+}
+
+export async function me(ctx: AuthCtx) {
+  return {
+    user: ctx.user,
+    permissions: [...ctx.permissions],
+    legalEntityIds: ctx.legalEntityIds,
+    twoFactorRecommended: PRIVILEGED_ROLES.includes(ctx.user.role as RoleCode) && !ctx.user.totpEnabled,
+  };
+}
+
+export async function setup2fa(ctx: AuthCtx) {
+  const secret = generateTotpSecret();
+  await db.user.update({ where: { id: ctx.user.id }, data: { totpSecret: encrypt(secret), totpEnabled: false } });
+  await audit(ctx, "auth.2fa_setup", "user", ctx.user.id);
+  return { secret, otpauthUri: otpauthUri(secret, ctx.user.email) };
+}
+
+export async function enable2fa(ctx: AuthCtx, code: string) {
+  const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  if (!user.totpSecret) throw badRequest("Сначала начните настройку 2FA");
+  if (!verifyTotp(decrypt(user.totpSecret), code)) throw badRequest("Неверный код");
+  await db.user.update({ where: { id: user.id }, data: { totpEnabled: true } });
+  await audit(ctx, "auth.2fa_enabled", "user", user.id);
+  return { ok: true };
+}
+
+export async function disable2fa(ctx: AuthCtx, password: string, code: string) {
+  const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  if (!(await verifyPassword(password, user.passwordHash))) throw badRequest("Неверный пароль");
+  if (!user.totpSecret || !verifyTotp(decrypt(user.totpSecret), code)) throw badRequest("Неверный код");
+  await db.user.update({ where: { id: user.id }, data: { totpEnabled: false, totpSecret: null } });
+  await audit(ctx, "auth.2fa_disabled", "user", user.id);
+  return { ok: true };
+}
+
+export async function changePassword(ctx: AuthCtx, current: string, next: string) {
+  const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  if (!(await verifyPassword(current, user.passwordHash))) throw badRequest("Текущий пароль неверен");
+  const problem = passwordProblems(next);
+  if (problem) throw badRequest(problem);
+  await db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(next), mustChangePassword: false } });
+  // Завершаем все остальные сессии пользователя.
+  await db.session.updateMany({ where: { userId: user.id, id: { not: ctx.sessionId }, revokedAt: null }, data: { revokedAt: new Date() } });
+  await audit(ctx, "auth.password_changed", "user", user.id, { summary: "Пароль изменён, другие сессии завершены" });
+  return { ok: true };
+}
+
+export async function listSessions(ctx: AuthCtx) {
+  const sessions = await db.session.findMany({
+    where: { userId: ctx.user.id, revokedAt: null, expiresAt: { gt: new Date() } },
+    orderBy: { lastSeenAt: "desc" },
+    select: { id: true, createdAt: true, lastSeenAt: true, ip: true, userAgent: true, expiresAt: true },
+  });
+  return sessions.map((s) => ({ ...s, current: s.id === ctx.sessionId }));
+}
+
+export async function revokeSession(ctx: AuthCtx, id: string) {
+  const s = await db.session.findFirst({ where: { id, userId: ctx.user.id } });
+  if (!s) throw badRequest("Сессия не найдена");
+  await db.session.update({ where: { id }, data: { revokedAt: new Date() } });
+  await audit(ctx, "auth.session_revoked", "session", id);
+  return { ok: true };
+}

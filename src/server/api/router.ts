@@ -1,0 +1,139 @@
+import { z, ZodError, type ZodType } from "zod";
+import { AppError, forbidden } from "../errors";
+import { ctxFromRequest, type AuthCtx } from "../auth/context";
+
+export type Method = "GET" | "POST" | "PATCH" | "DELETE";
+
+export interface HandlerArgs<B> {
+  req: Request;
+  ctx: AuthCtx;
+  params: Record<string, string>;
+  query: URLSearchParams;
+  body: B;
+}
+
+export interface RouteDef<B = unknown> {
+  method: Method;
+  path: string;
+  summary: string;
+  tag: string;
+  /** false — маршрут доступен без входа (логин). */
+  auth?: boolean;
+  /** Разрешить сессию, ожидающую второй фактор. */
+  allowPending2fa?: boolean;
+  body?: ZodType<B>;
+  /** Тело PATCH: произвольный объект, валидация полной схемой после слияния с текущей записью. */
+  patch?: boolean;
+  /** multipart/form-data — обработчик сам читает req.formData(). */
+  multipart?: boolean;
+  /** Ответ 201 Created. */
+  created?: boolean;
+  handler: (args: HandlerArgs<B>) => Promise<unknown>;
+}
+
+export function defineRoute<B>(def: RouteDef<B>): RouteDef<unknown> {
+  return def as RouteDef<unknown>;
+}
+
+function match(pattern: string, path: string): Record<string, string> | null {
+  const p = pattern.split("/").filter(Boolean);
+  const s = path.split("/").filter(Boolean);
+  if (p.length !== s.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < p.length; i++) {
+    if (p[i].startsWith(":")) {
+      if (!/^[\w-]{1,64}$/.test(s[i])) return null;
+      params[p[i].slice(1)] = s[i];
+    } else if (p[i] !== s[i]) return null;
+  }
+  return params;
+}
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? Number(v) : v)), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+export function errorResponse(e: unknown) {
+  if (e instanceof AppError) return json({ error: { code: e.code, message: e.message, details: e.details } }, e.status);
+  if (e instanceof ZodError) {
+    const first = e.issues[0];
+    return json({ error: { code: "validation", message: first ? `${first.path.join(".") || "Данные"}: ${first.message}` : "Ошибка валидации", details: z.flattenError(e) } }, 400);
+  }
+  const code = (e as { code?: string })?.code;
+  if (code === "P2002") return json({ error: { code: "conflict", message: "Запись с такими данными уже существует" } }, 409);
+  if (code === "P2003") return json({ error: { code: "conflict", message: "Запись связана с другими данными и не может быть изменена" } }, 409);
+  if (code === "P2025") return json({ error: { code: "not_found", message: "Не найдено" } }, 404);
+  console.error("[api] unhandled", e);
+  return json({ error: { code: "internal", message: "Внутренняя ошибка сервера" } }, 500);
+}
+
+/** Защита от CSRF: для изменяющих запросов Origin (если есть) должен совпадать с хостом. */
+function checkOrigin(req: Request) {
+  const origin = req.headers.get("origin");
+  if (!origin) return;
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    throw forbidden("Недопустимый Origin");
+  }
+  const allowed = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (originHost !== host && !allowed.includes(origin)) throw forbidden("Запрос с чужого домена отклонён");
+}
+
+export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
+  return async function dispatch(req: Request): Promise<Response> {
+    try {
+      const url = new URL(req.url);
+      const path = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) || "/" : url.pathname;
+      const method = req.method.toUpperCase() as Method;
+      let found: { route: RouteDef; params: Record<string, string> } | null = null;
+      let pathMatched = false;
+      for (const route of routes) {
+        const params = match(route.path, path);
+        if (!params) continue;
+        pathMatched = true;
+        if (route.method === method) {
+          found = { route, params };
+          break;
+        }
+      }
+      if (!found) return json({ error: { code: pathMatched ? "method_not_allowed" : "not_found", message: pathMatched ? "Метод не поддерживается" : "Маршрут не найден" } }, pathMatched ? 405 : 404);
+      const { route, params } = found;
+      if (method !== "GET") checkOrigin(req);
+      let ctx: AuthCtx | null = null;
+      if (route.auth !== false) {
+        ctx = await ctxFromRequest(req);
+        if (!ctx) return json({ error: { code: "unauthorized", message: "Требуется вход в систему" } }, 401);
+        if (ctx.twoFactorPending && !route.allowPending2fa) return json({ error: { code: "2fa_required", message: "Требуется код двухфакторной аутентификации" } }, 401);
+      }
+      let body: unknown = undefined;
+      if (!route.multipart && (method === "POST" || method === "PATCH")) {
+        const text = await req.text();
+        if (text.length > 1_000_000) return json({ error: { code: "too_large", message: "Слишком большой запрос" } }, 413);
+        let raw: unknown = {};
+        if (text) {
+          try {
+            raw = JSON.parse(text);
+          } catch {
+            return json({ error: { code: "bad_json", message: "Некорректный JSON" } }, 400);
+          }
+        }
+        if (route.body) body = route.body.parse(raw);
+        else if (route.patch) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return json({ error: { code: "bad_request", message: "Ожидается объект" } }, 400);
+          body = raw;
+        } else body = raw;
+      }
+      const result = await route.handler({ req, ctx: ctx as AuthCtx, params, query: url.searchParams, body });
+      if (result instanceof Response) return result;
+      return json(result ?? { ok: true }, route.created ? 201 : 200);
+    } catch (e) {
+      return errorResponse(e);
+    }
+  };
+}

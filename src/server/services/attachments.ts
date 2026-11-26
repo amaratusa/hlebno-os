@@ -1,0 +1,97 @@
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { db } from "../db";
+import { audit } from "../audit";
+import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
+import type { Permission } from "../auth/permissions";
+import { badRequest, notFound } from "../errors";
+import { serialize } from "./common";
+
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const ALLOWED_MIME = new Set([
+  "application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword", "application/vnd.ms-excel", "text/csv", "text/plain",
+]);
+
+type EntityType = "project" | "budgetItem" | "supplier" | "participant" | "transaction";
+const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
+  project: { view: "opening.view", edit: "opening.edit" },
+  budgetItem: { view: "opening.view", edit: "opening.edit" },
+  supplier: { view: "suppliers.view", edit: "suppliers.edit" },
+  participant: { view: "investments.view", edit: "investments.edit" },
+  transaction: { view: "finance.view", edit: "finance.edit" },
+};
+
+function uploadDir() {
+  return path.resolve(process.env.UPLOAD_DIR ?? "./storage/uploads");
+}
+
+function isEntityType(t: string): t is EntityType {
+  return t in PERMS;
+}
+
+/** Проверить существование сущности и доступ к её юрлицу. */
+async function checkEntity(ctx: AuthCtx, type: EntityType, id: string) {
+  let legalEntityId: string | null = null;
+  switch (type) {
+    case "project": legalEntityId = (await db.openingProject.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "budgetItem": legalEntityId = (await db.budgetItem.findUnique({ where: { id }, include: { project: true } }))?.project.legalEntityId ?? null; break;
+    case "participant": legalEntityId = (await db.participant.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "transaction": legalEntityId = (await db.transaction.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "supplier":
+      if (!(await db.supplier.findUnique({ where: { id } }))) throw notFound("Объект не найден");
+      return;
+  }
+  if (!legalEntityId) throw notFound("Объект не найден");
+  assertEntity(ctx, legalEntityId);
+}
+
+export function safeFileName(name: string) {
+  const base = name.split(/[\\/]/).pop() ?? "file";
+  return base.replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(0, 150) || "file";
+}
+
+export async function upload(ctx: AuthCtx, entityType: string, entityId: string, file: File) {
+  if (!isEntityType(entityType)) throw badRequest("Неизвестный тип объекта");
+  assertPerm(ctx, PERMS[entityType].edit);
+  await checkEntity(ctx, entityType, entityId);
+  if (file.size === 0) throw badRequest("Пустой файл");
+  if (file.size > MAX_UPLOAD_BYTES) throw badRequest("Файл больше 15 МБ");
+  const mime = file.type || "application/octet-stream";
+  if (!ALLOWED_MIME.has(mime)) throw badRequest("Недопустимый тип файла. Разрешены PDF, изображения, документы Office, CSV");
+  const key = `${new Date().toISOString().slice(0, 7)}/${randomUUID()}`;
+  const dest = path.join(uploadDir(), key);
+  await mkdir(path.dirname(dest), { recursive: true });
+  await writeFile(dest, Buffer.from(await file.arrayBuffer()));
+  const a = await db.attachment.create({
+    data: { entityType, entityId, fileName: safeFileName(file.name), mimeType: mime, sizeBytes: file.size, storageKey: key, uploadedById: ctx.user.id },
+  });
+  await audit(ctx, "attachment.uploaded", entityType, entityId, { summary: a.fileName, after: a });
+  return serialize(a);
+}
+
+export async function download(ctx: AuthCtx, id: string) {
+  const a = await db.attachment.findUnique({ where: { id } });
+  if (!a || !isEntityType(a.entityType)) throw notFound("Файл не найден");
+  assertPerm(ctx, PERMS[a.entityType].view);
+  await checkEntity(ctx, a.entityType, a.entityId);
+  const full = path.join(uploadDir(), a.storageKey);
+  if (!full.startsWith(uploadDir())) throw notFound();
+  const data = await readFile(full).catch(() => null);
+  if (!data) throw notFound("Файл отсутствует в хранилище");
+  return { attachment: a, data };
+}
+
+export async function remove(ctx: AuthCtx, id: string) {
+  const a = await db.attachment.findUnique({ where: { id } });
+  if (!a || !isEntityType(a.entityType)) throw notFound("Файл не найден");
+  assertPerm(ctx, PERMS[a.entityType].edit);
+  await checkEntity(ctx, a.entityType, a.entityId);
+  await db.attachment.delete({ where: { id } });
+  await unlink(path.join(uploadDir(), a.storageKey)).catch(() => undefined);
+  await audit(ctx, "attachment.deleted", a.entityType, a.entityId, { summary: a.fileName, before: a });
+  return { ok: true };
+}

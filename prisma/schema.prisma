@@ -1,0 +1,638 @@
+// ХЛЕБНО OS — схема базы данных.
+// Деньги хранятся в целых копейках (BigInt), см. DATABASE.md.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Справочники организации ─────────────────────────
+
+enum LegalEntityStatus {
+  PLANNED
+  REGISTERING
+  ACTIVE
+  CLOSED
+}
+
+model LegalEntity {
+  id           String            @id @default(cuid())
+  name         String
+  legalForm    String            @default("ООО")
+  inn          String?
+  kpp          String?
+  ogrn         String?
+  legalAddress String?
+  status       LegalEntityStatus @default(PLANNED)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  outlets      Outlet[]
+  accounts     Account[]
+  participants Participant[]
+  projects     OpeningProject[]
+  transactions Transaction[]
+  members      UserLegalEntity[]
+  imports      ImportBatch[]
+}
+
+enum OutletStatus {
+  PLANNED
+  OPENING
+  OPEN
+  CLOSED
+}
+
+model Outlet {
+  id            String       @id @default(cuid())
+  legalEntityId String
+  legalEntity   LegalEntity  @relation(fields: [legalEntityId], references: [id])
+  name          String
+  city          String
+  address       String?
+  status        OutletStatus @default(PLANNED)
+  openingDate   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  projects     OpeningProject[]
+  accounts     Account[]
+  transactions Transaction[]
+
+  @@index([legalEntityId])
+}
+
+// ───────────────────────── Пользователи и доступ ─────────────────────────
+
+enum Role {
+  OWNER
+  CEO
+  ADMIN
+  FINANCE_MANAGER
+  ACCOUNTANT
+  OUTLET_MANAGER
+  TECHNOLOGIST
+  BAKER
+  STOREKEEPER
+  SELLER
+  COURIER
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  name               String
+  passwordHash       String
+  role               Role
+  isActive           Boolean   @default(true)
+  totpSecret         String?
+  totpEnabled        Boolean   @default(false)
+  failedLogins       Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  mustChangePassword Boolean   @default(false)
+  dashboardWidgets   Json?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  permissions UserPermission[]
+  sessions    Session[]
+  memberships UserLegalEntity[]
+  auditLogs   AuditLog[]
+
+  createdProjects  OpeningProject[] @relation("ProjectCreator")
+  responsibleItems BudgetItem[]     @relation("ItemResponsible")
+  assignedTasks    ProjectTask[]    @relation("TaskAssignee")
+}
+
+model UserPermission {
+  id         String           @id @default(cuid())
+  userId     String
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission String
+  effect     PermissionEffect
+
+  @@unique([userId, permission])
+}
+
+model UserLegalEntity {
+  userId        String
+  legalEntityId String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  legalEntity   LegalEntity @relation(fields: [legalEntityId], references: [id], onDelete: Cascade)
+
+  @@id([userId, legalEntityId])
+}
+
+model Session {
+  id               String    @id @default(cuid())
+  tokenHash        String    @unique
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now())
+  expiresAt        DateTime
+  lastSeenAt       DateTime  @default(now())
+  revokedAt        DateTime?
+  twoFactorPending Boolean   @default(false)
+  ip               String?
+  userAgent        String?
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  summary    String?
+  before     Json?
+  after      Json?
+  ip         String?
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  entityType   String
+  entityId     String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String   @unique
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+// ───────────────────────── Открытие бизнеса ─────────────────────────
+
+enum ProjectStatus {
+  DRAFT
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+model OpeningProject {
+  id             String        @id @default(cuid())
+  legalEntityId  String
+  legalEntity    LegalEntity   @relation(fields: [legalEntityId], references: [id])
+  outletId       String?
+  outlet         Outlet?       @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  name           String
+  city           String
+  address        String?
+  targetDate     DateTime?
+  status         ProjectStatus @default(DRAFT)
+  description    String?
+  budgetLimitKop BigInt?
+  createdById    String?
+  createdBy      User?         @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items BudgetItem[]
+  tasks ProjectTask[]
+
+  @@index([legalEntityId])
+}
+
+model OpeningCategory {
+  id        String       @id @default(cuid())
+  code      String       @unique
+  name      String
+  sortOrder Int          @default(0)
+  isSystem  Boolean      @default(false)
+  items     BudgetItem[]
+}
+
+enum BudgetItemStatus {
+  PLANNED
+  APPROVED
+  ORDERED
+  DELIVERED
+  CANCELLED
+}
+
+enum FundingSource {
+  UNDEFINED
+  OWN_FUNDS
+  PARTICIPANT_CONTRIBUTION
+  PARTICIPANT_LOAN
+  BANK_LOAN
+  REVENUE
+  OTHER
+}
+
+model BudgetItem {
+  id            String           @id @default(cuid())
+  projectId     String
+  project       OpeningProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  categoryId    String
+  category      OpeningCategory  @relation(fields: [categoryId], references: [id])
+  name          String
+  quantity      Float            @default(1)
+  unit          String?
+  plannedKop    BigInt
+  actualCostKop BigInt?
+  status        BudgetItemStatus @default(PLANNED)
+  supplierId    String?
+  supplier      Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  deliveryDate  DateTime?
+  dueDate       DateTime?
+  fundingSource FundingSource    @default(UNDEFINED)
+  fundingNote   String?
+  responsibleId String?
+  responsible   User?            @relation("ItemResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
+  comment       String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  payments BudgetPayment[]
+
+  @@index([projectId])
+}
+
+model BudgetPayment {
+  id            String       @id @default(cuid())
+  itemId        String
+  item          BudgetItem   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  amountKop     BigInt
+  paidAt        DateTime
+  confirmed     Boolean      @default(false)
+  confirmedAt   DateTime?
+  confirmedById String?
+  accountId     String?
+  transactionId String?      @unique
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  comment       String?
+  createdById   String?
+  createdAt     DateTime     @default(now())
+
+  @@index([itemId])
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  DONE
+}
+
+model ProjectTask {
+  id          String         @id @default(cuid())
+  projectId   String
+  project     OpeningProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  checklist   String         @default("Общее")
+  title       String
+  description String?
+  status      TaskStatus     @default(TODO)
+  dueDate     DateTime?
+  assigneeId  String?
+  assignee    User?          @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  sortOrder   Int            @default(0)
+  completedAt DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([projectId])
+}
+
+// ───────────────────────── Инвестиции и собственники ─────────────────────────
+
+enum ParticipantKind {
+  PERSON
+  COMPANY
+}
+
+enum ShareStatus {
+  NOT_DEFINED
+  DRAFT
+  AGREED
+  REGISTERED
+}
+
+model Participant {
+  id                     String          @id @default(cuid())
+  legalEntityId          String
+  legalEntity            LegalEntity     @relation(fields: [legalEntityId], references: [id])
+  kind                   ParticipantKind @default(PERSON)
+  displayName            String
+  contact                String?
+  notes                  String?
+  shareBp                Int?
+  shareStatus            ShareStatus     @default(NOT_DEFINED)
+  charterContributionKop BigInt?
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  contributions Contribution[]
+  loans         ParticipantLoan[]
+  payouts       Payout[]
+  transactions  Transaction[]
+
+  @@index([legalEntityId])
+}
+
+enum ContributionType {
+  CASH
+  PROPERTY
+  INTANGIBLE
+}
+
+enum ContributionPurpose {
+  CHARTER_CAPITAL
+  PROPERTY_CONTRIBUTION
+  OTHER_INVESTMENT
+}
+
+enum OperationStatus {
+  PLANNED
+  COMPLETED
+  CANCELLED
+}
+
+model Contribution {
+  id              String              @id @default(cuid())
+  participantId   String
+  participant     Participant         @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  type            ContributionType
+  purpose         ContributionPurpose
+  amountKop       BigInt
+  valuationAgreed Boolean             @default(false)
+  valuationNote   String?
+  date            DateTime
+  status          OperationStatus     @default(PLANNED)
+  comment         String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+}
+
+enum LoanStatus {
+  PLANNED
+  ACTIVE
+  REPAID
+  CANCELLED
+}
+
+model ParticipantLoan {
+  id            String      @id @default(cuid())
+  participantId String
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  principalKop  BigInt
+  annualRateBp  Int?
+  issuedAt      DateTime
+  dueDate       DateTime?
+  status        LoanStatus  @default(PLANNED)
+  terms         String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  repayments LoanRepayment[]
+}
+
+enum RepaymentKind {
+  PRINCIPAL
+  INTEREST
+}
+
+model LoanRepayment {
+  id        String          @id @default(cuid())
+  loanId    String
+  loan      ParticipantLoan @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  amountKop BigInt
+  date      DateTime
+  kind      RepaymentKind   @default(PRINCIPAL)
+  status    OperationStatus @default(COMPLETED)
+  comment   String?
+  createdAt DateTime        @default(now())
+}
+
+enum PayoutType {
+  DIVIDEND
+  INVESTMENT_RETURN
+  OTHER
+}
+
+model Payout {
+  id            String          @id @default(cuid())
+  participantId String
+  participant   Participant     @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  type          PayoutType
+  amountKop     BigInt
+  periodLabel   String?
+  date          DateTime
+  status        OperationStatus @default(PLANNED)
+  comment       String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+}
+
+// ───────────────────────── Финансы ─────────────────────────
+
+enum AccountType {
+  BANK
+  CASH
+  CARD
+  OTHER
+}
+
+model Account {
+  id                String      @id @default(cuid())
+  legalEntityId     String
+  legalEntity       LegalEntity @relation(fields: [legalEntityId], references: [id])
+  outletId          String?
+  outlet            Outlet?     @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  name              String
+  type              AccountType
+  bankName          String?
+  currency          String      @default("RUB")
+  openingBalanceKop BigInt      @default(0)
+  openingDate       DateTime
+  isArchived        Boolean     @default(false)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  transactions Transaction[] @relation("TxAccount")
+  transfersIn  Transaction[] @relation("TxToAccount")
+  imports      ImportBatch[]
+
+  @@index([legalEntityId])
+}
+
+enum TxKind {
+  INCOME
+  EXPENSE
+  TRANSFER
+}
+
+enum CategoryGroup {
+  REVENUE
+  COGS
+  OPEX
+  PAYROLL
+  TAX
+  OTHER_INCOME
+  OTHER_EXPENSE
+  CAPEX
+  FINANCING_IN
+  FINANCING_OUT
+}
+
+model FinanceCategory {
+  id         String        @id @default(cuid())
+  name       String
+  kind       TxKind
+  group      CategoryGroup
+  isSystem   Boolean       @default(false)
+  isArchived Boolean       @default(false)
+  createdAt  DateTime      @default(now())
+
+  transactions Transaction[]
+
+  @@unique([name, kind])
+}
+
+enum TxStatus {
+  PENDING_APPROVAL
+  PLANNED
+  COMPLETED
+  CANCELLED
+}
+
+enum Recurrence {
+  NONE
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+}
+
+model Transaction {
+  id              String           @id @default(cuid())
+  legalEntityId   String
+  legalEntity     LegalEntity      @relation(fields: [legalEntityId], references: [id])
+  accountId       String
+  account         Account          @relation("TxAccount", fields: [accountId], references: [id])
+  toAccountId     String?
+  toAccount       Account?         @relation("TxToAccount", fields: [toAccountId], references: [id])
+  outletId        String?
+  outlet          Outlet?          @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  categoryId      String?
+  category        FinanceCategory? @relation(fields: [categoryId], references: [id])
+  kind            TxKind
+  status          TxStatus
+  amountKop       BigInt
+  date            DateTime
+  description     String
+  counterparty    String?
+  supplierId      String?
+  supplier        Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  participantId   String?
+  participant     Participant?     @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  recurrence      Recurrence       @default(NONE)
+  recurrenceUntil DateTime?
+  approvedById    String?
+  approvedAt      DateTime?
+  importBatchId   String?
+  importBatch     ImportBatch?     @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  importHash      String?
+  createdById     String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  budgetPayment BudgetPayment?
+
+  @@unique([accountId, importHash])
+  @@index([legalEntityId, date])
+  @@index([status])
+}
+
+model ImportBatch {
+  id            String      @id @default(cuid())
+  legalEntityId String
+  legalEntity   LegalEntity @relation(fields: [legalEntityId], references: [id])
+  accountId     String
+  account       Account     @relation(fields: [accountId], references: [id])
+  fileName      String
+  rowsTotal     Int
+  rowsImported  Int
+  rowsSkipped   Int
+  createdById   String?
+  createdAt     DateTime    @default(now())
+
+  transactions Transaction[]
+}
+
+// ───────────────────────── Поставщики ─────────────────────────
+
+enum SupplierStatus {
+  PROSPECT
+  ACTIVE
+  ARCHIVED
+}
+
+model Supplier {
+  id               String         @id @default(cuid())
+  name             String
+  inn              String?
+  kpp              String?
+  phone            String?
+  email            String?
+  website          String?
+  address          String?
+  assortment       String?
+  paymentTerms     String?
+  deliverySchedule String?
+  minOrderKop      BigInt?
+  comment          String?
+  status           SupplierStatus @default(PROSPECT)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  contacts     SupplierContact[]
+  prices       SupplierPrice[]
+  budgetItems  BudgetItem[]
+  transactions Transaction[]
+}
+
+model SupplierContact {
+  id         String   @id @default(cuid())
+  supplierId String
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  name       String
+  position   String?
+  phone      String?
+  email      String?
+  createdAt  DateTime @default(now())
+}
+
+model SupplierPrice {
+  id         String   @id @default(cuid())
+  supplierId String
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  itemName   String
+  unit       String
+  priceKop   BigInt
+  validFrom  DateTime
+  comment    String?
+  createdAt  DateTime @default(now())
+
+  @@index([itemName])
+}
