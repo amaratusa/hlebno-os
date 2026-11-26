@@ -114,3 +114,9 @@ export async function remove(ctx: AuthCtx, id: string) {
   await audit(ctx, "attachment.deleted", a.entityType, a.entityId, { summary: a.fileName, before: a });
   return { ok: true };
 }
+
+/** Вложения объекта (права на объект проверяет вызывающая страница/сервис). */
+export async function attachmentsOf(entityType: EntityType, entityId: string) {
+  const rows = await db.attachment.findMany({ where: { entityType, entityId }, orderBy: { createdAt: "desc" } });
+  return rows.map((a) => ({ id: a.id, fileName: a.fileName, sizeBytes: a.sizeBytes, mimeType: a.mimeType, createdAt: a.createdAt.toISOString() }));
+}

@@ -153,3 +153,41 @@ export const LEGAL_ENTITY_STATUS_LABELS = {
 export function options<T extends Record<string, string>>(labels: T) {
   return Object.entries(labels).map(([value, label]) => ({ value, label }));
 }
+
+// ── Версия 2 ──
+export const ITEM_KIND_LABELS = { RAW: "Сырьё", PACKAGING: "Упаковка", FINISHED: "Готовая продукция", OTHER: "Прочее" } as const;
+export const MOVEMENT_TYPE_LABELS = {
+  RECEIPT: "Приход", ISSUE: "Расход", TRANSFER: "Перемещение", WRITE_OFF: "Списание", ADJUSTMENT: "Корректировка",
+  PRODUCTION_IN: "Выпуск продукции", PRODUCTION_OUT: "Расход на производство",
+} as const;
+export const PURCHASE_STATUS_LABELS = { DRAFT: "Черновик", APPROVED: "Подтверждена", SENT: "Отправлена", RECEIVED: "Принята", CANCELLED: "Отменена" } as const;
+export const RECIPE_STATUS_LABELS = { DRAFT: "Черновик", ACTIVE: "Действующая", ARCHIVED: "Архив" } as const;
+export const INGREDIENT_ROLE_LABELS = { FLOUR: "Мука", WATER: "Вода / жидкость", STARTER: "Закваска", OTHER: "Прочее" } as const;
+export const PRODUCTION_STATUS_LABELS = { PLANNED: "Запланировано", IN_PROGRESS: "В работе", DONE: "Выполнено", CANCELLED: "Отменено" } as const;
+export const PAYMENT_METHOD_LABELS = { CASH: "Наличные", CARD: "Карта", ONLINE: "Онлайн / СБП", MIXED: "Смешанная", OTHER: "Другое" } as const;
+export const SALE_SOURCE_LABELS = { MANUAL: "Вручную", IMPORT: "Импорт", IIKO: "iiko", SABY: "Saby", SITE: "Сайт" } as const;
+export const ORDER_STATUS_LABELS = { NEW: "Новый", CONFIRMED: "Подтверждён", IN_PRODUCTION: "В производстве", READY: "Готов", DELIVERING: "В доставке", DONE: "Выполнен", CANCELLED: "Отменён" } as const;
+export const ORDER_SOURCE_LABELS = { SITE: "Сайт", PHONE: "Телефон", OUTLET: "В магазине", MESSENGER: "Мессенджер", OTHER: "Другое" } as const;
+export const ORDER_PAYMENT_LABELS = { UNPAID: "Не оплачен", PAID: "Оплачен", REFUNDED: "Возврат" } as const;
+export const DELIVERY_STATUS_LABELS = { PLANNED: "Ожидает курьера", ASSIGNED: "Назначен курьер", IN_TRANSIT: "В пути", DELIVERED: "Доставлено", FAILED: "Не доставлено", CANCELLED: "Отменено" } as const;
+export const CAMPAIGN_STATUS_LABELS = { PLANNED: "Запланирована", ACTIVE: "Идёт", DONE: "Завершена", CANCELLED: "Отменена" } as const;
+export const PAY_TYPE_LABELS = { HOURLY: "Почасовая", SHIFT: "За смену", MONTHLY: "Оклад" } as const;
+export const EMPLOYEE_STATUS_LABELS = { ACTIVE: "Работает", FIRED: "Уволен" } as const;
+export const SHIFT_STATUS_LABELS = { PLANNED: "План", DONE: "Отработана", ABSENT: "Неявка" } as const;
+export const DOCUMENT_TYPE_LABELS = {
+  CONTRACT: "Договор", INVOICE: "Счёт", ACT: "Акт", WAYBILL: "Накладная", LICENSE: "Лицензия / разрешение",
+  CERTIFICATE: "Сертификат / декларация", LEASE: "Аренда", HR: "Кадровый", OTHER: "Прочее",
+} as const;
+export const DOCUMENT_STATUS_LABELS = { DRAFT: "Черновик", ACTIVE: "Действует", EXPIRED: "Истёк", ARCHIVED: "Архив" } as const;
+export const WORK_TASK_STATUS_LABELS = { TODO: "К выполнению", IN_PROGRESS: "В работе", BLOCKED: "Заблокирована", DONE: "Готово" } as const;
+export const PRIORITY_LABELS = { LOW: "Низкий", NORMAL: "Обычный", HIGH: "Высокий" } as const;
+export const INTEGRATION_STATUS_LABELS = { NOT_CONFIGURED: "Не подключено", UNCHECKED: "Ключи заданы, не проверено", CONFIGURED: "Ключ задан", CONNECTED: "Подключено", ERROR: "Ошибка подключения" } as const;
+export const PRODUCT_UNITS = ["шт", "кг", "г", "л", "упак"] as const;
+export const STOCK_UNITS = ["кг", "л", "шт", "упак"] as const;
+
+/** Количество в тысячных долях → строка «2,5». */
+export function formatQty(milli: number | null | undefined, unit?: string): string {
+  if (milli === null || milli === undefined) return "—";
+  const s = (milli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 3 });
+  return unit ? `${s} ${unit}` : s;
+}

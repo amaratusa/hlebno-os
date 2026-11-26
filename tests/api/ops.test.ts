@@ -31,7 +31,7 @@ describe("склад", () => {
   it("приход обновляет цену, расход не уводит в минус, перемещение меняет остатки складов", async () => {
     const rc = await owner.call("POST", "/stock/movements", { type: "RECEIPT", warehouseId: whRaw, itemId: flour, qtyMilli: 100_000, unitCostKop: 6_000, date: "2026-11-01", batchCode: "M-1", expiryDate: "2026-11-30" });
     expect(rc.status).toBe(201);
-    expect((await db.stockItem.findUniqueOrThrow({ where: { id: flour } })).costKop).toBe(6000n);
+    expect((await db.stockItem.findUniqueOrThrow({ where: { id: flour } })).costKop).toBe(BigInt(6000));
     const tooMuch = await owner.call("POST", "/stock/movements", { type: "ISSUE", warehouseId: whRaw, itemId: flour, qtyMilli: 100_001, date: "2026-11-02" });
     expect(tooMuch.status).toBe(400);
     const tr = await owner.call("POST", "/stock/movements", { type: "TRANSFER", warehouseId: whRaw, toWarehouseId: whShop, itemId: flour, qtyMilli: 10_000, date: "2026-11-02" });
@@ -141,9 +141,9 @@ describe("закупки", () => {
     const rec = await owner.call("POST", `/purchase-orders/${po.data.id}/receive`, { date: "2026-11-12", lines: [{ lineId: po.data.lines[0].id, qtyMilli: 50_000, batchCode: "P-1" }], createExpense: true, accountId: acc.data.id });
     expect(rec.status).toBe(200);
     expect(rec.data.status).toBe("RECEIVED");
-    expect((await db.stockItem.findUniqueOrThrow({ where: { id: flour } })).costKop).toBe(6500n);
+    expect((await db.stockItem.findUniqueOrThrow({ where: { id: flour } })).costKop).toBe(BigInt(6500));
     const tx = await db.transaction.findFirst({ where: { accountId: acc.data.id } });
-    expect(tx?.amountKop).toBe(325_000n);
+    expect(tx?.amountKop).toBe(BigInt(325_000));
     expect(tx?.status).toBe("PLANNED");
     const hist = await owner.call("GET", `/stock-items/${flour}/prices`);
     expect(hist.data.length).toBeGreaterThanOrEqual(2);
@@ -255,7 +255,7 @@ describe("сотрудники, документы, задачи", () => {
     expect(seen.data.rateKop).toBeNull();
     const upd = await c.call("PATCH", `/employees/${e.data.id}`, { position: "Старший пекарь", rateKop: 1 });
     expect(upd.status).toBe(200);
-    expect((await db.employee.findUniqueOrThrow({ where: { id: e.data.id } })).rateKop).toBe(30_000n);
+    expect((await db.employee.findUniqueOrThrow({ where: { id: e.data.id } })).rateKop).toBe(BigInt(30_000));
   });
 
   it("документы и задачи пишутся в журнал", async () => {

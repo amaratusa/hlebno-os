@@ -1,0 +1,126 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { ArrowLeft, Boxes, ImageIcon, NotebookPen, Pencil, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { EmptyState, Metric, PageHeader, Pill, Section } from "@/components/kit/page";
+import { EntityFormDialog } from "@/components/kit/entity-form";
+import { Attachments } from "@/components/kit/attachments";
+import { useConfirm } from "@/components/kit/confirm";
+import { api } from "@/lib/api-client";
+import { formatBp, formatRub } from "@/lib/money";
+import { RECIPE_STATUS_LABELS } from "@/lib/labels";
+import { productFields } from "../fields";
+import type { ProductRow } from "../products-view";
+
+type Opt = { value: string; label: string };
+interface Data {
+  product: ProductRow & { description: string | null; composition: string | null; allergens: string | null; nutrition: string | null; storage: string | null; shelfLifeHours: number | null; barcode: string | null; outletIds: string[]; supplier: { id: string; name: string } | null; requiresMarking: boolean; isWeighted: boolean };
+  recipes: { id: string; name: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS }[];
+  stockItem: { id: string; name: string; unit: string } | null;
+}
+
+export function ProductCard({ data, attachments, options, canEdit, canRecipes, canWarehouse }: {
+  data: Data; attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
+  options: { categories: Opt[]; suppliers: Opt[]; outlets: Opt[] }; canEdit: boolean; canRecipes: boolean; canWarehouse: boolean;
+}) {
+  const router = useRouter();
+  const confirm = useConfirm();
+  const [edit, setEdit] = useState(false);
+  const p = data.product;
+  const outlets = p.outletIds.length ? options.outlets.filter((o) => p.outletIds.includes(o.value)).map((o) => o.label).join(", ") : "Все точки";
+  const info: [string, string | null][] = [
+    ["Категория", p.category?.name ?? null], ["Артикул", p.sku], ["Штрихкод", p.barcode], ["Единица", p.unit + (p.isWeighted ? " (весовой)" : "")],
+    ["Вес / выход", p.weightGrams ? `${p.weightGrams} г` : null], ["Срок годности", p.shelfLifeHours ? `${p.shelfLifeHours} ч` : null], ["Хранение", p.storage],
+    ["Поставщик", p.supplier?.name ?? "Собственное производство"], ["Точки продаж", outlets], ["Маркировка", p.requiresMarking ? "Требуется" : "Не требуется"],
+  ];
+
+  return (
+    <>
+      <Link href="/assortment" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Ассортимент</Link>
+      <PageHeader
+        title={p.name}
+        eyebrow={<div className="flex flex-wrap gap-1">{p.isActive ? <Pill tone="olive">В продаже</Pill> : <Pill>Снят с продажи</Pill>}{p.showOnSite && <Pill tone="info">На сайте</Pill>}</div>}
+        actions={canEdit && (
+          <>
+            <Button size="sm" variant="outline" onClick={async () => {
+              if (!(await confirm({ title: "Удалить товар?", description: "Товар, который уже есть в продажах, заказах или техкартах, удалить нельзя — снимите его с продажи.", confirmLabel: "Удалить", destructive: true }))) return;
+              try { await api("DELETE", `/products/${p.id}`); toast.success("Товар удалён"); router.push("/assortment"); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+            }}><Trash2 /> Удалить</Button>
+            <Button size="sm" onClick={() => setEdit(true)}><Pencil /> Изменить</Button>
+          </>
+        )}
+      />
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Metric label="Цена" value={p.priceKop === null ? "—" : formatRub(p.priceKop)} empty={p.priceKop === null} />
+        <Metric label="Себестоимость" value={p.costKop === null ? "—" : formatRub(p.costKop)} hint={p.costSource === "recipe" ? "по действующей техкарте" : p.costSource === "manual" ? "введена вручную" : "нет техкарты и ручной оценки"} empty={p.costKop === null} />
+        <Metric label="Маржа" value={formatBp(p.marginBp)} tone={p.marginBp !== null && p.marginBp < 3000 ? "danger" : "olive"} empty={p.marginBp === null} />
+        <Metric label="Наценка" value={formatBp(p.markupBp)} empty={p.markupBp === null} />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+        <div className="space-y-4">
+          <Section padded title="Карточка">
+            <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+              {info.map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3 border-b border-dashed py-1.5 sm:block sm:border-0 sm:py-0">
+                  <dt className="text-xs text-muted-foreground">{k}</dt>
+                  <dd className="text-right sm:text-left">{v ?? "—"}</dd>
+                </div>
+              ))}
+            </dl>
+            {(p.description || p.composition || p.allergens || p.nutrition) && (
+              <div className="mt-4 space-y-3 border-t pt-4 text-sm">
+                {p.description && <p>{p.description}</p>}
+                {p.composition && <p><span className="text-muted-foreground">Состав: </span>{p.composition}</p>}
+                {p.allergens && <p><span className="text-muted-foreground">Аллергены: </span>{p.allergens}</p>}
+                {p.nutrition && <p><span className="text-muted-foreground">Пищевая ценность: </span>{p.nutrition}</p>}
+              </div>
+            )}
+          </Section>
+          <Section padded title="Фото и файлы" description="Фото для сайта и витрины, декларации, этикетки.">
+            <Attachments entityType="product" entityId={p.id} items={attachments} canEdit={canEdit} icon={<ImageIcon />} />
+          </Section>
+        </div>
+        <div className="space-y-4">
+          <Section padded title="Техкарты" actions={canRecipes && <Button size="sm" variant="outline" asChild><Link href={`/recipes/new?productId=${p.id}`}>Новая техкарта</Link></Button>}>
+            {data.recipes.length ? (
+              <ul className="divide-y text-sm">
+                {data.recipes.map((r) => (
+                  <li key={r.id} className="flex items-center justify-between gap-2 py-2">
+                    <Link className="hover:underline" href={`/recipes/${r.id}`}>{r.name} · v{r.version}</Link>
+                    <Pill tone={r.status === "ACTIVE" ? "olive" : "neutral"}>{RECIPE_STATUS_LABELS[r.status]}</Pill>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState icon={<NotebookPen />} title="Нет техкарты" description="Без техкарты себестоимость берётся из ручной оценки." />
+            )}
+          </Section>
+          {canWarehouse && (
+            <Section padded title="Склад готовой продукции">
+              {data.stockItem ? (
+                <p className="text-sm">Позиция «{data.stockItem.name}» ({data.stockItem.unit}). Выпуск по производственным заданиям приходуется на склад. <Link className="text-olive hover:underline" href="/warehouse">Остатки →</Link></p>
+              ) : (
+                <div className="space-y-2 text-sm">
+                  <p className="text-muted-foreground">Остатки готовой продукции не ведутся.</p>
+                  {canEdit && <Button size="sm" variant="outline" onClick={async () => { await api("POST", `/products/${p.id}/stock-item`); toast.success("Складская позиция создана"); router.refresh(); }}><Boxes /> Вести остатки</Button>}
+                </div>
+              )}
+            </Section>
+          )}
+        </div>
+      </div>
+      <EntityFormDialog
+        open={edit}
+        onOpenChange={setEdit}
+        title="Изменить товар"
+        fields={productFields(options)}
+        initial={p as never}
+        onSubmit={async (payload) => { await api("PATCH", `/products/${p.id}`, payload); toast.success("Сохранено"); router.refresh(); }}
+      />
+    </>
+  );
+}

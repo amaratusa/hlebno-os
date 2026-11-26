@@ -24,3 +24,10 @@ export async function requirePagePerm(p: Permission): Promise<AuthCtx> {
   if (!ctx.permissions.has(p)) redirect(`/forbidden?need=${encodeURIComponent(p)}`);
   return ctx;
 }
+
+/** Доступ к странице при наличии любого из разрешений. */
+export async function requirePageAny(...perms: Permission[]): Promise<AuthCtx> {
+  const ctx = await requireServerCtx();
+  if (!perms.some((p) => ctx.permissions.has(p))) redirect(`/forbidden?need=${encodeURIComponent(perms.join(" | "))}`);
+  return ctx;
+}

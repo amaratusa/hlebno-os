@@ -1,0 +1,31 @@
+import type { Field } from "@/components/kit/entity-form";
+import { PRODUCT_UNITS } from "@/lib/labels";
+
+type Opt = { value: string; label: string };
+
+export function productFields(o: { categories: Opt[]; suppliers: Opt[]; outlets: Opt[] }): Field[] {
+  return [
+    { name: "name", label: "Название", type: "text", required: true, wide: true, placeholder: "Например: Хлеб пшеничный на закваске" },
+    { name: "categoryId", label: "Категория", type: "select", options: o.categories, allowEmpty: true, emptyLabel: "Без категории" },
+    { name: "unit", label: "Единица продажи", type: "select", options: PRODUCT_UNITS.map((u) => ({ value: u, label: u })), required: true },
+    { name: "sku", label: "Артикул", type: "text" },
+    { name: "barcode", label: "Штрихкод", type: "text", hint: "8–14 цифр (EAN-8/EAN-13)" },
+    { name: "priceKop", label: "Цена продажи", type: "money" },
+    { name: "manualCostKop", label: "Себестоимость вручную", type: "money", hint: "Используется, если нет действующей техкарты (например, для покупного товара)" },
+    { name: "weightGrams", label: "Вес / выход, г", type: "integer", suffix: "г" },
+    { name: "shelfLifeHours", label: "Срок годности, ч", type: "integer", suffix: "ч" },
+    { name: "isWeighted", label: "Весовой товар", type: "checkbox" },
+    { name: "requiresMarking", label: "Требует маркировки", type: "checkbox" },
+    { name: "supplierId", label: "Поставщик (для покупного товара)", type: "select", options: o.suppliers, allowEmpty: true, emptyLabel: "Собственное производство" },
+    { name: "storage", label: "Условия хранения", type: "text" },
+    { name: "description", label: "Описание", type: "textarea", wide: true },
+    { name: "composition", label: "Состав", type: "textarea", wide: true },
+    { name: "allergens", label: "Аллергены", type: "text", wide: true },
+    { name: "nutrition", label: "Пищевая ценность", type: "text", wide: true, placeholder: "Белки, жиры, углеводы, ккал на 100 г" },
+    { name: "outletIds", label: "Продаётся в точках", type: "multiselect", options: o.outlets, wide: true, hint: "Пусто — во всех точках" },
+    { name: "isActive", label: "Активен (в продаже)", type: "checkbox" },
+    { name: "showOnSite", label: "Показывать на сайте", type: "checkbox" },
+  ];
+}
+
+export const productDefaults = { unit: "шт", isActive: true, showOnSite: false, isWeighted: false, requiresMarking: false, outletIds: [] };

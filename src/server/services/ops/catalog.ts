@@ -87,3 +87,15 @@ export async function publicCatalog() {
     })),
   };
 }
+
+/** Карточка товара: расчётные показатели, техкарты, складская позиция. */
+export async function getProductCard(ctx: AuthCtx, id: string) {
+  assertPerm(ctx, "assortment.view");
+  const row = (await listProducts(ctx)).find((p) => p.id === id);
+  if (!row) return null;
+  const recipes = can(ctx, "recipes.view")
+    ? await db.recipe.findMany({ where: { productId: id }, select: { id: true, name: true, version: true, status: true }, orderBy: { version: "desc" } })
+    : [];
+  const stockItem = await db.stockItem.findUnique({ where: { productId: id }, select: { id: true, name: true, unit: true } });
+  return { product: row, recipes, stockItem };
+}
