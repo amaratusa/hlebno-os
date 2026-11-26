@@ -215,15 +215,22 @@ export async function confirmPayment(ctx: AuthCtx, id: string, accountId: string
   if (!p) throw notFound("Оплата не найдена");
   assertEntity(ctx, p.item.project.legalEntityId);
   if (p.confirmed) throw badRequest("Оплата уже подтверждена");
-  let transactionId: string | null = null;
-  if (accountId) {
-    const tx = await createLinkedTransaction(ctx, p.item.project.legalEntityId, accountId, p.amountKop, p.paidAt, p.item.name, p.item.supplierId);
-    transactionId = tx.id;
-  }
-  const after = await db.budgetPayment.update({
-    where: { id },
-    data: { confirmed: true, confirmedAt: new Date(), confirmedById: ctx.user.id, accountId, transactionId },
+  // Атомарная отметка: повторное/параллельное подтверждение не создаст вторую операцию.
+  const claimed = await db.budgetPayment.updateMany({
+    where: { id, confirmed: false },
+    data: { confirmed: true, confirmedAt: new Date(), confirmedById: ctx.user.id, accountId },
   });
+  if (claimed.count === 0) throw badRequest("Оплата уже подтверждена");
+  let after = await db.budgetPayment.findUniqueOrThrow({ where: { id } });
+  if (accountId) {
+    try {
+      const tx = await createLinkedTransaction(ctx, p.item.project.legalEntityId, accountId, p.amountKop, p.paidAt, p.item.name, p.item.supplierId);
+      after = await db.budgetPayment.update({ where: { id }, data: { transactionId: tx.id } });
+    } catch (e) {
+      await db.budgetPayment.update({ where: { id }, data: { confirmed: false, confirmedAt: null, confirmedById: null, accountId: null } });
+      throw e;
+    }
+  }
   await audit(ctx, "budget_payment.confirmed", "budget_payment", id, { summary: `${p.item.name}: оплата подтверждена`, after });
   return serialize(after);
 }

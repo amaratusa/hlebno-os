@@ -28,6 +28,7 @@ export function LoginForm({ initialStep }: { initialStep: "password" | "2fa" }) 
       } else {
         await api("POST", "/auth/2fa/verify", { code });
       }
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка сбрасывает клиентское состояние после смены сессии
       window.location.href = "/";
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось войти");

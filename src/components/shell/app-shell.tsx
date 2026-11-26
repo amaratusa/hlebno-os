@@ -165,6 +165,7 @@ export function AppShell(props: ShellProps) {
 
   async function logout() {
     await api("POST", "/auth/logout").catch(() => undefined);
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка сбрасывает клиентское состояние после смены сессии
     window.location.href = "/login";
   }
 

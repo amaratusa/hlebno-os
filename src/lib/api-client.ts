@@ -19,6 +19,7 @@ export async function api<T = unknown>(method: "GET" | "POST" | "PATCH" | "DELET
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
     if (res.status === 401 && typeof window !== "undefined" && !url.includes("/auth/")) {
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка сбрасывает клиентское состояние после смены сессии
       window.location.href = "/login";
     }
     throw new ApiError(res.status, data?.error?.message ?? `Ошибка ${res.status}`, data?.error?.details);

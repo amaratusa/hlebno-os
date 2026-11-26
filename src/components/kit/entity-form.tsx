@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -101,15 +101,17 @@ export function EntityFormDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  // Сброс формы при каждом открытии (паттерн «состояние от предыдущего пропса», без эффекта).
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) {
       const v: Values = {};
       for (const f of fields) v[f.name] = toFormValue(f, initial[f.name]);
       setValues(v);
       setErrors({});
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- сброс только при открытии
-  }, [open]);
+  }
 
   const set = (name: string, v: unknown) => setValues((s) => ({ ...s, [name]: v }));
 

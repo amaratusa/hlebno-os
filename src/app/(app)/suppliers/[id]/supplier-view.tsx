@@ -30,7 +30,7 @@ export function SupplierView({ data, canEdit }: { data: Data; canEdit: boolean }
 
   async function remove(url: string, what: string, after?: () => void) {
     if (!(await confirm({ title: `Удалить ${what}?`, confirmLabel: "Удалить", destructive: true }))) return;
-    try { await api("DELETE", url); toast.success("Удалено"); after ? after() : router.refresh(); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
+    try { await api("DELETE", url); toast.success("Удалено"); if (after) after(); else router.refresh(); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
   }
 
   const info: [string, string | null][] = [
