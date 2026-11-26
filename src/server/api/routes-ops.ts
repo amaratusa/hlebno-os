@@ -186,7 +186,7 @@ export const opsRoutes: RouteDef[] = [
     const legalEntityId = body.legalEntityId ?? process.env.SITE_LEGAL_ENTITY_ID ?? (await db.legalEntity.findFirst({ orderBy: { createdAt: "asc" } }))?.id;
     if (!legalEntityId) throw badRequest("В системе нет юрлица для приёма заказов");
     const res = await com.createSiteOrder({ ...body, legalEntityId });
-    if (!res.duplicate) void integ.notify(`Новый заказ с сайта №${res.number} на ${((res.totalKop ?? 0) / 100).toLocaleString("ru-RU")} ₽`, `site-order:${body.externalId}`);
+    if (!res.duplicate) void integ.notify(`Новый заказ с сайта №${res.number} на ${((res.totalKop ?? 0) / 100).toLocaleString("ru-RU")} ₽`, `site-order:${body.externalId}`, "orders");
     return res;
   } }),
   r({ method: "GET", path: "/public/orders/:externalId", tag: "Public", summary: "Статус заказа с сайта (X-Api-Key)", auth: false, limit: "publicApi", handler: async ({ req, params }) => { assertSiteKey(req); return com.siteOrderStatus(params.externalId); } }),

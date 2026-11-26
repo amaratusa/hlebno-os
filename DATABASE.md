@@ -44,9 +44,18 @@ PostgreSQL 15+, ORM Prisma 7 (`prisma-client` генератор, драйвер
 ### Поставщики
 `Supplier` (реквизиты, условия, статус), `SupplierContact`, `SupplierPrice` (позиция, единица, цена, дата начала действия).
 
+### Операционные модули (миграция `full_modules`)
+- Доступ: `PasswordResetToken`, `BackupCode`, `AppSetting`.
+- Ассортимент и производство: `ProductCategory`, `Product`, `Recipe`, `RecipeIngredient` (версии техкарт), `ProductionTask`.
+- Склад и закупки: `Warehouse`, `StockItem`, `StockMovement` (журнал, остатки вычисляются), `Stocktake`/`StocktakeLine`, `PurchaseOrder`/`PurchaseOrderLine`.
+- Продажи и клиенты: `Sale`/`SaleLine` (импорт с защитой от дублей), `Customer` (согласия 152-ФЗ), `Order`/`OrderLine`, `DeliveryZone`, `Delivery`, `Campaign`, `PromoCode`.
+- Персонал и офис: `Employee`, `Shift`, `Document`, `WorkTask`.
+- План и сервис: `FinanceBudget`, `IntegrationState`, `IntegrationLog`, `AiQuery`.
+
 ## Правила данных
 
 - **Деньги**: `BigInt` копейки во всех полях `*Kop`. Никаких `float`/`decimal` в расчётах.
+- **Количества**: целые тысячные (`*Milli`, 1 кг = 1000).
 - **Проценты и доли**: целые базисные пункты (`*Bp`, 1 б.п. = 0,01%).
 - **Деловые даты**: `@db.Date`; метки времени — `timestamptz`.
 - **Импорт без дублей**: уникальный индекс `(accountId, importHash)`; хэш строится из даты, типа, суммы, назначения, контрагента и порядкового номера одинаковых строк в файле.

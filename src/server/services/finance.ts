@@ -190,6 +190,10 @@ export async function createTransaction(ctx: AuthCtx, input: z.infer<typeof tran
     include: txInclude,
   });
   await audit(ctx, "transaction.created", "transaction", t.id, { summary: `${t.description} (${t.status})`, after: t });
+  if (t.status === "PENDING_APPROVAL") {
+    const { notify } = await import("../integrations");
+    void notify(`Заявка на расход ${(Number(t.amountKop) / 100).toLocaleString("ru-RU")} ₽ ждёт согласования`, `approval:${t.id}`, "approvals");
+  }
   return serialize(t);
 }
 

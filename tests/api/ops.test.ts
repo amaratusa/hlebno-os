@@ -268,6 +268,29 @@ describe("сотрудники, документы, задачи", () => {
   });
 });
 
+describe("задачи, поиск, уведомления", () => {
+  it("исполнитель без tasks.edit меняет статус только своей задачи", async () => {
+    const { c, user } = await userClient("COURIER");
+    const mine = await owner.call("POST", "/work-tasks", { title: `Моя ${RUN}`, assigneeId: user.id, dueDate: "2026-01-01" });
+    const other = await owner.call("POST", "/work-tasks", { title: `Чужая ${RUN}` });
+    const ok = await c.call("POST", `/work-tasks/${mine.data.id}/status`, { status: "DONE" });
+    expect(ok.status).toBe(200);
+    expect(ok.data.completedAt).toBeTruthy();
+    expect((await c.call("POST", `/work-tasks/${other.data.id}/status`, { status: "DONE" })).status).toBe(403);
+    expect((await c.call("PATCH", `/work-tasks/${mine.data.id}`, { title: "x" })).status).toBe(403);
+  });
+
+  it("глобальный поиск находит операционные объекты с учётом прав; уведомления видят сроки документов", async () => {
+    await owner.call("POST", "/documents", { title: `Санпаспорт ${RUN}`, type: "OTHER", validUntil: "2026-01-10" });
+    const s = await owner.call("GET", `/search?q=${encodeURIComponent(`Мука ${RUN}`)}`);
+    expect(s.data.some((r: { type: string }) => r.type === "Номенклатура склада")).toBe(true);
+    const { c } = await userClient("COURIER");
+    expect((await c.call("GET", `/search?q=${encodeURIComponent(`Мука ${RUN}`)}`)).data).toHaveLength(0);
+    const n = await owner.call("GET", "/notifications");
+    expect(n.data.some((x: { id: string }) => x.id === "docs-exp")).toBe(true);
+  });
+});
+
 describe("финплан", () => {
   it("план-факт бюджета показывает перерасход", async () => {
     const cat = await db.financeCategory.findFirstOrThrow({ where: { name: "Упаковка", kind: "EXPENSE" } });

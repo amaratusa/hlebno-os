@@ -15,12 +15,18 @@ const userSelect = {
   memberships: { select: { legalEntityId: true } },
 } as const;
 
+/** Чувствительные права: их нельзя получить через назначение роли, если их нет у назначающего. */
+const SENSITIVE = (p: string) => /^(finance|investments|recipes)\./.test(p) || ["users.manage", "settings.manage", "integrations.manage", "staff.pay", "audit.view", "ai.use"].includes(p);
+
 /**
- * Защита от эскалации прав: не-собственник не может выдать роль или разрешение шире собственных.
+ * Защита от эскалации прав: не-собственник не может выдать разрешение шире собственных.
+ * Роль можно назначить, если она не даёт чувствительных прав сверх собственных
+ * (администратор заводит продавцов, пекарей, кладовщиков и курьеров, но не финансовые роли и не технологов).
  */
 function assertNoEscalation(ctx: AuthCtx, role?: string, allows: string[] = []) {
   if (ctx.user.role === "OWNER") return;
-  const wanted = [...(role ? ROLE_PERMISSIONS[role as RoleCode] ?? [] : []), ...allows];
+  const fromRole = (role ? ROLE_PERMISSIONS[role as RoleCode] ?? [] : []).filter((p) => SENSITIVE(p));
+  const wanted = [...fromRole, ...allows];
   const extra = wanted.filter((p) => !ctx.permissions.has(p as never));
   if (extra.length) throw forbidden(`Нельзя выдать права шире собственных: ${extra.join(", ")}`);
 }

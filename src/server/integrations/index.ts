@@ -3,6 +3,7 @@ import { audit } from "../audit";
 import { assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest, notFound } from "../errors";
 import { logSync, setState } from "./http";
+import { getSetting } from "../services/settings";
 import { tochkaBalances, tochkaCheck, tochkaConfigured, tochkaSyncStatement } from "./tochka";
 import { iikoCheck, iikoConfigured, iikoSyncCatalog } from "./iiko";
 import { aiCheck, aiConfigured, onecCheck, onecConfigured, sabyCheck, sabyConfigured, siteConfigured, telegramCheck, telegramConfigured, telegramSend } from "./others";
@@ -157,9 +158,13 @@ export async function runIntegrationAction(ctx: AuthCtx, key: string, action: st
 }
 
 /** Уведомление в Telegram без влияния на основную операцию (ошибки только журналируются). */
-export async function notify(text: string, dedupeKey?: string) {
+export async function notify(text: string, dedupeKey?: string, topic?: "orders" | "approvals") {
   if (!telegramConfigured()) return;
   try {
+    if (topic) {
+      const key = topic === "orders" ? "telegram.notifyOrders" : "telegram.notifyApprovals";
+      if ((await getSetting<boolean>(key)) === false) return;
+    }
     if (dedupeKey && (await db.integrationLog.findUnique({ where: { dedupeKey } }))) return;
     await telegramSend(text);
     await logSync("telegram", "notify", "OK", text.slice(0, 200), undefined, dedupeKey);
