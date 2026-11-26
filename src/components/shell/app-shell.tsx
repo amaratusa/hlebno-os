@@ -18,7 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { ModuleIcon } from "@/components/kit/icon";
 import { ConfirmProvider } from "@/components/kit/confirm";
 import { CommandPalette } from "./command-palette";
-import { GROUP_LABELS, MODULES, type NavModule } from "@/lib/nav";
+import { GROUP_LABELS, MODULES, moduleAllowed, type NavModule } from "@/lib/nav";
 import { ROLE_LABELS, type RoleCode } from "@/lib/labels";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -36,7 +36,7 @@ export interface ShellProps {
 }
 
 function visibleModules(perms: Set<string>) {
-  return MODULES.filter((m) => !m.permission || perms.has(m.permission) || m.status === "planned");
+  return MODULES.filter((m) => moduleAllowed(m, perms) || m.status === "planned");
 }
 
 function NavList({ modules, collapsed, pathname, onNavigate }: { modules: NavModule[]; collapsed: boolean; pathname: string; onNavigate?: () => void }) {
@@ -148,7 +148,7 @@ export function AppShell(props: ShellProps) {
       if (seq.current?.key === "g" && now - seq.current.t < 1000) {
         const target = MODULES.find((m) => m.hotkey === `g ${e.key}`);
         seq.current = null;
-        if (target && (!target.permission || perms.has(target.permission))) router.push(target.href);
+        if (target && moduleAllowed(target, perms)) router.push(target.href);
         return;
       }
       if (e.key === "g") seq.current = { key: "g", t: now };

@@ -2,8 +2,9 @@ import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, type AuthCtx } from "../auth/context";
 import { hashPassword, passwordProblems } from "../auth/password";
-import { isPermission } from "../auth/permissions";
-import { badRequest, conflict, notFound } from "../errors";
+import { isPermission, ROLE_PERMISSIONS } from "../auth/permissions";
+import type { RoleCode } from "@/lib/labels";
+import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { serialize } from "./common";
 import type { userCreateSchema, userUpdateSchema } from "@/lib/schemas";
 import type { z } from "zod";
@@ -13,6 +14,16 @@ const userSelect = {
   permissions: { select: { permission: true, effect: true } },
   memberships: { select: { legalEntityId: true } },
 } as const;
+
+/**
+ * Защита от эскалации прав: не-собственник не может выдать роль или разрешение шире собственных.
+ */
+function assertNoEscalation(ctx: AuthCtx, role?: string, allows: string[] = []) {
+  if (ctx.user.role === "OWNER") return;
+  const wanted = [...(role ? ROLE_PERMISSIONS[role as RoleCode] ?? [] : []), ...allows];
+  const extra = wanted.filter((p) => !ctx.permissions.has(p as never));
+  if (extra.length) throw forbidden(`Нельзя выдать права шире собственных: ${extra.join(", ")}`);
+}
 
 export async function listUsers(ctx: AuthCtx) {
   assertPerm(ctx, "users.manage");
@@ -29,6 +40,7 @@ export async function listAssignees(ctx: AuthCtx) {
 export async function createUser(ctx: AuthCtx, input: z.infer<typeof userCreateSchema>) {
   assertPerm(ctx, "users.manage");
   if (input.role === "OWNER" && ctx.user.role !== "OWNER") throw badRequest("Назначить собственника может только собственник");
+  assertNoEscalation(ctx, input.role);
   const problem = passwordProblems(input.password);
   if (problem) throw badRequest(problem);
   if (await db.user.findUnique({ where: { email: input.email } })) throw conflict("Пользователь с таким email уже есть");
@@ -51,9 +63,14 @@ export async function updateUser(ctx: AuthCtx, id: string, input: z.infer<typeof
   assertPerm(ctx, "users.manage");
   const before = await db.user.findUnique({ where: { id }, select: userSelect });
   if (!before) throw notFound("Пользователь не найден");
-  if ((input.role === "OWNER" || before.role === "OWNER") && ctx.user.role !== "OWNER" && input.role !== undefined && input.role !== before.role) {
-    throw badRequest("Изменить роль собственника может только собственник");
+  // Учётные записи собственников меняет только собственник; назначить роль собственника — тоже.
+  if (ctx.user.role !== "OWNER" && (before.role === "OWNER" || input.role === "OWNER")) {
+    throw forbidden("Изменять учётные записи собственников может только собственник");
   }
+  if (id === ctx.user.id && input.permissions) throw badRequest("Нельзя менять собственные разрешения");
+  assertNoEscalation(ctx, input.role !== before.role ? input.role : undefined, input.permissions
+    ?.filter((p) => p.effect === "ALLOW" && !before.permissions.some((b) => b.permission === p.permission && b.effect === "ALLOW"))
+    .map((p) => p.permission));
   if (id === ctx.user.id && (input.isActive === false || (input.role && input.role !== before.role))) {
     throw badRequest("Нельзя заблокировать себя или сменить собственную роль");
   }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Нет соединения — ХЛЕБНО OS</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; background: #f6f3ec; color: #2b2a27; }
+  @media (prefers-color-scheme: dark) { body { background: #1c1b19; color: #ece8df; } }
+  main { max-width: 360px; padding: 24px; text-align: center; }
+  h1 { font-size: 18px; margin: 12px 0 6px; }
+  p { opacity: .7; margin: 0 0 16px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 0; background: #2b2a27; color: #f6f3ec; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/icons/icon-192.png" width="56" height="56" alt="">
+  <h1>Нет соединения с сервером</h1>
+  <p>Финансовые данные не хранятся на устройстве. Проверьте интернет и повторите.</p>
+  <button onclick="location.reload()">Повторить</button>
+</main>
+</body>
+</html>

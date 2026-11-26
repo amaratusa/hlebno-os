@@ -9,6 +9,8 @@ export interface NavModule {
   icon: string;
   status: ModuleStatus;
   permission?: Permission;
+  /** Альтернативные разрешения: модуль виден, если есть любое из них. */
+  anyOf?: Permission[];
   /** Версия дорожной карты, в которой модуль появится. */
   release?: string;
   scope?: string;
@@ -21,7 +23,7 @@ export interface NavModule {
 export const MODULES: NavModule[] = [
   { slug: "dashboard", title: "Главная", href: "/", icon: "LayoutDashboard", status: "active", permission: "dashboard.view", group: "main", hotkey: "g h" },
   { slug: "opening", title: "Открытие бизнеса", href: "/opening", icon: "Store", status: "active", permission: "opening.view", group: "main", hotkey: "g o" },
-  { slug: "finance", title: "Финансы", href: "/finance", icon: "Wallet", status: "active", permission: "finance.view", group: "main", hotkey: "g f" },
+  { slug: "finance", title: "Финансы", href: "/finance", icon: "Wallet", status: "active", permission: "finance.view", anyOf: ["finance.request"], group: "main", hotkey: "g f" },
   { slug: "investments", title: "Инвестиции", href: "/investments", icon: "Landmark", status: "active", permission: "investments.view", group: "main", hotkey: "g i" },
   { slug: "suppliers", title: "Поставщики", href: "/suppliers", icon: "Truck", status: "active", permission: "suppliers.view", group: "main", hotkey: "g s" },
   { slug: "sales", title: "Продажи", href: "/modules/sales", icon: "ShoppingBag", status: "planned", release: "3.0", group: "commerce", scope: "Выручка по точкам, категориям, товарам, часам и дням недели; чеки, средний чек, возвраты, скидки, способы оплаты, маржинальность, ABC/XYZ-анализ.", needs: "Импорт отчётов кассы или API iiko / Saby." },
@@ -50,3 +52,9 @@ export const GROUP_LABELS: Record<NavModule["group"], string> = {
   people: "Команда",
   system: "Система",
 };
+
+/** Доступен ли модуль при данном наборе разрешений. */
+export function moduleAllowed(m: NavModule, perms: Set<string>): boolean {
+  if (!m.permission) return true;
+  return perms.has(m.permission) || (m.anyOf ?? []).some((p) => perms.has(p));
+}

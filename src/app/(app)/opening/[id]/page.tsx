@@ -6,6 +6,7 @@ import { listLegalEntities, listOutlets } from "@/server/services/org";
 import { listAssignees } from "@/server/services/users";
 import { listAccounts } from "@/server/services/finance";
 import { db } from "@/server/db";
+import { orNotFound } from "@/server/page-utils";
 import { ProjectView } from "./project-view";
 
 export const metadata: Metadata = { title: "Проект открытия" };
@@ -15,7 +16,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const [data, categories, entities, outlets, users, suppliers, accounts] = await Promise.all([
-    getProject(ctx, id),
+    orNotFound(getProject(ctx, id)),
     listCategories(ctx),
     listLegalEntities(ctx),
     listOutlets(ctx),
