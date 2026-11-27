@@ -6,6 +6,7 @@ import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
 import { accrual, shiftMinutes } from "@/lib/calc/payroll";
 import { parseDateOnly } from "@/lib/dates";
+import { rewardStatusOnStatus } from "../earnings";
 import { documentSchema, employeeSchema, financeBudgetSchema, shiftSchema, workTaskSchema } from "@/lib/schemas-ops";
 
 /** Ставки видны только с правом staff.pay. */
@@ -89,6 +90,13 @@ export const workTaskDef: ResourceDef = {
   prepare: (_c, data, before) => {
     if (data.status === "DONE" && before?.status !== "DONE") data.completedAt = new Date();
     if (data.status !== "DONE") data.completedAt = null;
+    // Награда за задачу: после «Готово» ждёт подтверждения руководителя (раздел «Мотивация»).
+    const prev = (before?.rewardStatus as string | null | undefined) ?? null;
+    if (prev === "CONFIRMED" || prev === "REJECTED") {
+      if (before && (before.rewardKop !== data.rewardKop || before.metricKey !== data.metricKey || before.assigneeId !== data.assigneeId)) throw conflict("Награда по задаче уже рассмотрена — её сумму и исполнителя менять нельзя");
+    } else {
+      data.rewardStatus = rewardStatusOnStatus({ rewardKop: (data.rewardKop as number | null) ?? null, metricKey: (data.metricKey as string | null) ?? null, rewardStatus: prev }, String(data.status));
+    }
     return data;
   },
 };
@@ -106,7 +114,7 @@ export async function setTaskStatus(ctx: AuthCtx, id: string, status: "TODO" | "
   const t = await db.workTask.findUnique({ where: { id } });
   if (!t) throw notFound("Задача не найдена");
   if (!can(ctx, "tasks.edit") && t.assigneeId !== ctx.user.id) throw forbidden("Это не ваша задача");
-  const upd = await db.workTask.update({ where: { id }, data: { status, completedAt: status === "DONE" ? new Date() : null } });
+  const upd = await db.workTask.update({ where: { id }, data: { status, completedAt: status === "DONE" ? new Date() : null, rewardStatus: rewardStatusOnStatus(t, status) as never } });
   await audit(ctx, "work-tasks.status", "work-tasks", id, { summary: `${t.title}: ${t.status} → ${status}` });
   return serialize(upd);
 }

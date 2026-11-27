@@ -315,6 +315,10 @@ export const workTaskSchema = z.object({
   dueDate: optDate,
   assigneeId: optId,
   outletId: optId,
+  /** Награда за выполнение, копейки (засчитывается после подтверждения руководителем). */
+  rewardKop: optKop,
+  /** Показатель роли из готового списка (ROLE_METRICS). */
+  metricKey: z.string().trim().max(60).nullish().transform((v) => (v ? v : null)),
 });
 export const financeBudgetSchema = z.object({
   legalEntityId: entity,

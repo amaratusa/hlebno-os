@@ -8,13 +8,16 @@ import { Pill, type Tone } from "@/components/kit/page";
 import { api } from "@/lib/api-client";
 import { formatDate, todayMsk } from "@/lib/dates";
 import { options, PRIORITY_LABELS, WORK_TASK_STATUS_LABELS } from "@/lib/labels";
+import { formatRub } from "@/lib/money";
+import { ROLE_METRICS } from "@/lib/calc/earnings";
 
 type Opt = { value: string; label: string };
 type St = keyof typeof WORK_TASK_STATUS_LABELS;
 interface Row {
   id: string; title: string; description: string | null; status: St; priority: keyof typeof PRIORITY_LABELS; dueDate: string | null; assigneeId: string | null;
-  outletId: string | null; assignee: { name: string } | null; completedAt: string | null; [k: string]: unknown;
+  outletId: string | null; assignee: { name: string } | null; completedAt: string | null; rewardKop: number | null; rewardStatus: "PENDING" | "CONFIRMED" | "REJECTED" | null; metricKey: string | null; [k: string]: unknown;
 }
+const REWARD_LABELS = { PENDING: "ждёт подтверждения", CONFIRMED: "начислено", REJECTED: "отклонено" } as const;
 const TONE: Record<St, Tone> = { TODO: "neutral", IN_PROGRESS: "info", BLOCKED: "danger", DONE: "olive" };
 
 export function TasksView({ rows, users, outlets, canEdit, me }: { rows: Row[]; users: Opt[]; outlets: Opt[]; canEdit: boolean; me: string }) {
@@ -43,6 +46,8 @@ export function TasksView({ rows, users, outlets, canEdit, me }: { rows: Row[]; 
         { name: "priority", label: "Приоритет", type: "select", required: true, options: options(PRIORITY_LABELS) },
         { name: "status", label: "Статус", type: "select", required: true, options: options(WORK_TASK_STATUS_LABELS) },
         { name: "outletId", label: "Точка", type: "select", options: outlets, allowEmpty: true, emptyLabel: "Вся сеть" },
+        { name: "rewardKop", label: "Награда", type: "money", hint: "Попадёт в «Мой заработок» исполнителя после вашего подтверждения в разделе «Мотивация»" },
+        { name: "metricKey", label: "Показатель роли", type: "select", options: ROLE_METRICS.filter((m) => !m.auto).map((m) => ({ value: m.key, label: m.label })), allowEmpty: true, emptyLabel: "Нет" },
       ]}
       search={(r) => `${r.title} ${r.description ?? ""} ${r.assignee?.name ?? ""}`}
       filters={[
@@ -60,6 +65,7 @@ export function TasksView({ rows, users, outlets, canEdit, me }: { rows: Row[]; 
         { key: "d", header: "Срок", sort: (r) => r.dueDate ?? "9999", cell: (r) => !r.dueDate ? <span className="text-muted-foreground">—</span> : <span className={r.status !== "DONE" && r.dueDate < today ? "num text-destructive" : "num"}>{formatDate(r.dueDate)}</span> },
         { key: "p", header: "Приоритет", hideSm: true, cell: (r) => <Pill tone={r.priority === "HIGH" ? "warning" : "neutral"}>{PRIORITY_LABELS[r.priority]}</Pill> },
         { key: "s", header: "Статус", cell: (r) => <Pill tone={TONE[r.status]}>{WORK_TASK_STATUS_LABELS[r.status]}</Pill> },
+        { key: "rw", header: "Награда", align: "right", hideSm: true, cell: (r) => r.rewardKop ? <div className="flex flex-col items-end"><span className="num">+{formatRub(r.rewardKop)}</span>{r.rewardStatus && <span className="text-[11px] text-muted-foreground">{REWARD_LABELS[r.rewardStatus]}</span>}</div> : r.metricKey ? <span className="text-xs text-muted-foreground">показатель</span> : <span className="text-muted-foreground">—</span> },
       ]}
     />
   );

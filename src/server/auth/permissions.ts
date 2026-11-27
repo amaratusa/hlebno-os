@@ -57,6 +57,8 @@ export const PERMISSIONS = {
   "messenger.moderate": "Мессенджер: модерация сообщений, управление группами и каналами",
   "pos.use": "Касса: продажи, смена, внесение и изъятие",
   "pos.approve": "Касса: подтверждение возвратов, аннулирования и больших скидок",
+  "earnings.own": "Мой заработок: свои начисления, норма и цели коуча",
+  "earnings.manage": "Мотивация: условия оплаты, нормы, цели коуча, подтверждение бонусов",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -67,40 +69,42 @@ const FINANCE_FULL: Permission[] = ["finance.view", "finance.request", "finance.
 /** Базовые наборы разрешений по ролям. Индивидуальные ALLOW/DENY применяются поверх. */
 const TASKS: Permission[] = ["tasks.view", "tasks.edit"];
 const CHAT: Permission[] = ["messenger.use"];
+/** «Мой заработок» есть у всех сотрудников, кроме собственников (OWNER, CEO). */
+const EARN: Permission[] = ["earnings.own"];
 
 export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
-  OWNER: ALL_PERMISSIONS,
-  CEO: ALL_PERMISSIONS.filter((p) => p !== "users.manage" && p !== "delivery.own"),
+  OWNER: ALL_PERMISSIONS.filter((p) => p !== "earnings.own"),
+  CEO: ALL_PERMISSIONS.filter((p) => p !== "users.manage" && p !== "delivery.own" && p !== "earnings.own"),
   ADMIN: [
     "dashboard.view", "users.manage", "settings.manage", "integrations.manage", "audit.view", "opening.view", "suppliers.view",
-    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS, ...CHAT, "messenger.moderate",
+    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS, ...CHAT, "messenger.moderate", ...EARN,
   ],
   FINANCE_MANAGER: [
     "dashboard.view", ...FINANCE_FULL, "opening.view", "opening.edit", "opening.payments.confirm",
     "investments.view", "suppliers.view", "suppliers.edit", "audit.view",
     "sales.view", "analytics.view", "purchasing.view", "purchasing.approve", "warehouse.view", "assortment.view",
-    "documents.view", "documents.edit", "staff.view", "staff.pay", "marketing.view", "ai.use", ...TASKS, ...CHAT,
+    "documents.view", "documents.edit", "staff.view", "staff.pay", "marketing.view", "ai.use", ...TASKS, ...CHAT, ...EARN, "earnings.manage",
   ],
   ACCOUNTANT: [
     "dashboard.view", "finance.view", "finance.request", "finance.edit", "finance.import", "finance.export",
     "opening.view", "investments.view", "suppliers.view",
-    "sales.view", "purchasing.view", "warehouse.view", "documents.view", "documents.edit", "staff.view", "staff.pay", ...TASKS, ...CHAT,
+    "sales.view", "purchasing.view", "warehouse.view", "documents.view", "documents.edit", "staff.view", "staff.pay", ...TASKS, ...CHAT, ...EARN,
   ],
   OUTLET_MANAGER: [
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
     "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "warehouse.writeoff.approve", "purchasing.view", "purchasing.edit", "production.view",
-    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve",
+    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", ...EARN, "earnings.manage",
   ],
   TECHNOLOGIST: [
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
-    "assortment.view", "assortment.edit", "warehouse.view", "warehouse.writeoff", "purchasing.view", ...TASKS, ...CHAT,
+    "assortment.view", "assortment.edit", "warehouse.view", "warehouse.writeoff", "purchasing.view", ...TASKS, ...CHAT, ...EARN,
   ],
   // Рядовые роли видят только свои задачи и меняют их статус (tasks.view). Создание и назначение — у руководительских ролей выше.
-  BAKER: ["dashboard.view", "production.view", "production.edit", "tasks.view", ...CHAT],
-  STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", "tasks.view", ...CHAT],
-  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", "warehouse.writeoff", "tasks.view", ...CHAT, "pos.use"],
-  COURIER: ["dashboard.view", "delivery.own", "tasks.view", ...CHAT],
+  BAKER: ["dashboard.view", "production.view", "production.edit", "tasks.view", ...CHAT, ...EARN],
+  STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", "tasks.view", ...CHAT, ...EARN],
+  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", "warehouse.writeoff", "tasks.view", ...CHAT, "pos.use", ...EARN],
+  COURIER: ["dashboard.view", "delivery.own", "tasks.view", ...CHAT, ...EARN],
 };
 
 /** Роли, которым показывается требование 2FA (доступ к финансам, инвестициям, пользователям). */
@@ -127,7 +131,7 @@ export function resolvePermissions(role: RoleCode, overrides: { permission: stri
 export const PIN_SESSION_ALLOWED: Permission[] = [
   "dashboard.view", "pos.use", "pos.approve", "tasks.view", "tasks.edit", "messenger.use",
   "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit",
-  "assortment.view", "warehouse.view", "warehouse.writeoff", "production.view", "documents.view", "delivery.own",
+  "assortment.view", "warehouse.view", "warehouse.writeoff", "production.view", "documents.view", "delivery.own", "earnings.own",
 ];
 
 export function pinSessionPermissions(full: Set<Permission>): Set<Permission> {

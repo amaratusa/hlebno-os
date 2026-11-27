@@ -23,6 +23,7 @@ import { opsRoutes } from "./routes-ops";
 import { messengerRoutes } from "./routes-messenger";
 import { posRoutes } from "./routes-pos";
 import { terminalRoutes } from "./routes-terminal";
+import { earningsRoutes } from "./routes-earnings";
 import * as recovery from "../services/recovery";
 import { hit, LIMITS } from "../rate-limit";
 
@@ -211,4 +212,5 @@ export const routes: RouteDef[] = [
   ...messengerRoutes,
   ...posRoutes,
   ...terminalRoutes,
+  ...earningsRoutes,
 ];

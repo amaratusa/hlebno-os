@@ -1462,6 +1462,13 @@ model WorkTask {
   outletId    String?
   createdById String?
   completedAt DateTime?
+  /// Награда за выполнение (копейки). Засчитывается в «Мой заработок» после подтверждения руководителем.
+  rewardKop         BigInt?
+  rewardStatus      EarningStatus?
+  rewardDecidedById String?
+  rewardDecidedAt   DateTime?
+  /// Показатель роли, который проверяется задачей (см. ROLE_METRICS), если нет автоматического источника данных.
+  metricKey   String?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 }
@@ -1834,4 +1841,185 @@ model PosTerminal {
 
   @@index([outletId])
   @@index([legalEntityId])
+}
+
+// ───────────────────────── Мой заработок и персональный коуч ─────────────────────────
+
+enum PayMode {
+  MONTHLY
+  SHIFT
+}
+
+enum EarningKind {
+  NORM
+  NORM_TIER
+  GOAL
+  TASK
+  METRIC
+  PENALTY
+  ADJUST
+}
+
+enum EarningStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
+enum CoachGoalStatus {
+  PROPOSED
+  ACTIVE
+  DISABLED
+  ACHIEVED
+  MISSED
+}
+
+enum PayrollStatus {
+  DRAFT
+  APPROVED
+}
+
+/// Правила мотивации компании: месячный бюджет бонусов, границы сумм, наценка нормы, награды за показатели ролей.
+model EarningSettings {
+  id                String   @id @default(cuid())
+  legalEntityId     String   @unique
+  monthlyBudgetKop  BigInt   @default(3000000)
+  /// Лимиты по точкам: { [outletId]: копейки }.
+  outletBudgets     Json?
+  minBonusKop       BigInt   @default(5000)
+  maxBonusKop       BigInt   @default(100000)
+  /// Норма = обычный уровень кассира + наценка (в базисных пунктах: 500 = 5%).
+  normUpliftBp      Int      @default(500)
+  /// Норма для новичков, пока у точки нет истории.
+  defaultNormKop    BigInt   @default(3500000)
+  goalsPerShift     Int      @default(3)
+  goalRewardKop     BigInt   @default(15000)
+  /// Цели коуча сразу активны (иначе ждут одобрения руководителя).
+  autoActivateGoals Boolean  @default(true)
+  coachEnabled      Boolean  @default(true)
+  /// Награды за показатели ролей: [{ key, rewardKop, enabled }].
+  metricRewards     Json?
+  updatedById       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+/// Условия оплаты сотрудника (задаёт руководитель).
+model EarningProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  legalEntityId   String
+  outletId        String?
+  payMode         PayMode  @default(SHIFT)
+  /// Оклад в месяц или ставка за смену.
+  baseKop         BigInt   @default(0)
+  /// Плановое число смен в месяц (для прогноза при ставке за смену).
+  plannedShifts   Int?
+  normEnabled     Boolean  @default(true)
+  normBonusKop    BigInt   @default(40000)
+  /// Ступень перевыполнения: +20% к норме (2000 б.п.) — ещё бонус.
+  tierPctBp       Int      @default(2000)
+  tierBonusKop    BigInt   @default(20000)
+  /// Норма, заданная руководителем вручную (иначе считается по истории).
+  normOverrideKop BigInt?
+  coachEnabled    Boolean  @default(true)
+  active          Boolean  @default(true)
+  /// Кэш формулировки профиля коуча: { text, usedModel, at }.
+  coachSummary    Json?
+  updatedById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([legalEntityId])
+}
+
+/// Итоги смены одного кассира (только его чеки). Из чеков кассы считаются автоматически; демо-история помечена demo.
+model CashierShiftStat {
+  id            String   @id @default(cuid())
+  /// pos:<shiftId>:<userId> или demo:<userId>:<date>.
+  key           String   @unique
+  legalEntityId String
+  outletId      String
+  userId        String
+  posShiftId    String?
+  date          DateTime @db.Date
+  revenueKop    BigInt
+  receipts      Int
+  /// Продажи по часам, категориям и товарам.
+  data          Json
+  normKop       BigInt?
+  recap         Json?
+  demo          Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([userId, date])
+  @@index([outletId, date])
+}
+
+/// Начисления сверх базы: норма, цели коуча, задачи, показатели ролей, штрафы и корректировки.
+model EarningEntry {
+  id            String        @id @default(cuid())
+  /// Ключ идемпотентности: одна запись на источник.
+  key           String        @unique
+  legalEntityId String
+  outletId      String?
+  userId        String
+  month         String
+  date          DateTime      @db.Date
+  kind          EarningKind
+  amountKop     BigInt
+  title         String
+  status        EarningStatus @default(CONFIRMED)
+  sourceType    String?
+  sourceId      String?
+  note          String?
+  createdById   String?
+  decidedById   String?
+  decidedAt     DateTime?
+  demo          Boolean       @default(false)
+  createdAt     DateTime      @default(now())
+
+  @@index([userId, month])
+  @@index([legalEntityId, month])
+}
+
+/// Цель смены от персонального коуча (или руководителя).
+model CoachGoal {
+  id            String          @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  userId        String
+  date          DateTime        @db.Date
+  kind          String
+  title         String
+  params        Json
+  rewardKop     BigInt
+  status        CoachGoalStatus @default(ACTIVE)
+  source        String          @default("COACH")
+  reason        String?
+  progress      Json?
+  editedById    String?
+  demo          Boolean         @default(false)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([userId, date])
+  @@index([legalEntityId, date])
+}
+
+/// Расчётный лист за месяц. Утверждение создаёт начисление ФОТ в финансах.
+model PayrollSheet {
+  id            String        @id @default(cuid())
+  legalEntityId String
+  month         String
+  status        PayrollStatus @default(DRAFT)
+  lines         Json
+  totalKop      BigInt
+  approvedById  String?
+  approvedAt    DateTime?
+  transactionId String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@unique([legalEntityId, month])
 }

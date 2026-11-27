@@ -43,7 +43,7 @@ describe("касса точки: права входа по PIN", () => {
     expect(keys).not.toContain("stock");
     expect(keys).not.toContain("schedule");
     const courier = posNav(resolvePermissions("COURIER", []));
-    expect(courier.more).toHaveLength(0);
+    expect(courier.more.map((s) => s.key)).toEqual(["earnings"]);
   });
 });
 

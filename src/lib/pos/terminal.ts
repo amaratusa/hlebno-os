@@ -27,6 +27,7 @@ export interface PosSection { key: string; href: string; label: string; anyOf: s
 
 /** Разделы системы, которые кассир открывает поверх кассы («Ещё»). */
 export const POS_MORE_SECTIONS: PosSection[] = [
+  { key: "earnings", href: "/earnings", label: "Мой заработок", anyOf: ["earnings.own"] },
   { key: "receipts", href: "/sales/receipts", label: "Чеки и продажи", anyOf: ["sales.view"] },
   { key: "orders", href: "/orders", label: "Заказы", anyOf: ["orders.view"] },
   { key: "writeoffs", href: "/warehouse/write-offs", label: "Списания", anyOf: ["warehouse.writeoff", "warehouse.view", "warehouse.edit"] },

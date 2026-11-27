@@ -1,0 +1,45 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
+import { GoalList, NormBar, rub0, type TodayView } from "@/components/earnings/parts";
+import { api } from "@/lib/api-client";
+import { cn } from "@/lib/utils";
+
+/**
+ * Персональный коуч в кассе: личная норма кассира и цели смены с живым прогрессом.
+ * Показывает данные того, кто сейчас за кассой (вход по PIN). Без ссылок в кабинет — «Подробнее» открывает шторку.
+ */
+export function CoachStrip({ cashierId, refreshKey, onOpen }: { cashierId: string; refreshKey: unknown; onOpen?: () => void }) {
+  const [today, setToday] = useState<TodayView | null>(null);
+  const [open, setOpen] = useState(() => typeof window === "undefined" || window.localStorage.getItem("hos_pos_coach") !== "0");
+  const load = useCallback(() => api<{ today: TodayView | null }>("GET", "/pos/coach").then((r) => setToday(r.today)).catch(() => undefined), []);
+  useEffect(() => {
+    const first = setTimeout(() => void load(), 300);
+    const t = setInterval(() => void load(), 45_000);
+    return () => { clearTimeout(first); clearInterval(t); };
+  }, [load, cashierId, refreshKey]);
+  if (!today) return null;
+  const doneGoals = today.goals.filter((g) => g.status === "ACHIEVED" || (g.status === "ACTIVE" && g.progress?.done)).length;
+  const toggle = () => { const v = !open; setOpen(v); try { window.localStorage.setItem("hos_pos_coach", v ? "1" : "0"); } catch { /* приватный режим */ } };
+  const pct = today.normKop ? Math.min(100, Math.round((today.revenueKop / today.normKop) * 100)) : 0;
+  return (
+    <div className="shrink-0 border-b bg-card/60 px-2 py-2 sm:px-3" data-testid="pos-coach">
+      <div className="flex items-center gap-2">
+        <Sparkles className="size-4 shrink-0 text-olive" aria-hidden />
+        <button type="button" onClick={toggle} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={open}>
+          <span className="truncate text-[13px] font-medium">Моя норма и цели</span>
+          <span className="num shrink-0 text-xs text-muted-foreground">{pct}% · цели {doneGoals}/{today.goals.length}{today.onCloseKop ? ` · +${rub0(today.onCloseKop)}` : ""}</span>
+          {open ? <ChevronUp className="ml-auto size-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground" />}
+        </button>
+        {onOpen && <button type="button" onClick={onOpen} className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline">Подробнее</button>}
+      </div>
+      {open && (
+        <div className={cn("mt-2 grid gap-3", today.goals.length && "md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]")}>
+          <NormBar t={today} compact />
+          {today.goals.length > 0 && <GoalList goals={today.goals} compact />}
+        </div>
+      )}
+    </div>
+  );
+}
