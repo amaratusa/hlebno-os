@@ -7,7 +7,8 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(req: NextRequest) {
   const hasSession = req.cookies.has("hos_session");
   const { pathname } = req.nextUrl;
-  if (!hasSession && !["/login", "/forgot-password", "/reset-password"].includes(pathname)) {
+  const publicPage = ["/login", "/forgot-password", "/reset-password"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/");
+  if (!hasSession && !publicPage) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";

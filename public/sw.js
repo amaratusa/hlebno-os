@@ -1,6 +1,6 @@
 /* ХЛЕБНО OS service worker: кэширует только статику и офлайн-страницу.
    Данные API и HTML-страницы с финансовыми данными не кэшируются. */
-const VERSION = "hos-v2";
+const VERSION = "hos-v3";
 /* Оболочка кассы (без данных: каталог и смена грузятся через API) — чтобы касса открывалась без связи. */
 const POS_SHELL = ["/pos", "/pos/display"];
 const OFFLINE = "/offline.html";

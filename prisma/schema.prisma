@@ -70,6 +70,7 @@ model Outlet {
   employees    Employee[]
   posShifts    PosShift[]
   posReceipts  PosReceipt[]
+  posDisplays  PosDisplay[]
 
   @@index([legalEntityId])
 }
@@ -134,6 +135,7 @@ model User {
   posShiftsClosed  PosShift[]           @relation("PosShiftClosedBy")
   posReceipts      PosReceipt[]         @relation("PosReceiptCashier")
   posApprovals     PosReceipt[]         @relation("PosReceiptApprover")
+  posDisplays      PosDisplay[]         @relation("PosDisplayCreatedBy")
 }
 
 model UserPermission {
@@ -1661,4 +1663,28 @@ model PosCashOp {
   fiscalStatus FiscalStatus  @default(PENDING)
   fiscalError  String?
   createdAt    DateTime      @default(now())
+}
+
+
+/// Состояние экрана покупателя одного кассового терминала. Касса пишет, экран читает (в том числе по одноразовой ссылке без входа).
+model PosDisplay {
+  id            String   @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  outlet        Outlet   @relation(fields: [outletId], references: [id])
+  /// Стабильный ключ терминала, хранится в браузере кассы.
+  terminalKey   String   @unique
+  /// Короткий код для сопряжения другого устройства (без входа).
+  pairCode      String   @unique
+  /// Секрет в ссылке экрана.
+  pairToken     String   @unique
+  pairExpiresAt DateTime
+  state         Json
+  createdById   String?
+  createdBy     User?    @relation("PosDisplayCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([outletId, updatedAt])
+  @@index([legalEntityId])
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { displayMsgSchema } from "@/lib/pos/display";
 
 const id = z.string().min(1).max(40);
 const kop = z.number().int().min(0).max(1_000_000_000_00);
@@ -83,3 +84,7 @@ export const atolSettingsSchema = z.object({
   closeHour: z.number().int().min(1).max(24).default(21),
   dailyTargetKop: kop.default(0),
 });
+
+const terminalKey = z.string().regex(/^[\w-]{8,64}$/, "Некорректный ключ терминала");
+export const displaySessionSchema = z.object({ outletId: id, terminalKey, rotate: z.boolean().default(false) });
+export const displayPushSchema = z.object({ outletId: id, terminalKey, state: displayMsgSchema, at: z.number().int().positive().optional() });

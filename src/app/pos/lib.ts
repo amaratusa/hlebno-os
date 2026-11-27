@@ -1,7 +1,10 @@
 "use client";
 
 import { api } from "@/lib/api-client";
+import { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg } from "@/lib/pos/display";
 import { AtolWebServerAdapter, DEFAULT_ATOL_SETTINGS, FiscalError, type AtolSettings, type FiscalResult, type FiscalTask } from "@/lib/pos/fiscal";
+
+export { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg };
 
 export interface PosProduct { id: string; name: string; sku: string | null; barcode: string | null; groupId: string | null; priceKop: number; unit: string; isWeighted: boolean; color: string | null; imageId: string | null }
 export interface PosGroup { id: string; name: string }
@@ -71,13 +74,33 @@ export async function runAndAck(task: FiscalTask | null | undefined, s: PosSetti
 export const qtyLabel = (qtyMilli: number, weighted: boolean, unit = "шт") =>
   weighted ? `${(qtyMilli / 1000).toLocaleString("ru-RU", { minimumFractionDigits: 3, maximumFractionDigits: 3 })} кг` : `${qtyMilli / 1000} ${unit}`;
 
-// ── Экран покупателя: тот же браузер, второе окно на втором мониторе ──
-export const DISPLAY_CHANNEL = "hos-pos-display";
-export type DisplayMsg =
-  | { type: "cart"; lines: { name: string; qty: string; amountKop: number }[]; subtotalKop: number; discountKop: number; totalKop: number }
-  | { type: "paid"; totalKop: number; changeKop: number; qr: string | null; emulated: boolean }
-  | { type: "idle"; outlet: string | null };
-
+// ── Экран покупателя ──
+// Быстрый путь: BroadcastChannel + localStorage (тот же браузер). Надёжный путь: сервер (опрос 1.5 с).
 export function displayChannel(): BroadcastChannel | null {
   return typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(DISPLAY_CHANNEL) : null;
+}
+
+export function getTerminalKey(): string {
+  if (typeof window === "undefined") return "";
+  let k = window.localStorage.getItem(TERMINAL_KEY);
+  if (!k || !/^[\w-]{8,64}$/.test(k)) {
+    k = crypto.randomUUID();
+    window.localStorage.setItem(TERMINAL_KEY, k);
+  }
+  return k;
+}
+
+export function cacheDisplayState(outletId: string, state: DisplayMsg) {
+  try { window.localStorage.setItem(DISPLAY_STATE_KEY, JSON.stringify({ outletId, state, at: Date.now() })); } catch { /* квота */ }
+}
+
+export function readCachedDisplay(outletId?: string | null): DisplayMsg | null {
+  try {
+    const raw = window.localStorage.getItem(DISPLAY_STATE_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { outletId?: string; state?: DisplayMsg; at?: number };
+    if (outletId && v.outletId && v.outletId !== outletId) return null;
+    if (v.at && Date.now() - v.at > 24 * 3600_000) return null;
+    return v.state ?? null;
+  } catch { return null; }
 }

@@ -5,9 +5,12 @@ import type { AuthCtx } from "./auth/context";
  * Режим публичного демо-стенда (DEMO_MODE=1). Локально и в рабочей установке выключен.
  * - файлы не сохраняются: на serverless-хостинге нет постоянного диска;
  * - мгновенная доставка (SSE) выключена, мессенджер обновляется опросом;
- * - гостевой учётной записи (DEMO_GUEST_EMAIL) запрещены действия, которые помешают другим гостям.
+ * - гостевым учёткам (DEMO_GUEST_EMAIL и фиксированные демо-логины) запрещены действия, которые помешают другим.
  */
 export const isDemo = () => process.env.DEMO_MODE === "1";
+
+/** Дополнительные демо-логины, которые нельзя использовать, чтобы сломать стенд (пароль/2FA/настройки). */
+const DEMO_SHARED_LOGINS = ["seller@hlebno.local"];
 
 export const DEMO_UPLOAD_MESSAGE = "В демо-версии загрузка файлов отключена";
 
@@ -16,8 +19,10 @@ export function assertUploadsAllowed() {
 }
 
 export function isDemoGuest(email: string | undefined | null) {
+  if (!isDemo() || !email) return false;
+  const e = email.trim().toLowerCase();
   const guest = process.env.DEMO_GUEST_EMAIL?.trim().toLowerCase();
-  return isDemo() && !!guest && !!email && email.toLowerCase() === guest;
+  return (!!guest && e === guest) || DEMO_SHARED_LOGINS.includes(e);
 }
 
 /** Маршруты, закрытые для гостя: учётные записи, пароль и 2FA, настройки и интеграции. */

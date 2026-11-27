@@ -19,6 +19,10 @@ export const LIMITS = {
   ai: { limit: 20, windowMs: 60_000 },
   /** Попытки PIN кассира/управляющего на одного сотрудника. */
   pin: { limit: 8, windowMs: 5 * 60_000 },
+  /** Опрос экрана покупателя по ссылке (1.5 с → ~40/мин). */
+  displayView: { limit: 180, windowMs: 60_000 },
+  /** Подбор короткого кода экрана. */
+  displayCode: { limit: 20, windowMs: 5 * 60_000 },
 } satisfies Record<string, Limit>;
 
 export function rateLimitEnabled() {

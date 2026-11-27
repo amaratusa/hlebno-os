@@ -22,10 +22,11 @@ import { OfflineQueue } from "@/lib/pos/offline-queue";
 import { posColor } from "@/lib/pos/colors";
 import { cn } from "@/lib/utils";
 import {
-  BOOT_CACHE, OUTLET_KEY, displayChannel, isNetworkError, qtyLabel, runAndAck, runOnKkt,
+  BOOT_CACHE, OUTLET_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
   type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
 } from "./lib";
 import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
+import { DisplayPairDialog, type DisplaySession } from "./parts/display-pair";
 import { PaymentDialog, type PayInput } from "./parts/payment";
 import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
 import { SmartPanel, type Insights } from "./parts/smart";
@@ -63,8 +64,12 @@ export function PosApp() {
   const [result, setResult] = useState<SaleResult | null>(null);
   const [queue, setQueue] = useState<{ count: number; rejected: number }>({ count: 0, rejected: 0 });
   const [insights, setInsights] = useState<Insights | null>(null);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [displaySession, setDisplaySession] = useState<DisplaySession | null>(null);
+  const [displayBusy, setDisplayBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
+  const postTimer = useRef<number>(0);
 
   const outletId = boot?.outletId ?? null;
   const settings = boot?.settings;
@@ -146,12 +151,47 @@ export function PosApp() {
   const count = cart.reduce((a, l) => a + (l.product.isWeighted ? 1 : l.qtyMilli / 1000), 0);
 
   useEffect(() => { channel.current = displayChannel(); return () => channel.current?.close(); }, []);
-  const post = useCallback((m: DisplayMsg) => channel.current?.postMessage(m), []);
+
+  const ensureDisplay = useCallback(async (rotate = false) => {
+    if (!outletId) return null;
+    const session = await api<DisplaySession>("POST", "/pos/display/session", { outletId, terminalKey: getTerminalKey(), rotate });
+    setDisplaySession(session);
+    return session;
+  }, [outletId]);
+  useEffect(() => {
+    if (!outletId) return;
+    const t = window.setTimeout(() => void ensureDisplay(false).catch(() => undefined), 0);
+    return () => window.clearTimeout(t);
+  }, [outletId, ensureDisplay]);
+  function openDisplayHere() {
+    setDisplayOpen(false);
+    const w = window.open("/pos/display", "hos-pos-display", "popup,width=1024,height=768");
+    if (!w) {
+      // На телефоне всплывающее окно часто блокируется — открываем экран в этой же вкладке.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- смена вкладки на том же устройстве, не переход роутера
+      window.location.href = "/pos/display";
+    }
+  }
+
+  const post = useCallback((m: DisplayMsg, immediate = false) => {
+    channel.current?.postMessage(m);
+    if (outletId) cacheDisplayState(outletId, m);
+    const send = () => {
+      if (!outletId) return;
+      void api("POST", "/pos/display", { outletId, terminalKey: getTerminalKey(), state: m, at: Date.now() }).catch(() => undefined);
+    };
+    window.clearTimeout(postTimer.current);
+    if (immediate || m.type !== "cart") send();
+    else postTimer.current = window.setTimeout(send, 250);
+  }, [outletId]);
+  useEffect(() => () => window.clearTimeout(postTimer.current), []);
   useEffect(() => {
     if (result) return;
-    if (!cart.length) post({ type: "idle", outlet: outletName || null });
-    else post({ type: "cart", lines: priced.lines.map((l, i) => ({ name: l.name, qty: qtyLabel(l.qtyMilli, !!cart[i]?.product.isWeighted, cart[i]?.product.unit), amountKop: l.amountKop })), subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop });
-  }, [cart, priced, post, outletName, result]);
+    const lines = priced.lines.map((l, i) => ({ name: l.name, qty: qtyLabel(l.qtyMilli, !!cart[i]?.product.isWeighted, cart[i]?.product.unit), amountKop: l.amountKop }));
+    if (payOpen && cart.length) post({ type: "paying", lines, totalKop: priced.totalKop }, true);
+    else if (!cart.length) post({ type: "idle", outlet: outletName || null }, true);
+    else post({ type: "cart", lines, subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop });
+  }, [cart, priced, post, outletName, result, payOpen]);
 
   const addProduct = useCallback((p: PosProduct, qtyMilli?: number) => {
     if (p.isWeighted && !qtyMilli) { setWeightFor({ product: p }); return; }
@@ -285,7 +325,7 @@ export function PosApp() {
     setResult(r);
     const rc = r.receipt;
     const qr = rc && rc.status === "FISCALIZED" && rc.fnNumber && rc.fiscalDocNumber && rc.fiscalSign ? receiptQrString({ at: rc.fiscalAt ?? rc.soldAt, totalKop: rc.totalKop, fnNumber: rc.fnNumber, docNumber: rc.fiscalDocNumber, sign: rc.fiscalSign }) : null;
-    post({ type: "paid", totalKop: r.totalKop, changeKop: r.changeKop, qr, emulated: r.emulated });
+    post({ type: "paid", totalKop: r.totalKop, changeKop: r.changeKop, qr, emulated: r.emulated }, true);
     void refreshShift();
     void loadInsights();
     setReceiptsKey((k) => k + 1);
@@ -505,7 +545,7 @@ export function PosApp() {
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setLocked(true)}><Lock /> Сменить кассира</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void openPin()}><KeyRound /> PIN для кассы</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => window.open("/pos/display", "hos-pos-display", "popup,width=1024,height=768")}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { setDisplayOpen(true); void ensureDisplay(false).catch(() => undefined); }}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { void load(outletId); void syncQueue(); }}><RefreshCw /> Обновить каталог</DropdownMenuItem>
               {boot.sessionUser.canSettings && <DropdownMenuItem asChild><Link href="/integrations#atol"><Settings2 /> Настройки ККТ</Link></DropdownMenuItem>}
               <DropdownMenuSeparator />
@@ -587,6 +627,14 @@ export function PosApp() {
       )}
       <QtyDialog key={qtyKey ?? "none"} line={qtyLine} onClose={() => setQtyKey(null)} onSave={(qm) => { setCart((c) => c.map((l) => (l.key === qtyKey ? { ...l, qtyMilli: qm } : l))); setQtyKey(null); }} onRemove={() => { setCart((c) => c.filter((l) => l.key !== qtyKey)); setQtyKey(null); }} onWeight={() => { if (qtyLine) setWeightFor({ product: qtyLine.product, key: qtyLine.key, grams: qtyLine.qtyMilli }); setQtyKey(null); }} />
       <DiscountDialog open={discountOpen} subtotalKop={priced.subtotalKop} maxPercent={boot.settings.maxDiscountPercent} onClose={() => setDiscountOpen(false)} onApply={(d) => { setDiscount(d); setDiscountOpen(false); }} />
+      <DisplayPairDialog
+        open={displayOpen}
+        session={displaySession}
+        busy={displayBusy}
+        onClose={() => setDisplayOpen(false)}
+        onOpenHere={openDisplayHere}
+        onRotate={() => { setDisplayBusy(true); void ensureDisplay(true).catch((e) => toast.error(e instanceof Error ? e.message : "Не удалось обновить код")).finally(() => setDisplayBusy(false)); }}
+      />
       <PaymentDialog open={payOpen} totalKop={priced.totalKop} terminal={terminal} onClose={() => setPayOpen(false)} onPay={checkout} />
       <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
       <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />
@@ -615,7 +663,7 @@ export function PosApp() {
           )}
           {result?.receipt && <div className="flex flex-wrap gap-1.5"><ReceiptStatus r={result.receipt} />{result.offline && <Pill tone="warning"><Wifi className="size-3" />В очереди</Pill>}</div>}
           {result?.fiscalError && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{result.fiscalError}. Откройте «Чеки» → этот чек → «Повторить пробитие».</p>}
-          <Button className="h-12 rounded-xl text-base" onClick={() => { setResult(null); post({ type: "idle", outlet: outletName || null }); }}>Новый чек</Button>
+          <Button className="h-12 rounded-xl text-base" onClick={() => { setResult(null); post({ type: "idle", outlet: outletName || null }, true); }}>Новый чек</Button>
         </DialogContent>
       </Dialog>
 

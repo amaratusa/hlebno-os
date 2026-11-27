@@ -3,6 +3,7 @@ import { defineRoute as r, type RouteDef } from "./router";
 import * as P from "@/lib/schemas-pos";
 import * as pos from "../services/pos";
 import { posInsights } from "../services/pos-insights";
+import * as display from "../services/pos-display";
 import { cookieOptions, readCookie, type AuthCtx } from "../auth/context";
 import { badRequest } from "../errors";
 
@@ -50,6 +51,28 @@ export const posRoutes: RouteDef[] = [
   r({ method: "POST", path: "/pos/receipts/:id/cancel", tag: "POS", summary: "Аннулировать непробитый чек", body: P.posCancelSchema, handler: async ({ ctx, req, params, body }) => pos.cancelReceipt(await actor(ctx, req), params.id, body) }),
   r({ method: "POST", path: "/pos/receipts/:id/retry", tag: "POS", summary: "Повторить пробитие чека", handler: async ({ ctx, req, params }) => pos.retryFiscal(await actor(ctx, req), params.id) }),
   r({ method: "POST", path: "/pos/fiscal/:kind/:id", tag: "POS", summary: "Результат ККТ от кассы (receipt, shift-open, shift-close, cash)", body: P.fiscalAckSchema, handler: async ({ ctx, req, params, body }) => pos.fiscalAck(await actor(ctx, req), params.kind, params.id, body) }),
+
+  r({ method: "POST", path: "/pos/display/session", tag: "POS", summary: "Сессия экрана покупателя: код и ссылка для другого устройства", body: P.displaySessionSchema, handler: ({ ctx, body }) => display.ensurePosDisplay(ctx, body.outletId, body.terminalKey, body.rotate) }),
+  r({ method: "POST", path: "/pos/display", tag: "POS", summary: "Опубликовать состояние чека на экран покупателя", body: P.displayPushSchema, handler: ({ ctx, body }) => display.pushPosDisplay(ctx, body.outletId, body.terminalKey, body.state, body.at) }),
+  r({ method: "GET", path: "/pos/display", tag: "POS", summary: "Текущее состояние экрана покупателя этой кассы", handler: ({ ctx, query }) => display.getPosDisplay(ctx, query.get("outletId"), query.get("terminalKey")) }),
+  r({
+    method: "GET", path: "/pos/display/view", tag: "POS", summary: "Публичное состояние экрана по ссылке или короткому коду (без входа)", auth: false,
+    limit: "displayView",
+    handler: ({ query }) => {
+      const token = query.get("token");
+      if (!token) throw badRequest("Укажите ссылку экрана");
+      return display.viewPosDisplay(token, null);
+    },
+  }),
+  r({
+    method: "GET", path: "/pos/display/code", tag: "POS", summary: "Публичное состояние экрана по короткому коду", auth: false,
+    limit: "displayCode",
+    handler: ({ query }) => {
+      const code = query.get("code");
+      if (!code) throw badRequest("Укажите код экрана");
+      return display.redeemPosDisplayCode(code);
+    },
+  }),
 
   r({ method: "GET", path: "/pos/settings", tag: "POS", summary: "Настройки ККТ АТОЛ", handler: ({ ctx }) => pos.getAtolSettings(ctx) }),
   r({ method: "PATCH", path: "/pos/settings", tag: "POS", summary: "Изменить настройки ККТ АТОЛ", body: P.atolSettingsSchema, handler: ({ ctx, body }) => pos.updateAtolSettings(ctx, body) }),

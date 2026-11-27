@@ -1,0 +1,102 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { ownerClient, userClient, type Client, client } from "../support/api";
+import { db } from "@/server/db";
+import { randomUUID } from "node:crypto";
+
+let entityId: string;
+let owner: Client;
+
+async function setup() {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `Экран-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+  return { outlet, key: randomUUID() };
+}
+
+beforeAll(async () => {
+  entityId = (await db.legalEntity.findFirstOrThrow()).id;
+  owner = await ownerClient();
+});
+
+describe("экран покупателя: серверная синхронизация", () => {
+  it("касса публикует чек, другой клиент без BroadcastChannel видит его сразу; ссылка работает без входа", async () => {
+    const { outlet, key } = await setup();
+    const seller = await userClient("SELLER", { entities: [entityId] });
+    const session = await seller.c.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
+    expect(session.status).toBe(200);
+    expect(session.data.code).toMatch(/^[A-Z2-9]{6}$/);
+    expect(session.data.url).toMatch(/^\/pos\/d\/[\w-]{8,64}$/);
+    const token = session.data.token as string;
+
+    const state = {
+      type: "cart" as const,
+      lines: [{ name: "Круассан классический", qty: "2 шт", amountKop: 36000 }],
+      subtotalKop: 36000, discountKop: 0, totalKop: 36000,
+    };
+    const pushed = await seller.c.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state });
+    expect(pushed.status).toBe(200);
+    expect(pushed.data.state).toMatchObject({ type: "cart", totalKop: 36000 });
+
+    const logged = await seller.c.call("GET", `/pos/display?outletId=${outlet.id}&terminalKey=${key}`);
+    expect(logged.status).toBe(200);
+    expect(logged.data.state.lines[0].name).toContain("Круассан");
+
+    const anon = client();
+    const view = await anon.call("GET", `/pos/display/view?token=${token}`);
+    expect(view.status).toBe(200);
+    expect(view.data.state).toMatchObject({ type: "cart", totalKop: 36000 });
+    expect(view.data.token).toBeUndefined();
+
+    const redeem = await anon.call("GET", `/pos/display/code?code=${session.data.code}`);
+    expect(redeem.status).toBe(200);
+    expect(redeem.data.token).toBe(token);
+
+    const paid = { type: "paid" as const, totalKop: 36000, changeKop: 4000, qr: "t=20261127T1500&s=360.00&fn=1&i=1&fp=1&n=1", emulated: true };
+    await seller.c.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: paid });
+    const after = await anon.call("GET", `/pos/display/view?token=${token}`);
+    expect(after.data.state).toMatchObject({ type: "paid", changeKop: 4000 });
+  });
+
+  it("чужая точка и роли без кассы не видят экран; просроченная и старая ссылка не работают", async () => {
+    const { outlet, key } = await setup();
+    const session = await owner.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
+    const token = session.data.token as string;
+    await owner.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: { type: "idle", outlet: outlet.name } });
+
+    const baker = await userClient("BAKER", { entities: [entityId] });
+    expect((await baker.c.call("GET", `/pos/display?outletId=${outlet.id}`)).status).toBe(403);
+    expect((await baker.c.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: { type: "idle", outlet: null } })).status).toBe(403);
+
+    const other = await userClient("SELLER", { entities: [] });
+    expect((await other.c.call("GET", `/pos/display?outletId=${outlet.id}`)).status).toBe(403);
+
+    expect((await client().call("GET", "/pos/display/view?token=does-not-exist-token12")).status).toBe(404);
+
+    const rotated = await owner.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key, rotate: true });
+    expect(rotated.data.token).not.toBe(token);
+    expect((await client().call("GET", `/pos/display/view?token=${token}`)).status).toBe(404);
+    expect((await client().call("GET", `/pos/display/view?token=${rotated.data.token}`)).status).toBe(200);
+
+    await db.posDisplay.update({ where: { terminalKey: key }, data: { pairExpiresAt: new Date(Date.now() - 1000) } });
+    expect((await client().call("GET", `/pos/display/view?token=${rotated.data.token}`)).status).toBe(404);
+  });
+
+  it("опаздывающий запрос не затирает более новое состояние; вошедший видит экран без ключа терминала", async () => {
+    const { outlet, key } = await setup();
+    const seller = await userClient("SELLER", { entities: [entityId] });
+    await seller.c.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
+    const cart = { type: "cart" as const, lines: [{ name: "Багет", qty: "1 шт", amountKop: 16000 }], subtotalKop: 16000, discountKop: 0, totalKop: 16000 };
+    const paid = { type: "paid" as const, totalKop: 16000, changeKop: 0, qr: null, emulated: true };
+    expect((await seller.c.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: cart, at: 2_000 })).status).toBe(200);
+    expect((await seller.c.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: paid, at: 3_000 })).data.state.type).toBe("paid");
+    const late = await seller.c.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: { type: "paying", lines: cart.lines, totalKop: 16000 }, at: 1_000 });
+    expect(late.status).toBe(200);
+    expect(late.data.state.type).toBe("paid");
+    const otherKey = "11111111-1111-1111-1111-111111111111";
+    const seen = await seller.c.call("GET", `/pos/display?outletId=${outlet.id}&terminalKey=${otherKey}`);
+    expect(seen.status).toBe(200);
+    expect(seen.data.state.type).toBe("paid");
+    const any = await seller.c.call("GET", "/pos/display");
+    expect(any.status).toBe(200);
+    expect(["cart", "paying", "paid", "idle"]).toContain(any.data.state.type);
+  });
+});
