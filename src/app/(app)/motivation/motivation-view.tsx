@@ -403,22 +403,22 @@ function PayrollDialog({ month, canApprove, onClose, onSaved }: { month: string;
         </DialogHeader>
         {!sheet ? <div className="py-8 text-center text-sm text-muted-foreground"><RefreshCw className="mx-auto mb-2 size-4 animate-spin" />Считаем…</div> : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] text-sm">
-              <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="py-2 pr-2 font-medium">Сотрудник</th><th className="px-2 text-right font-medium">Смен</th><th className="px-2 text-right font-medium">База</th><th className="px-2 text-right font-medium">Бонусы</th><th className="px-2 text-right font-medium">Штрафы</th><th className="pl-2 text-right font-medium">Итого</th></tr></thead>
+            <table className="w-full text-sm">
+              <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="py-2 pr-2 font-medium">Сотрудник</th><th className="hidden px-2 text-right font-medium sm:table-cell">Смен</th><th className="px-2 text-right font-medium">База</th><th className="px-2 text-right font-medium">Бонусы</th><th className="hidden px-2 text-right font-medium sm:table-cell">Штрафы</th><th className="pl-2 text-right font-medium">Итого</th></tr></thead>
               <tbody>
                 {sheet.lines.map((l) => (
                   <tr key={l.userId} className="border-b last:border-0">
                     <td className="py-2 pr-2"><div className="font-medium">{l.name}</div><div className="text-xs text-muted-foreground">{ROLE_LABELS[l.role as keyof typeof ROLE_LABELS]}</div></td>
-                    <td className="num px-2 text-right">{l.shifts}</td>
-                    <td className="num px-2 text-right">{formatRub(l.baseKop)}</td>
-                    <td className="num px-2 text-right text-olive">+{formatRub(l.normKop + l.goalsKop + l.tasksKop + l.metricsKop + l.adjustKop)}</td>
-                    <td className="num px-2 text-right text-destructive">{l.penaltiesKop ? formatRub(l.penaltiesKop) : "—"}</td>
-                    <td className="num pl-2 text-right font-semibold">{formatRub(l.totalKop)}</td>
+                    <td className="num hidden px-2 text-right sm:table-cell">{l.shifts}</td>
+                    <td className="num px-1 text-right whitespace-nowrap sm:px-2">{formatRub(l.baseKop)}</td>
+                    <td className="num px-1 text-right whitespace-nowrap text-olive sm:px-2">+{formatRub(l.normKop + l.goalsKop + l.tasksKop + l.metricsKop + l.adjustKop)}</td>
+                    <td className="num hidden px-2 text-right text-destructive sm:table-cell">{l.penaltiesKop ? formatRub(l.penaltiesKop) : "—"}</td>
+                    <td className="num pl-1 text-right whitespace-nowrap font-semibold sm:pl-2">{formatRub(l.totalKop)}</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot><tr><td className="pt-3 font-medium" colSpan={5}>Итого к начислению</td><td className="num pt-3 text-right text-base font-semibold">{formatRub(sheet.totalKop)}</td></tr></tfoot>
             </table>
+            <div className="flex items-baseline justify-between gap-3 border-t pt-3"><span className="font-medium">Итого к начислению</span><span className="num text-base font-semibold">{formatRub(sheet.totalKop)}</span></div>
           </div>
         )}
         <DialogFooter>
