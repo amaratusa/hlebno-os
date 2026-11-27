@@ -11,10 +11,11 @@ export type CoStats = Record<string, CoLink[]>;
 
 /**
  * Совместные покупки: для каждого товара — товары, которые чаще всего оказываются с ним в одном чеке.
- * Берём пары, встретившиеся не реже minCount раз и с подъёмом (lift) > 1 — то есть чаще случайного.
+ * Берём пары, встретившиеся не реже minCount раз и хотя бы в minShare чеков с исходным товаром.
+ * Подъём (lift) — во сколько раз чаще случайного — используется для порядка подсказок.
  */
-export function coPurchaseStats(sales: SaleLite[], opts: { minCount?: number; top?: number } = {}): CoStats {
-  const minCount = opts.minCount ?? 3, top = opts.top ?? 5;
+export function coPurchaseStats(sales: SaleLite[], opts: { minCount?: number; top?: number; minShare?: number } = {}): CoStats {
+  const minCount = opts.minCount ?? 3, top = opts.top ?? 5, minShare = opts.minShare ?? 0.1;
   const single = new Map<string, number>();
   const pair = new Map<string, number>();
   let n = 0;
@@ -35,7 +36,7 @@ export function coPurchaseStats(sales: SaleLite[], opts: { minCount?: number; to
     const sa = single.get(a)!, sb = single.get(b)!;
     const share = c / sa;
     const lift = share / (sb / n);
-    if (lift <= 1) continue;
+    if (share < minShare) continue;
     (out[a] ??= []).push({ productId: b, count: c, share: Math.round(share * 1000) / 1000, lift: Math.round(lift * 100) / 100 });
   }
   for (const a of Object.keys(out)) out[a] = out[a].sort((x, y) => y.share - x.share || y.count - x.count).slice(0, top);

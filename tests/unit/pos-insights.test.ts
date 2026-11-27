@@ -32,6 +32,9 @@ describe("умная касса: совместные покупки", () => {
     expect(h[0]).toMatchObject({ kind: "cross", productId: "cap3" });
     expect(h[0].reason).toContain("83%");
     expect(coPurchaseStats(sales(), { minCount: 20 })).toEqual({});
+    // багет с ржаным — в 4 из 16 чеков с багетом (25%): проходит при пороге 10%, но не при 30%
+    expect(coPurchaseStats(sales()).bag?.[0]).toMatchObject({ productId: "rye", count: 4 });
+    expect(coPurchaseStats(sales(), { minShare: 0.3 }).bag).toBeUndefined();
   });
 
   it("товар из чека не предлагается повторно; без статистики — правило «напиток к выпечке»", () => {
