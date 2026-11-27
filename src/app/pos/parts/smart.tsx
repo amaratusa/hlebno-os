@@ -36,7 +36,12 @@ function Kpi({ label, value, hint, children }: { label: string; value: string; h
 
 /** Помощник продавца: показатели дня и ненавязчивые подсказки. Любую можно скрыть, «+» добавляет товар в чек. */
 export function SmartPanel({ insights, products, groups, cartIds, shift, onAdd }: { insights: Insights | null; products: PosProduct[]; groups: PosGroup[]; cartIds: string[]; shift: Shift | null; onAdd: (p: PosProduct) => void }) {
-  const [open, setOpen] = useState(() => typeof window === "undefined" || window.localStorage.getItem("hos_pos_smart") !== "0");
+  // На телефоне по умолчанию свёрнут в одну строку (иначе товары уходят за экран), на ПК — развёрнут; выбор запоминается.
+  const [open, setOpen] = useState(() => {
+    if (typeof window === "undefined") return true;
+    const saved = window.localStorage.getItem("hos_pos_smart");
+    return saved ? saved !== "0" : window.innerWidth >= 640;
+  });
   const [dismissed, setDismissed] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set();
     try { return new Set(JSON.parse(window.sessionStorage.getItem(DISMISS_KEY()) ?? "[]") as string[]); } catch { return new Set(); }
@@ -77,7 +82,7 @@ export function SmartPanel({ insights, products, groups, cartIds, shift, onAdd }
   return (
     <div className="shrink-0 border-b bg-muted/30">
       <button type="button" onClick={toggle} className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs font-medium text-muted-foreground sm:px-3">
-        <Lightbulb className="size-3.5" /> Помощник продавца
+        <Lightbulb className="size-3.5 shrink-0" /> <span className="shrink-0">Помощник продавца</span>
         {!open && r && <span className="num truncate font-normal">· сегодня {formatRub(r.todayKop)}{plan !== null ? ` · план ${plan}%` : ""}{hints.length ? ` · подсказок: ${hints.length}` : ""}</span>}
         <span className="ml-auto">{open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}</span>
       </button>

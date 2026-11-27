@@ -54,6 +54,7 @@ export function PosApp() {
   const [cartOpen, setCartOpen] = useState(false);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [receiptsKey, setReceiptsKey] = useState(0);
+  const [demoHidden, setDemoHidden] = useState(() => typeof window !== "undefined" && window.sessionStorage.getItem("hos_pos_demo_banner") === "0");
   const [xShift, setXShift] = useState<Shift | null>(null);
   const [xPrinting, setXPrinting] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -621,6 +622,16 @@ export function PosApp() {
     </div>
   );
 
+  const demoBanners = boot.demo && !demoHidden ? (
+    <div className="relative border-b bg-muted/60 py-1.5 pr-9 pl-3 text-xs text-muted-foreground md:text-center">
+      {!boot.terminal && boot.canTerminals && (
+        <p className="mb-1 text-foreground">Попробуйте режим кассового компьютера: <button type="button" className="font-medium underline underline-offset-2" onClick={() => setMakeTerminalOpen(true)}>сделать этот браузер кассой точки</button><span className="hidden md:inline"> — появится экран «Добро пожаловать» со входом по имени и PIN</span>.</p>
+      )}
+      <p>Демо: эмулятор ККТ, чеки не фискальные. PIN: продавец Анна Смирнова — 2468, управляющая Марина Орлова — 1357.</p>
+      <button type="button" className="absolute top-1 right-1 rounded-md p-1.5 hover:bg-muted" aria-label="Скрыть демо-подсказку" onClick={() => { setDemoHidden(true); try { window.sessionStorage.setItem("hos_pos_demo_banner", "0"); } catch { /* приватный режим */ } }}><X className="size-3.5" /></button>
+    </div>
+  ) : null;
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       {/* Верхняя панель */}
@@ -686,19 +697,18 @@ export function PosApp() {
         </div>
         {(nav.messenger || nav.tasks || nav.more.length > 0) && <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="grid grid-cols-3" wide />}
       </div>
-      {boot.demo && !boot.terminal && boot.canTerminals && (
-        <div className="shrink-0 border-b bg-olive/10 px-3 py-1.5 text-center text-xs">
-          Попробуйте режим кассового компьютера: <button type="button" className="font-medium underline underline-offset-2" onClick={() => setMakeTerminalOpen(true)}>сделать этот браузер кассой точки</button> — появится экран «Добро пожаловать» со входом по имени и PIN.
-        </div>
-      )}
-      {boot.demo && <div className="shrink-0 border-b bg-muted/60 px-3 py-1.5 text-center text-xs text-muted-foreground">Демо: касса работает на эмуляторе, чеки не фискальные. PIN для входа: продавец Анна Смирнова — 2468, управляющая Марина Орлова — 1357.</div>}
+      {/* ПК и планшет: демо-плашки над кассой; на телефоне — внутри прокрутки каталога (см. ниже). */}
+      <div className="hidden md:block">{demoBanners}</div>
 
       <main className="flex min-h-0 flex-1">
         {/* Каталог */}
-        <section className="flex min-w-0 flex-1 flex-col">
+        {/* Телефон: прокручивается весь столбец (плашки, помощник, коуч, поиск, плитки) — товары всегда достижимы.
+            Планшет и ПК: прокручивается только сетка товаров. */}
+        <section className="flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain md:overflow-visible">
+          <div className="md:hidden">{demoBanners}</div>
           <SmartPanel insights={insights} products={boot.catalog.products} groups={boot.catalog.groups} cartIds={cart.map((l) => l.product.id)} shift={shift} onAdd={(p) => addProduct(p)} />
           {boot.cashierAuthenticated && <CoachStrip cashierId={boot.cashier.id} refreshKey={`${receiptsKey}:${shift?.id ?? ""}:${shift?.status ?? ""}`} onOpen={nav.more.some((m) => m.key === "earnings") ? () => openPanel("Мой заработок", "/earnings") : undefined} />}
-          <div className="flex shrink-0 flex-col gap-2 border-b p-2 sm:p-3">
+          <div className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 border-b bg-background p-2 sm:p-3 md:static">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -721,7 +731,7 @@ export function PosApp() {
               {boot.catalog.groups.map((g, i) => <GroupChip key={g.id} active={group === g.id && !search} color={posColor(null, i)} onClick={() => { setGroup(g.id); setSearch(""); }} label={g.name} />)}
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2 pb-24 sm:p-3 md:pb-3">
+          <div className="p-2 pb-24 sm:p-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:pb-3">
             {visible.length === 0 ? (
               <p className="p-8 text-center text-sm text-muted-foreground">{boot.catalog.products.length ? "Ничего не найдено." : "В ассортименте нет активных товаров с ценой. Добавьте их в разделе «Ассортимент»."}</p>
             ) : (
