@@ -182,6 +182,23 @@ export const DOCUMENT_STATUS_LABELS = { DRAFT: "Черновик", ACTIVE: "Де
 export const WORK_TASK_STATUS_LABELS = { TODO: "К выполнению", IN_PROGRESS: "В работе", BLOCKED: "Заблокирована", DONE: "Готово" } as const;
 export const PRIORITY_LABELS = { LOW: "Низкий", NORMAL: "Обычный", HIGH: "Высокий" } as const;
 export const INTEGRATION_STATUS_LABELS = { NOT_CONFIGURED: "Не подключено", UNCHECKED: "Ключи заданы, не проверено", CONFIGURED: "Ключ задан", CONNECTED: "Подключено", ERROR: "Ошибка подключения" } as const;
+export const WRITE_OFF_REASON_LABELS = {
+  SPOILAGE: "Порча",
+  DEFECT: "Брак",
+  EXPIRED: "Истёк срок",
+  STAFF_MEALS: "Собственные нужды / питание персонала",
+  TASTING: "Дегустация",
+  OTHER: "Прочее",
+} as const;
+export const WRITE_OFF_STATUS_LABELS = {
+  DRAFT: "Черновик",
+  POSTED: "Проведён",
+  CANCELLED: "Отменён",
+} as const;
+export const POS_FINANCE_MODE_LABELS = {
+  SHIFT: "По сменам",
+  DAY: "По дням",
+} as const;
 export const PRODUCT_UNITS = ["шт", "кг", "г", "л", "упак"] as const;
 export const STOCK_UNITS = ["кг", "л", "шт", "упак"] as const;
 

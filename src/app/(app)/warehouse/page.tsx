@@ -11,7 +11,10 @@ export const metadata: Metadata = { title: "Склад" };
 
 export default async function WarehousePage() {
   const ctx = await requireServerCtx();
-  if (!can(ctx, "warehouse.view") && !can(ctx, "purchasing.view")) redirect("/forbidden?need=warehouse.view");
+  if (!can(ctx, "warehouse.view") && !can(ctx, "purchasing.view")) {
+    if (can(ctx, "warehouse.writeoff")) redirect("/warehouse/write-offs");
+    redirect("/forbidden?need=warehouse.view");
+  }
   const [data, warehouses, items] = await Promise.all([stockOverview(ctx), warehouseOptions(ctx), stockItemOptions()]);
   return (
     <>

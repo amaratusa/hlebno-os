@@ -22,6 +22,8 @@ export interface TxInput {
   description?: string;
   recurrence?: Recurrence;
   recurrenceUntil?: string | null;
+  /** Неденежная операция (списание ТМЦ) — в P&L есть, в Cash Flow нет. */
+  nonCash?: boolean;
 }
 
 export interface AccountInput {
@@ -82,7 +84,7 @@ export function cashFlowByMonth(txs: TxInput[], from: string, to: string): CashF
     rows.set(p, { period: p, inflow: 0, outflow: 0, net: 0, operating: 0, investing: 0, financing: 0 });
   }
   for (const t of txs) {
-    if (t.status !== "COMPLETED" || t.kind === "TRANSFER" || t.date < from || t.date > to) continue;
+    if (t.status !== "COMPLETED" || t.kind === "TRANSFER" || t.nonCash || t.date < from || t.date > to) continue;
     const row = rows.get(monthKey(t.date));
     if (!row) continue;
     const signed = t.kind === "INCOME" ? t.amountKop : -t.amountKop;

@@ -141,6 +141,7 @@ export async function loadTxInputs(ctx: AuthCtx, f: TxFilter): Promise<TxInput[]
     description: t.description,
     recurrence: t.recurrence,
     recurrenceUntil: t.recurrenceUntil?.toISOString().slice(0, 10) ?? null,
+    nonCash: t.nonCash,
   }));
 }
 

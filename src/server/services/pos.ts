@@ -8,6 +8,7 @@ import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import { hit, LIMITS } from "../rate-limit";
 import { isDemo } from "../demo";
 import { serialize } from "./common";
+import { postClosedShiftFinance } from "./pos-finance";
 import { logSync, setState } from "../integrations/http";
 import { todayMsk, parseDateOnly } from "@/lib/dates";
 import type { RoleCode } from "@/lib/labels";
@@ -319,7 +320,13 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
     include: SHIFT_INCLUDE,
   });
   await audit(actor.cashier, "pos.shift.closed", "posShift", sh.id, { summary: `Z-отчёт, смена №${sh.number}: выручка ${totals.netKop / 100} ₽`, after: zReport });
-  return { shift: shiftDto(done), task: f.status === "PENDING" ? f.task : null };
+  let finance: Awaited<ReturnType<typeof postClosedShiftFinance>> | { ok: false; skipped: string[] };
+  try {
+    finance = await postClosedShiftFinance(done.id, actor.cashier.user.id);
+  } catch {
+    finance = { ok: false, skipped: ["не удалось перенести выручку в финансы — повторите перенос в настройках"] };
+  }
+  return { shift: shiftDto(done), task: f.status === "PENDING" ? f.task : null, finance };
 }
 
 export async function cashOperation(actor: PosActor, shiftId: string, type: "CASH_IN" | "CASH_OUT", amountKop: number, reason?: string | null) {

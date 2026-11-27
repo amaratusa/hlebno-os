@@ -3,6 +3,7 @@ import { defineRoute as r, type RouteDef } from "./router";
 import * as O from "@/lib/schemas-ops";
 import { createResource, deleteResource, getResource, listResource, updateResource, type ResourceDef } from "../services/resource";
 import * as stock from "../services/ops/stock";
+import * as writeoffs from "../services/ops/writeoffs";
 import * as purch from "../services/ops/purchasing";
 import * as rec from "../services/ops/recipes";
 import * as prod from "../services/ops/production";
@@ -79,6 +80,20 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "PATCH", path: "/stocktakes/:id", tag: "Warehouse", summary: "Сохранить подсчёт", body: O.stocktakeCountSchema, handler: ({ ctx, params, body }) => stock.saveStocktakeCounts(ctx, params.id, body) }),
   r({ method: "POST", path: "/stocktakes/:id/post", tag: "Warehouse", summary: "Провести инвентаризацию", handler: ({ ctx, params }) => stock.postStocktake(ctx, params.id) }),
   r({ method: "DELETE", path: "/stocktakes/:id", tag: "Warehouse", summary: "Удалить черновик инвентаризации", handler: ({ ctx, params }) => stock.deleteStocktake(ctx, params.id) }),
+  r({ method: "GET", path: "/write-off-acts", tag: "Warehouse", summary: "Акты списания", handler: ({ ctx, query }) => writeoffs.listWriteOffActs(ctx, query) }),
+  r({ method: "GET", path: "/write-off-acts/showcase", tag: "Warehouse", summary: "Остаток витрины для списания", handler: ({ ctx, query }) => writeoffs.showcaseStock(ctx, query.get("warehouseId") ?? undefined, query.get("outletId") ?? undefined) }),
+  r({ method: "POST", path: "/write-off-acts/from-showcase", tag: "Warehouse", summary: "Черновик акта по остатку витрины", created: true, body: O.writeOffShowcaseSchema, handler: ({ ctx, body }) => writeoffs.createFromShowcase(ctx, body) }),
+  r({ method: "POST", path: "/write-off-acts", tag: "Warehouse", summary: "Создать акт списания", created: true, body: O.writeOffActSchema, handler: ({ ctx, body }) => writeoffs.createWriteOffAct(ctx, body) }),
+  r({ method: "GET", path: "/write-off-acts/:id", tag: "Warehouse", summary: "Акт списания", handler: ({ ctx, params }) => writeoffs.getWriteOffAct(ctx, params.id) }),
+  r({ method: "PATCH", path: "/write-off-acts/:id", tag: "Warehouse", summary: "Изменить черновик акта", body: O.writeOffActPatchSchema, handler: ({ ctx, params, body }) => writeoffs.updateWriteOffAct(ctx, params.id, body) }),
+  r({ method: "POST", path: "/write-off-acts/:id/post", tag: "Warehouse", summary: "Провести акт списания", handler: ({ ctx, params }) => writeoffs.postWriteOffAct(ctx, params.id) }),
+  r({ method: "POST", path: "/write-off-acts/:id/cancel", tag: "Warehouse", summary: "Отменить проведённый акт (вернуть остаток)", body: O.writeOffCancelSchema, handler: ({ ctx, params, body }) => writeoffs.cancelWriteOffAct(ctx, params.id, body.reason) }),
+  r({ method: "DELETE", path: "/write-off-acts/:id", tag: "Warehouse", summary: "Удалить черновик акта", handler: ({ ctx, params }) => writeoffs.deleteWriteOffAct(ctx, params.id) }),
+  r({ method: "GET", path: "/write-off-acts/:id/export", tag: "Warehouse", summary: "Экспорт акта в Excel или PDF (?format=xlsx|pdf)", handler: async ({ ctx, params, query }) => {
+    const format = query.get("format") === "pdf" ? "pdf" : "xlsx";
+    const { doc, act } = await writeoffs.writeOffPrintData(ctx, params.id);
+    return fileResponse(format === "pdf" ? await toPdf(doc) : await toXlsx(doc), `akt-spisaniya-${act.number}`, format);
+  } }),
 
   // ── Закупки ──
   r({ method: "GET", path: "/purchase-orders", tag: "Purchasing", summary: "Заявки поставщикам", handler: ({ ctx }) => purch.listPurchaseOrders(ctx) }),

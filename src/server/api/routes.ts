@@ -6,6 +6,8 @@ import * as users from "../services/users";
 import * as org from "../services/org";
 import * as opening from "../services/opening";
 import * as fin from "../services/finance";
+import * as posFin from "../services/pos-finance";
+import * as O from "@/lib/schemas-ops";
 import * as inv from "../services/investments";
 import * as sup from "../services/suppliers";
 import * as att from "../services/attachments";
@@ -19,7 +21,6 @@ import { opsRoutes } from "./routes-ops";
 import { messengerRoutes } from "./routes-messenger";
 import { posRoutes } from "./routes-pos";
 import * as recovery from "../services/recovery";
-import * as O from "@/lib/schemas-ops";
 import { hit, LIMITS } from "../rate-limit";
 
 const ok = { ok: true };
@@ -130,6 +131,9 @@ export const routes: RouteDef[] = [
   r({ method: "POST", path: "/transactions/:id/approve", tag: "Finance", summary: "Согласовать или отклонить расход", body: z.object({ decision: z.enum(["approve", "reject"]) }), handler: ({ ctx, params, body }) => fin.approveTransaction(ctx, params.id, body.decision) }),
   r({ method: "GET", path: "/finance/report", tag: "Finance", summary: "P&L, Cash Flow, остатки, платёжный календарь", handler: ({ ctx, query }) => fin.financeReport(ctx, S.periodQuery.parse(Object.fromEntries(query))) }),
   r({ method: "GET", path: "/finance/calendar", tag: "Finance", summary: "Платёжный календарь", handler: ({ ctx, query }) => fin.calendar(ctx, S.periodQuery.parse(Object.fromEntries(query))) }),
+  r({ method: "GET", path: "/finance/pos-revenue", tag: "Finance", summary: "Настройки переноса выручки кассы", handler: ({ ctx }) => posFin.posFinanceStatus(ctx) }),
+  r({ method: "PATCH", path: "/finance/pos-revenue", tag: "Finance", summary: "Сохранить счета и режим переноса выручки кассы", body: O.posFinanceSettingsSchema, handler: ({ ctx, body }) => posFin.upsertPosFinanceSettings(ctx, body) }),
+  r({ method: "POST", path: "/finance/pos-revenue/backfill", tag: "Finance", summary: "Перенести выручку уже закрытых смен", body: O.posFinanceBackfillSchema, handler: ({ ctx, body }) => posFin.backfillPosFinance(ctx, body.outletId) }),
   r({
     method: "POST", path: "/finance/import", tag: "Finance", summary: "Импорт выписки (multipart: file, accountId, mode=preview|commit)", multipart: true,
     handler: async ({ ctx, req }) => {

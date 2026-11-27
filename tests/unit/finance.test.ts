@@ -5,7 +5,7 @@ let n = 0;
 const tx = (o: Partial<TxInput>): TxInput => ({
   id: o.id ?? `t${++n}`, kind: o.kind ?? "EXPENSE", status: o.status ?? "COMPLETED", amountKop: o.amountKop ?? 100,
   date: o.date ?? "2027-01-15", accountId: o.accountId ?? "acc1", toAccountId: o.toAccountId ?? null,
-  categoryGroup: o.categoryGroup ?? null, description: o.description ?? "", recurrence: o.recurrence ?? "NONE", recurrenceUntil: o.recurrenceUntil ?? null,
+  categoryGroup: o.categoryGroup ?? null, description: o.description ?? "", recurrence: o.recurrence ?? "NONE", recurrenceUntil: o.recurrenceUntil ?? null, nonCash: o.nonCash,
 });
 
 describe("accountBalances", () => {
@@ -78,6 +78,19 @@ describe("cashFlowByMonth", () => {
     expect(rows.map((r) => r.period)).toEqual(["2027-01", "2027-02"]);
     expect(rows[0]).toMatchObject({ inflow: 1000, outflow: 400, net: 600, operating: 1000, investing: -400 });
     expect(rows[1]).toMatchObject({ inflow: 5000, financing: 5000 });
+  });
+
+  it("неденежное списание входит в P&L, но не в Cash Flow", () => {
+    const rows = [
+      tx({ kind: "INCOME", amountKop: 10_000, categoryGroup: "REVENUE", date: "2027-01-10" }),
+      tx({ amountKop: 2_000, categoryGroup: "OTHER_EXPENSE", date: "2027-01-11", nonCash: true }),
+    ];
+    const pnl = profitAndLoss(rows, "2027-01-01", "2027-01-31");
+    expect(pnl.revenue).toBe(10_000);
+    expect(pnl.otherExpense).toBe(2_000);
+    expect(pnl.netProfit).toBe(8_000);
+    const cf = cashFlowByMonth(rows, "2027-01-01", "2027-01-31");
+    expect(cf[0]).toMatchObject({ inflow: 10_000, outflow: 0, net: 10_000 });
   });
 });
 

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import {
   Banknote, ChevronDown, CloudOff, Cpu, KeyRound, LayoutDashboard, Loader2, Lock, LogOut, Menu, Minus, MonitorSmartphone, Percent, Plus,
-  Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
+  ClipboardMinus, Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -447,6 +447,18 @@ export function PosApp() {
     setPinOpen(true);
   }
 
+  async function writeOffShowcase() {
+    if (!outletId) return;
+    setBusy("Списание витрины…");
+    try {
+      const act = await api<{ id: string; number: number; warnings?: { name: string }[] }>("POST", "/pos/write-off-showcase", { outletId, reason: "EXPIRED" });
+      toast.success(`Черновик акта списания №${act.number} создан. Его нужно провести в разделе «Склад → Списания».`);
+      if (act.warnings?.length) toast.warning("По части позиций не хватает остатка — проверьте акт перед проведением");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось создать акт");
+    } finally { setBusy(null); }
+  }
+
   if (bootError) return <div className="flex h-dvh items-center justify-center p-6 text-center text-sm text-muted-foreground"><div><p>{bootError}</p><Button className="mt-3" variant="outline" onClick={() => load()}><RefreshCw /> Повторить</Button></div></div>;
   if (!boot) return <div className="flex h-dvh items-center justify-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
 
@@ -547,6 +559,7 @@ export function PosApp() {
               <DropdownMenuItem onSelect={() => void openPin()}><KeyRound /> PIN для кассы</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { setDisplayOpen(true); void ensureDisplay(false).catch(() => undefined); }}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { void load(outletId); void syncQueue(); }}><RefreshCw /> Обновить каталог</DropdownMenuItem>
+              <DropdownMenuItem disabled={!outletId} onSelect={() => void writeOffShowcase()}><ClipboardMinus /> Списать остаток витрины</DropdownMenuItem>
               {boot.sessionUser.canSettings && <DropdownMenuItem asChild><Link href="/integrations#atol"><Settings2 /> Настройки ККТ</Link></DropdownMenuItem>}
               <DropdownMenuSeparator />
               {boot.cashier.id !== boot.sessionUser.id && <DropdownMenuItem onSelect={async () => { await api("DELETE", "/pos/cashier"); await load(outletId); }}><LogOut /> Выйти кассиру ({boot.cashier.name})</DropdownMenuItem>}

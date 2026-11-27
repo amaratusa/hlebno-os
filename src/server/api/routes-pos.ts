@@ -4,6 +4,8 @@ import * as P from "@/lib/schemas-pos";
 import * as pos from "../services/pos";
 import { posInsights } from "../services/pos-insights";
 import * as display from "../services/pos-display";
+import * as writeoffs from "../services/ops/writeoffs";
+import * as O from "@/lib/schemas-ops";
 import { cookieOptions, readCookie, type AuthCtx } from "../auth/context";
 import { badRequest } from "../errors";
 
@@ -74,6 +76,8 @@ export const posRoutes: RouteDef[] = [
     },
   }),
 
+  r({ method: "GET", path: "/pos/write-off-showcase", tag: "POS", summary: "Остаток витрины для списания в конце смены", handler: ({ ctx, query }) => writeoffs.showcaseStock(ctx, undefined, outletParam(query)) }),
+  r({ method: "POST", path: "/pos/write-off-showcase", tag: "POS", summary: "Черновик акта списания по остатку витрины", created: true, body: O.writeOffShowcaseSchema, handler: ({ ctx, body }) => writeoffs.createFromShowcase(ctx, body) }),
   r({ method: "GET", path: "/pos/settings", tag: "POS", summary: "Настройки ККТ АТОЛ", handler: ({ ctx }) => pos.getAtolSettings(ctx) }),
   r({ method: "PATCH", path: "/pos/settings", tag: "POS", summary: "Изменить настройки ККТ АТОЛ", body: P.atolSettingsSchema, handler: ({ ctx, body }) => pos.updateAtolSettings(ctx, body) }),
 ];

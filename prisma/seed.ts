@@ -30,6 +30,7 @@ const OPENING_CATEGORIES = [
 
 const FINANCE_CATEGORIES: [string, TxKind, CategoryGroup][] = [
   ["Продажи в магазине", "INCOME", "REVENUE"],
+  ["Выручка кассы", "INCOME", "REVENUE"],
   ["Интернет-продажи и доставка", "INCOME", "REVENUE"],
   ["Прочие поступления", "INCOME", "OTHER_INCOME"],
   ["Вклады участников", "INCOME", "FINANCING_IN"],
@@ -47,6 +48,7 @@ const FINANCE_CATEGORIES: [string, TxKind, CategoryGroup][] = [
   ["Заработная плата", "EXPENSE", "PAYROLL"],
   ["Страховые взносы", "EXPENSE", "PAYROLL"],
   ["Налоги", "EXPENSE", "TAX"],
+  ["Списания", "EXPENSE", "OTHER_EXPENSE"],
   ["Прочие расходы", "EXPENSE", "OTHER_EXPENSE"],
   ["Вложения в открытие точки", "EXPENSE", "CAPEX"],
   ["Оборудование", "EXPENSE", "CAPEX"],

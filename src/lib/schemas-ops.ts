@@ -80,6 +80,43 @@ export const movementSchema = z
 export const stocktakeCreateSchema = z.object({ warehouseId: z.string().min(1, "Выберите склад"), date: dateOnly, comment: optText(500) });
 export const stocktakeCountSchema = z.object({ lines: z.array(z.object({ itemId: z.string(), actualMilli: qty.nullable() })).max(5000) });
 
+export const WRITE_OFF_REASONS = ["SPOILAGE", "DEFECT", "EXPIRED", "STAFF_MEALS", "TASTING", "OTHER"] as const;
+const writeOffLine = z.object({
+  itemId: z.string().min(1, "Выберите позицию"),
+  qtyMilli: qtyPositive,
+  unitCostKop: kop,
+  comment: optText(500),
+});
+export const writeOffActSchema = z.object({
+  warehouseId: z.string().min(1, "Выберите склад"),
+  date: dateOnly,
+  reason: z.enum(WRITE_OFF_REASONS),
+  comment: optText(2000),
+  lines: z.array(writeOffLine).min(1, "Добавьте хотя бы одну позицию").max(500),
+});
+export const writeOffActPatchSchema = writeOffActSchema.partial().extend({
+  lines: z.array(writeOffLine).min(1, "Добавьте хотя бы одну позицию").max(500).optional(),
+});
+export const writeOffCancelSchema = z.object({ reason: optText(500) });
+export const writeOffShowcaseSchema = z.object({
+  warehouseId: z.string().min(1, "Выберите склад").optional(),
+  outletId: z.string().min(1).max(40).optional(),
+  reason: z.enum(WRITE_OFF_REASONS).default("EXPIRED"),
+  date: dateOnly.optional(),
+  comment: optText(2000),
+});
+export const posFinanceSettingsSchema = z.object({
+  outletId: z.string().min(1, "Выберите точку"),
+  mode: z.enum(["SHIFT", "DAY"]).default("SHIFT"),
+  cashAccountId: z.string().min(1, "Выберите счёт для наличных"),
+  cardAccountId: z.string().min(1, "Выберите счёт для эквайринга"),
+  safeAccountId: optId,
+  enabled: z.boolean().default(true),
+});
+export const posFinanceBackfillSchema = z.object({
+  outletId: z.string().min(1).max(40).optional(),
+});
+
 // ── Закупки ──
 const poLine = z.object({ itemId: z.string().min(1), qtyMilli: qtyPositive, priceKop: kop });
 export const purchaseOrderSchema = z.object({

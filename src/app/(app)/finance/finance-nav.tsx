@@ -11,6 +11,7 @@ const TABS = [
   { href: "/finance/budget", label: "Бюджет" },
   { href: "/finance/balance", label: "Баланс" },
   { href: "/finance/accounts", label: "Счета" },
+  { href: "/finance/pos-revenue", label: "Выручка кассы" },
   { href: "/finance/import", label: "Импорт выписки" },
   { href: "/finance/categories", label: "Статьи" },
 ];

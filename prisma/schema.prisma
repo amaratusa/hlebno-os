@@ -40,6 +40,7 @@ model LegalEntity {
   imports        ImportBatch[]
   warehouses     Warehouse[]
   purchaseOrders PurchaseOrder[]
+  writeOffActs   WriteOffAct[]
 }
 
 enum OutletStatus {
@@ -68,9 +69,11 @@ model Outlet {
   sales        Sale[]
   orders       Order[]
   employees    Employee[]
-  posShifts    PosShift[]
-  posReceipts  PosReceipt[]
-  posDisplays  PosDisplay[]
+  posShifts           PosShift[]
+  posReceipts         PosReceipt[]
+  posDisplays         PosDisplay[]
+  writeOffActs        WriteOffAct[]
+  posFinanceSettings  PosFinanceSettings?
 
   @@index([legalEntityId])
 }
@@ -136,6 +139,9 @@ model User {
   posReceipts      PosReceipt[]         @relation("PosReceiptCashier")
   posApprovals     PosReceipt[]         @relation("PosReceiptApprover")
   posDisplays      PosDisplay[]         @relation("PosDisplayCreatedBy")
+  writeOffsCreated    WriteOffAct[]        @relation("WriteOffCreatedBy")
+  writeOffsPosted     WriteOffAct[]        @relation("WriteOffPostedBy")
+  writeOffsCancelled  WriteOffAct[]        @relation("WriteOffCancelledBy")
 }
 
 model UserPermission {
@@ -497,6 +503,9 @@ model Account {
   transactions Transaction[] @relation("TxAccount")
   transfersIn  Transaction[] @relation("TxToAccount")
   imports      ImportBatch[]
+  posFinCash   PosFinanceSettings[] @relation("PosFinCash")
+  posFinCard   PosFinanceSettings[] @relation("PosFinCard")
+  posFinSafe   PosFinanceSettings[] @relation("PosFinSafe")
 
   @@index([legalEntityId])
 }
@@ -578,6 +587,11 @@ model Transaction {
   importBatchId   String?
   importBatch     ImportBatch?     @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
   importHash      String?
+  /// Источник автопроводки: WRITE_OFF, POS_SHIFT, POS_DAY, POS_CASH.
+  source          String?
+  sourceId        String?
+  /// Неденежная операция (списание ТМЦ): входит в P&L, не в Cash Flow и не меняет денежные счета, если проведена на учётный счёт запасов.
+  nonCash         Boolean          @default(false)
   createdById     String?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
@@ -587,6 +601,7 @@ model Transaction {
   @@unique([accountId, importHash])
   @@index([legalEntityId, date])
   @@index([status])
+  @@index([source, sourceId])
 }
 
 model ImportBatch {
@@ -772,6 +787,7 @@ model Warehouse {
   stocktakes      Stocktake[]
   purchaseOrders  PurchaseOrder[]
   productionTasks ProductionTask[]
+  writeOffActs    WriteOffAct[]
 }
 
 model StockItem {
@@ -796,6 +812,7 @@ model StockItem {
   ingredients    RecipeIngredient[]
   poLines        PurchaseOrderLine[]
   stocktakeLines StocktakeLine[]
+  writeOffLines  WriteOffActLine[]
 
   @@index([name])
 }
@@ -834,11 +851,14 @@ model StockMovement {
   stocktakeId      String?
   posReceiptId     String?
   posReceipt       PosReceipt?     @relation(fields: [posReceiptId], references: [id])
+  writeOffActId    String?
+  writeOffAct      WriteOffAct?    @relation(fields: [writeOffActId], references: [id])
   createdById      String?
   createdAt        DateTime        @default(now())
 
   @@index([warehouseId, itemId])
   @@index([posReceiptId])
+  @@index([writeOffActId])
   @@index([itemId, date])
 }
 
@@ -871,6 +891,74 @@ model StocktakeLine {
   actualMilli   Int?
 
   @@unique([stocktakeId, itemId])
+}
+
+
+enum WriteOffReason {
+  SPOILAGE
+  DEFECT
+  EXPIRED
+  STAFF_MEALS
+  TASTING
+  OTHER
+}
+
+enum WriteOffStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+/// Многострочный акт списания ТМЦ (аналог ТОРГ-16).
+model WriteOffAct {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  legalEntity   LegalEntity    @relation(fields: [legalEntityId], references: [id])
+  number        Int
+  date          DateTime       @db.Date
+  warehouseId   String
+  warehouse     Warehouse      @relation(fields: [warehouseId], references: [id])
+  outletId      String?
+  outlet        Outlet?        @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  reason        WriteOffReason
+  comment       String?
+  status        WriteOffStatus @default(DRAFT)
+  totalCostKop  BigInt         @default(0)
+  createdById   String?
+  createdBy     User?          @relation("WriteOffCreatedBy", fields: [createdById], references: [id])
+  postedById    String?
+  postedBy      User?          @relation("WriteOffPostedBy", fields: [postedById], references: [id])
+  postedAt      DateTime?
+  cancelledById String?
+  cancelledBy   User?          @relation("WriteOffCancelledBy", fields: [cancelledById], references: [id])
+  cancelledAt   DateTime?
+  cancelReason  String?
+  financeTxId   String?        @unique
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  lines     WriteOffActLine[]
+  movements StockMovement[]
+
+  @@unique([legalEntityId, number])
+  @@index([warehouseId, date])
+  @@index([legalEntityId, status])
+}
+
+model WriteOffActLine {
+  id          String      @id @default(cuid())
+  actId       String
+  act         WriteOffAct @relation(fields: [actId], references: [id], onDelete: Cascade)
+  itemId      String
+  item        StockItem   @relation(fields: [itemId], references: [id])
+  qtyMilli    Int
+  unit        String      @default("шт")
+  unitCostKop BigInt      @default(0)
+  amountKop   BigInt      @default(0)
+  comment     String?
+  sort        Int         @default(0)
+
+  @@index([actId])
 }
 
 // ───────────────────────── Закупки ─────────────────────────
@@ -1665,6 +1753,32 @@ model PosCashOp {
   createdAt    DateTime      @default(now())
 }
 
+
+
+enum PosFinanceMode {
+  SHIFT
+  DAY
+}
+
+/// Куда относить выручку кассы и внесения/изъятия: по точке, режим «по сменам» или «по дням».
+model PosFinanceSettings {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  outletId      String         @unique
+  outlet        Outlet         @relation(fields: [outletId], references: [id])
+  mode          PosFinanceMode @default(SHIFT)
+  cashAccountId String
+  cashAccount   Account        @relation("PosFinCash", fields: [cashAccountId], references: [id])
+  cardAccountId String
+  cardAccount   Account        @relation("PosFinCard", fields: [cardAccountId], references: [id])
+  safeAccountId String?
+  safeAccount   Account?       @relation("PosFinSafe", fields: [safeAccountId], references: [id])
+  enabled       Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([legalEntityId])
+}
 
 /// Состояние экрана покупателя одного кассового терминала. Касса пишет, экран читает (в том числе по одноразовой ссылке без входа).
 model PosDisplay {

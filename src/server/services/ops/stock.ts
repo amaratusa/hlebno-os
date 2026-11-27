@@ -158,7 +158,7 @@ export async function deleteMovement(ctx: AuthCtx, id: string) {
   const m = await db.stockMovement.findUnique({ where: { id }, include: { item: true } });
   if (!m) throw notFound("Движение не найдено");
   assertEntity(ctx, m.legalEntityId);
-  if (m.purchaseOrderId || m.productionTaskId || m.stocktakeId) throw conflict("Движение создано документом (заявкой, выпуском или инвентаризацией) — отмените документ");
+  if (m.purchaseOrderId || m.productionTaskId || m.stocktakeId || m.writeOffActId || m.posReceiptId) throw conflict("Движение создано документом (заявкой, выпуском, инвентаризацией, актом списания или чеком кассы) — отмените документ");
   // Отмена прихода не должна уводить остаток в минус.
   if (m.type === "RECEIPT" || (m.type === "ADJUSTMENT" && m.qtyMilli > 0)) {
     const have = await onHand(ctx.legalEntityIds, m.warehouseId, m.itemId);
