@@ -60,7 +60,7 @@ async function main() {
 
   const existingClosed = await db.posShift.count({ where: { outletId: outlet.id, status: "CLOSED", number: { gte: 900 } } });
   if (!existingClosed && products.length) {
-    let last = await db.posShift.findFirst({ where: { outletId: outlet.id }, orderBy: { number: "desc" }, select: { number: true } });
+    const last = await db.posShift.findFirst({ where: { outletId: outlet.id }, orderBy: { number: "desc" }, select: { number: true } });
     let number = Math.max(last?.number ?? 0, 900);
     for (let d = 10; d >= 1; d--) {
       number += 1;

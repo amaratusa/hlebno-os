@@ -122,28 +122,28 @@ export function WriteOffActView({ act, warehouses, items, canEdit, canPost, canC
       )}
 
       <Section>
-        <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="grid gap-1 text-sm">
+        <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.1fr)_minmax(10rem,0.8fr)_minmax(0,1.5fr)_auto]">
+          <label className="grid min-w-0 gap-1 text-sm">
             <span className="text-muted-foreground">Склад</span>
             {draft ? (
-              <Select value={warehouseId} onValueChange={setWarehouseId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{warehouses.map((w) => <SelectItem key={w.value} value={w.value}>{w.label}</SelectItem>)}</SelectContent></Select>
+              <Select value={warehouseId} onValueChange={setWarehouseId}><SelectTrigger className="w-full min-w-0 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{warehouses.map((w) => <SelectItem key={w.value} value={w.value}>{w.label}</SelectItem>)}</SelectContent></Select>
             ) : <div className="py-2">{act.warehouse.name}</div>}
           </label>
-          <label className="grid gap-1 text-sm">
+          <label className="grid min-w-0 gap-1 text-sm">
             <span className="text-muted-foreground">Дата</span>
             {draft ? <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /> : <div className="num py-2">{formatDate(act.date)}</div>}
           </label>
-          <label className="grid gap-1 text-sm">
+          <label className="grid min-w-0 gap-1 text-sm sm:col-span-2 xl:col-span-1">
             <span className="text-muted-foreground">Причина</span>
             {draft ? (
-              <Select value={reason} onValueChange={(v) => setReason(v as Act["reason"])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{options(WRITE_OFF_REASON_LABELS).map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent></Select>
-            ) : <div className="py-2">{WRITE_OFF_REASON_LABELS[act.reason]}</div>}
+              <Select value={reason} onValueChange={(v) => setReason(v as Act["reason"])}><SelectTrigger className="w-full min-w-0 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{options(WRITE_OFF_REASON_LABELS).map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent></Select>
+            ) : <div className="py-2 break-words">{WRITE_OFF_REASON_LABELS[act.reason]}</div>}
           </label>
-          <div className="grid gap-1 text-sm">
+          <div className="grid min-w-0 gap-1 text-sm sm:col-span-2 xl:col-span-1">
             <span className="text-muted-foreground">Сумма</span>
-            <div className="num py-2 font-medium">{formatRub(act.totalCostKop)}</div>
+            <div className="num py-2 font-medium whitespace-nowrap">{formatRub(act.totalCostKop)}</div>
           </div>
-          <label className="grid gap-1 text-sm sm:col-span-2 lg:col-span-4">
+          <label className="grid min-w-0 gap-1 text-sm sm:col-span-2 xl:col-span-full">
             <span className="text-muted-foreground">Комментарий</span>
             {draft ? <Textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={2} /> : <div className="py-2">{act.comment || "—"}</div>}
           </label>

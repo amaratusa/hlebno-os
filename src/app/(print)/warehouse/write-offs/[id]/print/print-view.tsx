@@ -6,7 +6,7 @@ import { WRITE_OFF_REASON_LABELS, WRITE_OFF_STATUS_LABELS, formatQty } from "@/l
 
 interface Line { item: { name: string; sku?: string | null; unit: string }; qtyMilli: number; unitCostKop: number; amountKop: number; comment?: string | null }
 interface Act {
-  number: number; date: string; reason: keyof typeof WRITE_OFF_REASON_LABELS; status: keyof typeof WRITE_OFF_STATUS_LABELS;
+  id: string; number: number; date: string; reason: keyof typeof WRITE_OFF_REASON_LABELS; status: keyof typeof WRITE_OFF_STATUS_LABELS;
   comment?: string | null; cancelReason?: string | null; totalCostKop: number;
   warehouse: { name: string }; outlet?: { name: string } | null;
   createdBy?: { name: string } | null; postedBy?: { name: string } | null; cancelledBy?: { name: string } | null;
@@ -17,10 +17,10 @@ interface Entity { name: string; inn?: string | null; legalAddress?: string | nu
 export function WriteOffPrintView({ act, entity }: { act: Act; entity: Entity | null }) {
   return (
     <div className="mx-auto max-w-4xl bg-white p-6 text-black print:max-w-none print:p-0">
-      <style>{`@media print { .no-print { display: none !important; } body { background: white; } nav, header, aside { display: none !important; } }`}</style>
+      <style>{`@media print { .no-print { display: none !important; } body { background: white; } }`}</style>
       <div className="no-print mb-4 flex gap-2">
         <button type="button" className="rounded border px-3 py-1.5 text-sm" onClick={() => window.print()}>Печать</button>
-        <a className="rounded border px-3 py-1.5 text-sm" href="javascript:history.back()">Назад</a>
+        <a className="rounded border px-3 py-1.5 text-sm" href={`/warehouse/write-offs/${act.id}`}>Назад</a>
       </div>
       <p className="text-center text-xs uppercase tracking-wide">Унифицированная форма (по образцу ТОРГ-16)</p>
       <h1 className="mt-2 text-center text-xl font-semibold">Акт списания товарно-материальных ценностей № {act.number}</h1>
