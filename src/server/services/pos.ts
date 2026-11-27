@@ -87,6 +87,8 @@ export interface PosActor {
   session: AuthCtx;
   /** Кассир, выполняющий действие (вошёл по PIN или владелец сессии). */
   cashier: AuthCtx;
+  /** true, если кассир подтверждён cookie после входа по PIN (не просто владелец сессии). */
+  cashierAuthenticated: boolean;
 }
 
 async function ctxForUser(userId: string, base: AuthCtx): Promise<AuthCtx | null> {
@@ -121,13 +123,13 @@ export async function resolveActor(session: AuthCtx, cookie: string | null): Pro
       const good = Buffer.from(sign(session.sessionId, userId, exp));
       const got = Buffer.from(sig);
       if (good.length === got.length && timingSafeEqual(good, got)) {
-        if (userId === session.user.id) return { session, cashier: session };
+        if (userId === session.user.id) return { session, cashier: session, cashierAuthenticated: true };
         const c = await ctxForUser(userId, session);
-        if (c && c.permissions.has("pos.use")) return { session, cashier: c };
+        if (c && c.permissions.has("pos.use")) return { session, cashier: c, cashierAuthenticated: true };
       }
     }
   }
-  return { session, cashier: session };
+  return { session, cashier: session, cashierAuthenticated: false };
 }
 
 async function checkPin(userId: string, pin: string) {
@@ -322,8 +324,10 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
   await audit(actor.cashier, "pos.shift.closed", "posShift", sh.id, { summary: `Z-отчёт, смена №${sh.number}: выручка ${totals.netKop / 100} ₽`, after: zReport });
   let finance: Awaited<ReturnType<typeof postClosedShiftFinance>> | { ok: false; skipped: string[] };
   try {
+    // Перенос идёт с правами системы, не кассира: у продавца нет finance.edit, но выручка всё равно должна попасть в учёт.
     finance = await postClosedShiftFinance(done.id, actor.cashier.user.id);
-  } catch {
+  } catch (err) {
+    console.error("[pos.finance] не удалось перенести выручку закрытой смены", done.id, err);
     finance = { ok: false, skipped: ["не удалось перенести выручку в финансы — повторите перенос в настройках"] };
   }
   return { shift: shiftDto(done), task: f.status === "PENDING" ? f.task : null, finance };
@@ -693,6 +697,7 @@ export async function posBootstrap(actor: PosActor, outletId: string | null) {
     cashier: { id: actor.cashier.user.id, name: actor.cashier.user.name, canApprove: actor.cashier.permissions.has("pos.approve"), hasPin: !!me?.posPinHash },
     sessionUser: { id: ctx.user.id, name: ctx.user.name, canManageUsers: ctx.permissions.has("users.manage"), canSettings: ctx.permissions.has("integrations.manage") },
     settings: { mode: s.mode, baseUrl: s.mode === "browser" ? s.baseUrl : null, maxDiscountPercent: s.maxDiscountPercent, printPaper: s.printPaper, timeoutMs: s.timeoutMs, taxationType: s.taxationType, vat: s.vat, ffd: s.ffd, operatorInn: s.operatorInn, refundNoApprovalKop: s.refundNoApprovalKop },
+    cashierAuthenticated: actor.cashierAuthenticated,
     demo: isDemo(),
   };
 }

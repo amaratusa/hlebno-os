@@ -186,6 +186,48 @@ describe("выручка кассы в финансы", () => {
     expect(report.data.pnl.revenue).toBeGreaterThanOrEqual(60_000);
   });
 
+  it("продавец без прав на финансы закрывает смену, и выручка всё равно проводится", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `КассаПрод-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+    const cashAcc = await db.account.create({ data: { legalEntityId: entityId, outletId: outlet.id, name: `КассаП ${tag}`, type: "CASH", openingBalanceKop: BigInt(0), openingDate: new Date("2026-01-01") } });
+    const bankAcc = await db.account.create({ data: { legalEntityId: entityId, name: `БанкП ${tag}`, type: "BANK", openingBalanceKop: BigInt(0), openingDate: new Date("2026-01-01") } });
+    const cat = await db.productCategory.create({ data: { name: `Прод ${tag}` } });
+    const bread = await db.product.create({ data: { name: `БулкаП ${tag}`, priceKop: BigInt(15_000), categoryId: cat.id, outletIds: [outlet.id] } });
+    expect((await owner.call("PATCH", "/finance/pos-revenue", {
+      outletId: outlet.id, mode: "SHIFT", cashAccountId: cashAcc.id, cardAccountId: bankAcc.id, enabled: true,
+    })).status).toBe(200);
+
+    const seller = await userClient("SELLER", { entities: [entityId] });
+    expect((await seller.c.call("GET", "/finance/report")).status).toBe(403);
+
+    const opened = await seller.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 });
+    expect(opened.status).toBe(201);
+    const shiftId = opened.data.shift.id as string;
+    expect((await seller.c.call("POST", "/pos/receipts", {
+      clientId: uid(), outletId: outlet.id, tenderedKop: 15_000,
+      lines: [{ productId: bread.id, qtyMilli: 1000, priceKop: 15_000 }],
+    })).status).toBe(201);
+
+    const closed = await seller.c.call("POST", `/pos/shifts/${shiftId}/close`, { countedCashKop: 15_000 });
+    expect(closed.status).toBe(200);
+    expect(closed.data.shift.status).toBe("CLOSED");
+    expect(closed.data.finance?.ok).toBe(true);
+    const income = await db.transaction.findMany({ where: { source: "POS_SHIFT", sourceId: shiftId, status: "COMPLETED" } });
+    expect(Number(income.find((x) => x.accountId === cashAcc.id)!.amountKop)).toBe(15_000);
+
+    // Нет настроек переноса — смена всё равно закрывается.
+    const outlet2 = await db.outlet.create({ data: { legalEntityId: entityId, name: `КассаБезФин-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+    const bread2 = await db.product.create({ data: { name: `БулкаБ ${tag}`, priceKop: BigInt(10_000), categoryId: cat.id, outletIds: [outlet2.id] } });
+    const opened2 = await seller.c.call("POST", "/pos/shifts", { outletId: outlet2.id, openingCashKop: 0 });
+    expect(opened2.status).toBe(201);
+    await seller.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: outlet2.id, tenderedKop: 10_000, lines: [{ productId: bread2.id, qtyMilli: 1000, priceKop: 10_000 }] });
+    const closed2 = await seller.c.call("POST", `/pos/shifts/${opened2.data.shift.id}/close`, { countedCashKop: 10_000 });
+    expect(closed2.status).toBe(200);
+    expect(closed2.data.shift.status).toBe("CLOSED");
+    expect(closed2.data.finance?.ok).toBe(false);
+    expect(await db.posShift.findUniqueOrThrow({ where: { id: opened2.data.shift.id } }).then((r) => r.status)).toBe("CLOSED");
+  });
+
   it("режим «по дням» не дублирует проводки «по сменам» после смены режима и переноса", async () => {
     const tag = Math.random().toString(36).slice(2, 7);
     const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `ДеньФин-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });

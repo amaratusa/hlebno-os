@@ -12,6 +12,30 @@ export interface Client {
   call<T = any>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; data: T; res: Response }>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
+
+/** Обновляет cookie по имени (как браузер), не затирая остальные. Пустое значение или Max-Age=0 — удаление. */
+function mergeCookie(current: string | null, setCookie: string): string | null {
+  const attrs = setCookie.split(";").map((s) => s.trim());
+  const pair = attrs[0] ?? "";
+  const eq = pair.indexOf("=");
+  const name = eq >= 0 ? pair.slice(0, eq) : pair;
+  const value = eq >= 0 ? pair.slice(eq + 1) : "";
+  const maxAge = attrs.find((a) => a.toLowerCase().startsWith("max-age="));
+  const expired = value === "" || (maxAge != null && Number(maxAge.split("=")[1]) === 0);
+  const map = new Map<string, string>();
+  if (current) {
+    for (const part of current.split(";")) {
+      const s = part.trim();
+      const i = s.indexOf("=");
+      if (i > 0) map.set(s.slice(0, i), s.slice(i + 1));
+    }
+  }
+  if (expired) map.delete(name);
+  else if (name) map.set(name, value);
+  const out = [...map.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  return out || null;
+}
+
 export function client(): Client {
   const c: Client = {
     cookie: null,
@@ -30,7 +54,7 @@ export function client(): Client {
       });
       const res = await dispatch(req);
       const set = res.headers.get("set-cookie");
-      if (set) c.cookie = set.split(";")[0];
+      if (set) c.cookie = mergeCookie(c.cookie, set);
       const type = res.headers.get("content-type") ?? "";
       const data = type.includes("json") ? await res.clone().json() : null;
       return { status: res.status, data, res };

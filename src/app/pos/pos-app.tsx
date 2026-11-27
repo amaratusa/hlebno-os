@@ -22,7 +22,7 @@ import { OfflineQueue } from "@/lib/pos/offline-queue";
 import { posColor } from "@/lib/pos/colors";
 import { cn } from "@/lib/utils";
 import {
-  BOOT_CACHE, OUTLET_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
+  BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
   type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
 } from "./lib";
 import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
@@ -58,7 +58,7 @@ export function PosApp() {
   const [cashOp, setCashOp] = useState<"CASH_IN" | "CASH_OUT" | null>(null);
   const [pinOpen, setPinOpen] = useState(false);
   const [pinCandidates, setPinCandidates] = useState<{ id: string; name: string; hasPin: boolean }[] | null>(null);
-  const [locked, setLocked] = useState(false);
+  const [locked, setLocked] = useState<false | "gate" | "change">(false);
   const [approval, setApproval] = useState<{ reason: string; resolve: (a: Approval) => void } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<SaleResult | null>(null);
@@ -85,18 +85,39 @@ export function PosApp() {
     try {
       const b = await api<Boot>("GET", `/pos/bootstrap${want ? `?outletId=${encodeURIComponent(want)}` : ""}`);
       setBoot(b); setOnline(true); setBootError(null);
+      setLocked((cur) => (b.cashierAuthenticated ? (cur === "change" ? "change" : false) : "gate"));
       if (b.outletId) window.localStorage.setItem(OUTLET_KEY, b.outletId);
       window.localStorage.setItem(BOOT_CACHE, JSON.stringify(b));
     } catch (e) {
       if (isNetworkError(e)) {
         setOnline(false);
         const cached = window.localStorage.getItem(BOOT_CACHE);
-        if (cached) { setBoot(JSON.parse(cached) as Boot); return; }
+        if (cached) {
+          const b = JSON.parse(cached) as Boot;
+          setBoot(b);
+          if (!b.cashierAuthenticated) setLocked("gate");
+          return;
+        }
         setBootError("Нет связи с сервером, и касса ещё ни разу не открывалась на этом устройстве");
       } else setBootError(e instanceof ApiError ? e.message : "Не удалось открыть кассу");
     }
   }, []);
   useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load]);
+
+  useEffect(() => {
+    if (!boot?.cashierAuthenticated || locked) return;
+    let last = Date.now();
+    const bump = () => { last = Date.now(); };
+    const evts: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
+    for (const e of evts) window.addEventListener(e, bump, { passive: true });
+    const t = window.setInterval(() => {
+      if (Date.now() - last >= CASHIER_IDLE_MS) setLocked("gate");
+    }, 15_000);
+    return () => {
+      for (const e of evts) window.removeEventListener(e, bump);
+      window.clearInterval(t);
+    };
+  }, [boot?.cashierAuthenticated, locked]);
 
   const refreshShift = useCallback(async () => {
     if (!outletId) return;
@@ -402,7 +423,9 @@ export function PosApp() {
       const z = res.shift.zReport;
       toast.success(`Смена №${sh.number} закрыта. Выручка ${formatRub(z?.netKop ?? 0)}${z?.diffKop ? `, расхождение ${formatRub(z.diffKop, { sign: true })}` : ""}`);
       setCloseOpen(false);
-      await refreshShift();
+      setBoot((b) => (b ? { ...b, shift: null, cashierAuthenticated: false } : b));
+      // Сначала закрываем диалог, затем экран входа — так iOS не роняет вкладку при снятии модалки.
+      window.setTimeout(() => setLocked("gate"), 50);
     } catch (e) { setBusy(null); toast.error(e instanceof ApiError ? e.message : "Нет связи с сервером"); }
   }
   async function showX() {
@@ -538,9 +561,13 @@ export function PosApp() {
           {queue.count > 0 && <button type="button" onClick={() => void syncQueue()}><Pill tone={queue.rejected ? "danger" : "warning"}><RefreshCw className="size-3" />Очередь: {queue.count}</Pill></button>}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Button variant="ghost" className="h-9 gap-1.5 px-2" onClick={() => setLocked(true)} title="Сменить кассира">
-            <UserRound /><span className="hidden max-w-[8rem] truncate md:inline">{boot.cashier.name}</span>
-          </Button>
+          <div className="flex min-w-0 items-center gap-0.5">
+            <span className="flex min-w-0 items-center gap-1 px-1 text-sm" title="Кассир">
+              <UserRound className="size-4 shrink-0" />
+              <span className="max-w-[6.5rem] truncate font-medium sm:max-w-[9rem]">{boot.cashier.name}</span>
+            </span>
+            <Button variant="ghost" className="h-9 shrink-0 px-2 text-xs sm:text-sm" onClick={() => setLocked("change")}>Сменить</Button>
+          </div>
           <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)}><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-9 px-2.5" aria-label="Меню кассы"><Menu /><ChevronDown className="hidden sm:block" /></Button></DropdownMenuTrigger>
@@ -555,7 +582,7 @@ export function PosApp() {
                 </>
               ) : <DropdownMenuItem onSelect={() => setOpenShiftOpen(true)}>Открыть смену</DropdownMenuItem>}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setLocked(true)}><Lock /> Сменить кассира</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setLocked("change")}><Lock /> Сменить кассира</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void openPin()}><KeyRound /> PIN для кассы</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { setDisplayOpen(true); void ensureDisplay(false).catch(() => undefined); }}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { void load(outletId); void syncQueue(); }}><RefreshCw /> Обновить каталог</DropdownMenuItem>
@@ -658,7 +685,14 @@ export function PosApp() {
         try { await api("POST", "/pos/pin", { pin, userId }); toast.success("PIN сохранён"); setPinOpen(false); void load(outletId); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
       }} />
       <ApprovalDialog open={!!approval} reason={approval?.reason ?? ""} approvers={boot.cashiers.filter((c) => c.canApprove)} onClose={() => { approval?.resolve(null); setApproval(null); }} onApprove={async (a) => { approval?.resolve(a); }} />
-      {locked && <LockScreen cashiers={boot.cashiers} outlet={outletName} onLogin={cashierLogin} onCancel={() => setLocked(false)} />}
+      {(!boot.cashierAuthenticated || locked) && (
+        <LockScreen
+          cashiers={boot.cashiers}
+          outlet={outletName}
+          onLogin={cashierLogin}
+          onCancel={boot.cashierAuthenticated && locked === "change" ? () => setLocked(false) : undefined}
+        />
+      )}
 
       <Dialog open={!!result} onOpenChange={(o) => !o && setResult(null)}>
         <DialogContent className="sm:max-w-sm">

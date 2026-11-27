@@ -43,7 +43,7 @@ export const posRoutes: RouteDef[] = [
   r({ method: "POST", path: "/pos/shifts", tag: "POS", summary: "Открыть смену", body: P.shiftOpenSchema, created: true, handler: async ({ ctx, req, body }) => pos.openShift(await actor(ctx, req), body.outletId, body.openingCashKop) }),
   r({ method: "GET", path: "/pos/shifts/:id", tag: "POS", summary: "Итоги смены (X-отчёт без печати)", handler: ({ ctx, params }) => pos.shiftReport(ctx, params.id) }),
   r({ method: "POST", path: "/pos/shifts/:id/x", tag: "POS", summary: "X-отчёт на ККТ", handler: async ({ ctx, req, params }) => pos.reportX(await actor(ctx, req), params.id) }),
-  r({ method: "POST", path: "/pos/shifts/:id/close", tag: "POS", summary: "Закрыть смену (Z-отчёт)", body: P.shiftCloseSchema, handler: async ({ ctx, req, params, body }) => pos.closeShift(await actor(ctx, req), params.id, body.countedCashKop) }),
+  r({ method: "POST", path: "/pos/shifts/:id/close", tag: "POS", summary: "Закрыть смену (Z-отчёт)", body: P.shiftCloseSchema, handler: async ({ ctx, req, params, body }) => withCookie(await pos.closeShift(await actor(ctx, req), params.id, body.countedCashKop), "", 0) }),
   r({ method: "POST", path: "/pos/shifts/:id/cash", tag: "POS", summary: "Внесение / изъятие наличных", body: P.cashOpSchema, created: true, handler: async ({ ctx, req, params, body }) => pos.cashOperation(await actor(ctx, req), params.id, body.type, body.amountKop, body.reason) }),
 
   r({ method: "GET", path: "/pos/receipts", tag: "POS", summary: "Чеки кассы (по смене или точке)", handler: ({ ctx, query }) => pos.listPosReceipts(ctx, { shiftId: query.get("shiftId") ?? undefined, outletId: query.get("outletId") ?? undefined, q: query.get("q") ?? undefined }) }),

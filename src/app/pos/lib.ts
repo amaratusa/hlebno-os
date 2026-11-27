@@ -34,12 +34,16 @@ export interface Boot {
   cashier: { id: string; name: string; canApprove: boolean; hasPin: boolean };
   sessionUser: { id: string; name: string; canManageUsers: boolean; canSettings: boolean };
   settings: PosSettings; demo: boolean;
+  /** Кассир вошёл по PIN в этой сессии терминала. Без этого касса показывает экран входа. */
+  cashierAuthenticated: boolean;
 }
 
 export interface CartLine { key: string; product: PosProduct; qtyMilli: number }
 
 export const BOOT_CACHE = "hos_pos_boot";
 export const OUTLET_KEY = "hos_pos_outlet";
+/** Простой простой: после этого касса снова просит PIN. Перезагрузка страницы сессию не сбрасывает. */
+export const CASHIER_IDLE_MS = 20 * 60 * 1000;
 
 /** Ошибка сети или временная недоступность сервера: чек можно отложить в очередь. */
 export function isNetworkError(e: unknown): boolean {

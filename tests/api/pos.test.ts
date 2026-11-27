@@ -283,6 +283,42 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     stranger.c.cookie = `${stranger.c.cookie}; ${cashierCookie}`;
     const boot = await stranger.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);
     expect(boot.data.cashier.id).toBe(stranger.user.id);
+    expect(boot.data.cashierAuthenticated).toBe(false);
+  });
+
+  it("вход по PIN сохраняется при повторном открытии кассы, закрытие смены сбрасывает сессию кассира", async () => {
+    const s = await setup();
+    const terminal = await userClient("SELLER", { entities: [entityId] });
+    const cashier = await userClient("SELLER", { entities: [entityId] });
+    expect((await cashier.c.call("POST", "/pos/pin", { pin: "2580" })).status).toBe(200);
+    const sessionCookie = terminal.c.cookie;
+    const before = await terminal.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);
+    expect(before.status).toBe(200);
+    expect(before.data.cashierAuthenticated).toBe(false);
+    expect(before.data.cashier.id).toBe(terminal.user.id);
+
+    const login = await terminal.c.call("POST", "/pos/cashier", { outletId: s.outlet.id, userId: cashier.user.id, pin: "2580" });
+    expect(login.status).toBe(200);
+    const cashierCookie = login.res.headers.get("set-cookie")!.split(";")[0];
+    terminal.c.cookie = `${sessionCookie}; ${cashierCookie}`;
+
+    const authed = await terminal.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);
+    expect(authed.data.cashierAuthenticated).toBe(true);
+    expect(authed.data.cashier.id).toBe(cashier.user.id);
+    const again = await terminal.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);
+    expect(again.data.cashierAuthenticated).toBe(true);
+    expect(again.data.cashier.id).toBe(cashier.user.id);
+
+    const sh = await openShift(terminal.c, s.outlet.id);
+    const closed = await terminal.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 500_000 });
+    expect(closed.status).toBe(200);
+    const setCookie = closed.res.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(/hos_pos_cashier=/);
+    expect(setCookie).toMatch(/Max-Age=0/i);
+
+    const after = await terminal.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);
+    expect(after.data.cashierAuthenticated).toBe(false);
+    expect(after.data.shift).toBeNull();
   });
 
   it("режим «ККТ на кассовом ПК»: сервер возвращает задание АТОЛ, касса присылает результат", async () => {
