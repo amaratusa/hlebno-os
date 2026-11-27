@@ -12,7 +12,12 @@ import { cn } from "@/lib/utils";
  */
 export function CoachStrip({ cashierId, refreshKey, onOpen }: { cashierId: string; refreshKey: unknown; onOpen?: () => void }) {
   const [today, setToday] = useState<TodayView | null>(null);
-  const [open, setOpen] = useState(() => typeof window === "undefined" || window.localStorage.getItem("hos_pos_coach") !== "0");
+  // На телефоне по умолчанию свёрнуто (одна строка), на кассе с большим экраном — развёрнуто; выбор запоминается.
+  const [open, setOpen] = useState(() => {
+    if (typeof window === "undefined") return true;
+    const saved = window.localStorage.getItem("hos_pos_coach");
+    return saved ? saved === "1" : window.innerWidth >= 640;
+  });
   const load = useCallback(() => api<{ today: TodayView | null }>("GET", "/pos/coach").then((r) => setToday(r.today)).catch(() => undefined), []);
   useEffect(() => {
     const first = setTimeout(() => void load(), 300);
