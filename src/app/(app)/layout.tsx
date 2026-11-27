@@ -6,6 +6,8 @@ import { listOutlets } from "@/server/services/org";
 import { notifications } from "@/server/services/misc";
 import { me } from "@/server/services/auth";
 import { unreadSummary } from "@/server/services/messenger";
+import { isPinAllowedPath } from "@/lib/pos/terminal";
+import { PinBlocked } from "@/components/shell/pin-blocked";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireServerCtx();
@@ -16,6 +18,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Кассир, вошедший по PIN на кассе точки, не попадает в кабинет системы напрямую — только в кассу.
   // Переход верхнего уровня: mode=navigate (через service worker dest приходит как "empty"), но не фрейм.
   if (ctx.viaPin && h.get("sec-fetch-mode") === "navigate" && !embedded) redirect("/pos");
+  // Во фрейме кассы кассир по PIN открывает только разделы кассы («Мессенджер», «Мои задачи», «Ещё»).
+  const pinBlocked = !!ctx.viaPin && !isPinAllowedPath(h.get("x-hos-path"));
   const [outlets, notices, profile, unread] = await Promise.all([listOutlets(ctx), notifications(ctx), me(ctx), unreadSummary(ctx)]);
   const current = store.get("hos_outlet")?.value || null;
   return (
@@ -32,7 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       embedded={embedded}
       pinSession={!!ctx.viaPin}
     >
-      {children}
+      {pinBlocked ? <PinBlocked /> : children}
     </AppShell>
   );
 }

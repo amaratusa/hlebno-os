@@ -86,6 +86,15 @@ export async function ctxFromRequest(req: Request): Promise<AuthCtx | null> {
   return resolveSession(readCookie(req.headers.get("cookie"), SESSION_COOKIE), clientIp(req));
 }
 
+/**
+ * Кто управляет режимом кассы (включает и выключает его на браузере): владелец, администратор, управляющий —
+ * вошедшие по паролю. Вход по PIN этого права не даёт, даже если у сотрудника есть «подтверждение на кассе».
+ */
+export function canManageTerminal(ctx: AuthCtx | null | undefined): ctx is AuthCtx {
+  if (!ctx || ctx.viaPin || ctx.twoFactorPending) return false;
+  return ctx.permissions.has("settings.manage") || ctx.permissions.has("pos.approve");
+}
+
 export function can(ctx: AuthCtx | null, p: Permission): boolean {
   return !!ctx && !ctx.twoFactorPending && ctx.permissions.has(p);
 }

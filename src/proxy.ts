@@ -15,7 +15,10 @@ export function proxy(req: NextRequest) {
     url.search = "";
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+  // Путь страницы для серверного макета (кассир по PIN видит на кассе только разрешённые разделы).
+  const headers = new Headers(req.headers);
+  headers.set("x-hos-path", pathname);
+  return NextResponse.next({ request: { headers } });
 }
 
 export const config = {

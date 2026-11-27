@@ -12,10 +12,12 @@ export const metadata: Metadata = { title: "Вход" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await getServerCtx();
-  if (ctx && !ctx.twoFactorPending) redirect(ctx.viaPin ? "/pos" : "/");
+  const managerLogin = (await searchParams).manager === "1";
   const terminal = await readTerminal((await cookies()).get(TERMINAL_COOKIE)?.value);
+  // Кассир по PIN на кассе видит форму входа только как «Вход для руководителя» (руководитель входит поверх кассира).
+  if (ctx && !ctx.twoFactorPending && !(ctx.viaPin && terminal && managerLogin)) redirect(ctx.viaPin ? "/pos" : "/");
   // На кассе точки обычная форма входа — только для руководителя; кассиры входят с экрана «Добро пожаловать».
-  if (terminal && (await searchParams).manager !== "1" && !ctx?.twoFactorPending) redirect("/terminal");
+  if (terminal && !managerLogin && !ctx?.twoFactorPending) redirect("/terminal");
   const demo = demoLoginHint();
   return (
     <div className="grid min-h-dvh place-items-center bg-background px-4">
@@ -30,7 +32,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         {terminal && (
           <div className="mb-6 rounded-lg border bg-muted/50 p-3 text-sm">
             <div className="font-medium">Касса точки · {terminal.outletName}</div>
-            <div className="mt-1 text-muted-foreground">Вход для руководителя: управляющий, владелец или администратор входят по email и паролю.</div>
+            <div className="mt-1 text-muted-foreground">Вход для руководителя: управляющий, владелец или администратор входят по email и паролю. После входа в меню кассы можно выключить режим кассы на этом браузере.</div>
             <Link href="/terminal" className="mt-2 inline-block font-medium underline underline-offset-2">← К выбору кассира</Link>
           </div>
         )}
@@ -43,7 +45,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             </div>
           </div>
         )}
-        <LoginForm initialStep={ctx?.twoFactorPending ? "2fa" : "password"} />
+        <LoginForm initialStep={ctx?.twoFactorPending ? "2fa" : "password"} next={terminal ? "/pos" : "/"} />
         <p className="mt-8 text-xs text-muted-foreground">Доступ только для сотрудников. Учётные записи создаёт администратор.</p>
       </div>
     </div>

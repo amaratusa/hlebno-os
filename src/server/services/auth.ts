@@ -13,7 +13,7 @@ const MAX_FAILED = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
 
-export async function login(email: string, password: string, meta: { ip: string | null; userAgent: string | null; terminalId?: string | null }) {
+export async function login(email: string, password: string, meta: { ip: string | null; userAgent: string | null; terminalId?: string | null; previousSessionToken?: string | null }) {
   const user = await db.user.findUnique({ where: { email: email.toLowerCase() }, include: { permissions: true } });
   if (!user || !user.isActive) {
     await dummyVerify(password);
@@ -37,6 +37,10 @@ export async function login(email: string, password: string, meta: { ip: string 
     throw forbidden("На кассе по паролю входят только руководители. Кассиры — по имени и PIN на экране «Добро пожаловать»");
   }
   await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  // Руководитель входит на кассе поверх кассира: сессия кассира на этом браузере завершается.
+  if (meta.terminalId && meta.previousSessionToken) {
+    await db.session.updateMany({ where: { tokenHash: hashToken(meta.previousSessionToken), revokedAt: null }, data: { revokedAt: new Date() } });
+  }
   const token = randomToken();
   const session = await db.session.create({
     data: {

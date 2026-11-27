@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "../db";
 import { audit } from "../audit";
-import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
+import { assertEntity, assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
@@ -725,7 +725,7 @@ export async function posBootstrap(actor: PosActor, outletId: string | null) {
     demo: isDemo(),
     /** Касса точки: вход с экрана «Добро пожаловать», выход после Z-отчёта, блокировка при простое. */
     terminal: term ? { id: term.id, name: term.name, idleLockMin: term.idleLockMin, pinSession: !!ctx.viaPin } : null,
-    canTerminals: ctx.permissions.has("settings.manage"),
+    canTerminals: canManageTerminal(ctx),
     /** Разделы поверх кассы: по правам сессии (мессенджер и разделы открываются под ней). */
     nav: posNav(ctx.permissions),
   };

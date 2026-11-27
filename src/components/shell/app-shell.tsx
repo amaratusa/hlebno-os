@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { isPinAllowedPath } from "@/lib/pos/terminal";
+import { PinBlocked } from "./pin-blocked";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell, ChevronsLeft, MessagesSquare, ChevronsRight, Keyboard, LogOut, Menu, Monitor, Moon, Search, ShieldAlert, Store, Sun, UserRound,
@@ -232,7 +234,7 @@ export function AppShell(props: ShellProps) {
   if (props.embedded) {
     return (
       <ConfirmProvider>
-        <main className="min-h-dvh w-full min-w-0 overflow-x-clip bg-background px-3 py-4 sm:px-5">{children}</main>
+        <main className="min-h-dvh w-full min-w-0 overflow-x-clip bg-background px-3 py-4 sm:px-5">{props.pinSession && !isPinAllowedPath(pathname) ? <PinBlocked /> : children}</main>
       </ConfirmProvider>
     );
   }

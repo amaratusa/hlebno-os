@@ -518,8 +518,8 @@ export function PosApp() {
     try {
       await api("DELETE", "/terminal");
       toast.success("Режим кассы на этом браузере выключен");
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- сессия кассы могла завершиться, полная перезагрузка
-      window.location.href = "/pos";
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- сессии на кассе завершены, полная перезагрузка
+      window.location.href = "/login";
     } catch (e) { toast.error(e instanceof ApiError ? e.message : "Не удалось"); }
   }
   const openPanel = useCallback((title: string, href: string) => setPanel({ title, href }), []);
@@ -606,6 +606,20 @@ export function PosApp() {
     </div>
   );
 
+  const outletPicker = (cls: string) => boot.outlets.length > 1 ? (
+    <select className={`h-9 min-w-0 shrink rounded-lg border bg-background px-2 text-sm ${cls}`} value={outletId ?? ""} onChange={(e) => { setCart([]); void load(e.target.value); }} aria-label="Точка">
+      {boot.outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+    </select>
+  ) : <span className={`min-w-0 truncate text-sm text-muted-foreground ${cls}`}>{outletName}</span>;
+  const statusPills = (
+    <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+      {shift ? <Pill tone={shift.expired ? "danger" : "olive"}>Смена №{shift.number}</Pill> : <Pill tone="warning">Смена закрыта</Pill>}
+      {emulated ? <Pill tone="info"><Cpu className="size-3" />Эмулятор ККТ</Pill> : <Pill tone="dark"><Cpu className="size-3" />АТОЛ</Pill>}
+      {!online && <Pill tone="danger"><CloudOff className="size-3" />Офлайн</Pill>}
+      {queue.count > 0 && <button type="button" onClick={() => void syncQueue()}><Pill tone={queue.rejected ? "danger" : "warning"}><RefreshCw className="size-3" />Очередь: {queue.count}</Pill></button>}
+    </div>
+  );
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       {/* Верхняя панель */}
@@ -613,22 +627,15 @@ export function PosApp() {
         {boot.terminal?.pinSession
           ? <span className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></span>
           : <Link href="/" className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block" title="Вернуться в ХЛЕБНО OS">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></Link>}
-        {boot.outlets.length > 1 ? (
-          <select className="h-9 max-w-[9rem] shrink rounded-lg border bg-background px-2 text-sm sm:max-w-[14rem]" value={outletId ?? ""} onChange={(e) => { setCart([]); void load(e.target.value); }} aria-label="Точка">
-            {boot.outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        ) : <span className="truncate text-sm text-muted-foreground">{outletName}</span>}
-        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
-          {shift ? <Pill tone={shift.expired ? "danger" : "olive"}>Смена №{shift.number}</Pill> : <Pill tone="warning">Смена закрыта</Pill>}
-          {emulated ? <Pill tone="info"><Cpu className="size-3" />Эмулятор ККТ</Pill> : <Pill tone="dark"><Cpu className="size-3" />АТОЛ</Pill>}
-          {!online && <Pill tone="danger"><CloudOff className="size-3" />Офлайн</Pill>}
-          {queue.count > 0 && <button type="button" onClick={() => void syncQueue()}><Pill tone={queue.rejected ? "danger" : "warning"}><RefreshCw className="size-3" />Очередь: {queue.count}</Pill></button>}
+        <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-x-auto sm:flex">
+          {outletPicker("max-w-[14rem]")}
+          {statusPills}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-none">
           <div className="flex min-w-0 items-center gap-0.5">
             <span className="flex min-w-0 items-center gap-1 px-1 text-sm" title="Кассир">
               <UserRound className="size-4 shrink-0" />
-              <span className="max-w-[6.5rem] truncate font-medium sm:max-w-[9rem]">{boot.cashier.name}</span>
+              <span className="min-w-0 truncate font-medium sm:max-w-[9rem]">{boot.cashier.name}</span>
             </span>
             <Button variant="ghost" className="h-9 shrink-0 px-2 text-xs sm:text-sm" onClick={changeCashier} title="Сменить кассира">Сменить<span className="hidden xl:inline">&nbsp;кассира</span></Button>
           </div>
@@ -654,10 +661,11 @@ export function PosApp() {
               <DropdownMenuItem disabled={!outletId} onSelect={() => void writeOffShowcase()}><ClipboardMinus /> Списать остаток витрины</DropdownMenuItem>
               {boot.sessionUser.canSettings && <DropdownMenuItem asChild><Link href="/integrations#atol"><Settings2 /> Настройки ККТ</Link></DropdownMenuItem>}
               {!boot.terminal && boot.canTerminals && <DropdownMenuItem disabled={!outletId} onSelect={() => setMakeTerminalOpen(true)}><MonitorCheck /> Сделать этот браузер кассой точки</DropdownMenuItem>}
-              {boot.terminal && (boot.canTerminals || boot.demo) && <DropdownMenuItem onSelect={() => void leaveTerminalMode()}><MonitorOff /> Выключить режим кассы на браузере</DropdownMenuItem>}
+              {/* Выключить режим кассы и выйти из него может только руководитель, вошедший по паролю; кассир по PIN — только сменить кассира. */}
+              {boot.terminal && boot.canTerminals && <DropdownMenuItem onSelect={() => void leaveTerminalMode()}><MonitorOff /> Выключить режим кассы на браузере</DropdownMenuItem>}
               <DropdownMenuSeparator />
               {boot.terminal ? (
-                <DropdownMenuItem onSelect={() => void switchCashier()}><LogOut /> Выйти ({boot.cashier.name})</DropdownMenuItem>
+                !boot.terminal.pinSession && <DropdownMenuItem onSelect={() => void switchCashier()}><LogOut /> Выйти ({boot.cashier.name})</DropdownMenuItem>
               ) : (
                 <>
                   {boot.cashier.id !== boot.sessionUser.id && <DropdownMenuItem onSelect={async () => { await api("DELETE", "/pos/cashier"); await load(outletId); }}><LogOut /> Выйти кассиру ({boot.cashier.name})</DropdownMenuItem>}
@@ -669,11 +677,14 @@ export function PosApp() {
         </div>
       </header>
 
-      {(nav.messenger || nav.tasks || nav.more.length > 0) && (
-        <div className="shrink-0 border-b bg-card px-2 py-1.5 sm:hidden">
-          <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="grid grid-cols-3" wide />
+      {/* Телефон: точка и статусы — второй строкой, разделы системы — третьей. */}
+      <div className="shrink-0 space-y-1.5 border-b bg-card px-2 py-1.5 sm:hidden">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {outletPicker("max-w-full")}
+          {statusPills}
         </div>
-      )}
+        {(nav.messenger || nav.tasks || nav.more.length > 0) && <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="grid grid-cols-3" wide />}
+      </div>
       {boot.demo && !boot.terminal && boot.canTerminals && (
         <div className="shrink-0 border-b bg-olive/10 px-3 py-1.5 text-center text-xs">
           Попробуйте режим кассового компьютера: <button type="button" className="font-medium underline underline-offset-2" onClick={() => setMakeTerminalOpen(true)}>сделать этот браузер кассой точки</button> — появится экран «Добро пожаловать» со входом по имени и PIN.

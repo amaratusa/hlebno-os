@@ -16,6 +16,12 @@ function withCookies(data: unknown, cookies: string[], status = 200) {
   for (const c of cookies) h.append("Set-Cookie", c);
   return new Response(JSON.stringify(data), { status, headers: h });
 }
+/** Выключение режима кассы: снимаем cookie кассы и сессию, открытую на ней (сервер её уже завершил). */
+async function turnOff(req: Request, creds: { email?: string | null; password?: string | null } | null) {
+  const ctx = await ctxFromRequest(req);
+  await terminal.forgetCurrentTerminal(ctx, terminalToken(req), creds, clientIp(req));
+  return withCookies({ ok: true }, [setCookie(TERMINAL_COOKIE, "", 0), ...(ctx?.terminal ? [setCookie(SESSION_COOKIE, "", 0)] : [])]);
+}
 const setCookie = (name: string, value: string, maxAgeSec: number) => `${name}=${value}; ${cookieOptions(maxAgeSec)}`;
 
 export const terminalRoutes: RouteDef[] = [
@@ -39,12 +45,13 @@ export const terminalRoutes: RouteDef[] = [
     handler: ({ ctx, body }) => terminal.unlock(ctx, body),
   }),
   r({
-    method: "DELETE", path: "/terminal", tag: "POS", summary: "Выключить режим кассы в этом браузере", auth: false,
-    handler: async ({ req }) => {
-      const ctx = await ctxFromRequest(req);
-      await terminal.forgetCurrentTerminal(ctx, terminalToken(req));
-      return withCookies({ ok: true }, [setCookie(TERMINAL_COOKIE, "", 0), ...(ctx?.terminal ? [setCookie(SESSION_COOKIE, "", 0)] : [])]);
-    },
+    method: "DELETE", path: "/terminal", tag: "POS", summary: "Выключить режим кассы в этом браузере (руководитель, вошедший на кассе)", auth: false,
+    handler: ({ req }) => turnOff(req, null),
+  }),
+  r({
+    method: "POST", path: "/terminal/off", tag: "POS", summary: "Выключить режим кассы: подтверждение email и паролем руководителя", auth: false, limit: "login",
+    body: z.object({ email: z.string().trim().min(3).max(200).nullish(), password: z.string().min(1).max(200).nullish() }),
+    handler: ({ req, body }) => turnOff(req, body),
   }),
 
   r({ method: "GET", path: "/pos/terminals", tag: "POS", summary: "Кассовые компьютеры точек", handler: ({ ctx, req }) => terminal.listTerminals(ctx, terminalToken(req)) }),

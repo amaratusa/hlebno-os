@@ -30,7 +30,65 @@ function Clock() {
   );
 }
 
-export function TerminalWelcome({ state, closed, signedInAs }: { state: State; closed: { number: number | null; netKop: number | null } | null; signedInAs: string | null }) {
+/**
+ * Выключение режима кассы — только руководитель. Если он уже вошёл на этой кассе («Вход для руководителя»), достаточно подтвердить;
+ * иначе он вводит свои email и пароль. Сервер проверяет права сам: кассир по PIN выключить режим не может.
+ */
+function TurnOffPanel({ managerSignedIn, demoEmail, onClose }: { managerSignedIn: boolean; demoEmail: string | null; onClose: () => void }) {
+  const [email, setEmail] = useState(demoEmail ?? "");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      if (managerSignedIn) await api("DELETE", "/terminal");
+      else await api("POST", "/terminal/off", { email, password });
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- браузер снова обычный, полная перезагрузка
+      window.location.href = "/login";
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Нет связи с сервером");
+      setPassword("");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Выключить режим кассы">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border bg-card p-5 text-card-foreground shadow-xl">
+        <div className="flex items-center gap-2 text-base font-semibold"><MonitorOff className="size-5" /> Выключить режим кассы</div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {managerSignedIn
+            ? "Этот браузер перестанет быть кассой точки: экран «Добро пожаловать» и вход по PIN здесь отключатся."
+            : "Только для руководителя: владелец, управляющий или администратор подтверждают своим email и паролем."}
+        </p>
+        {!managerSignedIn && (
+          <div className="mt-4 grid gap-3">
+            <label className="grid gap-1 text-sm">Email руководителя
+              <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className="h-11 rounded-lg border bg-background px-3 text-base" />
+            </label>
+            <label className="grid gap-1 text-sm">Пароль
+              <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="h-11 rounded-lg border bg-background px-3 text-base" />
+            </label>
+            {demoEmail && <p className="text-xs text-muted-foreground">Демо: гостевой вход — владелец; пароль указан на странице входа.</p>}
+          </div>
+        )}
+        {error && <p role="alert" className="mt-3 rounded-lg bg-destructive/15 px-3 py-2 text-sm text-destructive">{error}</p>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="h-11 rounded-xl border px-4 text-sm">Отмена</button>
+          <button type="submit" disabled={busy} className="flex h-11 items-center gap-2 rounded-xl bg-destructive px-4 text-sm font-medium text-white disabled:opacity-50">
+            {busy && <Loader2 className="size-4 animate-spin" />} Выключить
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function TerminalWelcome({ state, closed, signedInAs, managerSignedIn = false, demoManagerEmail = null }: {
+  state: State; closed: { number: number | null; netKop: number | null } | null; signedInAs: string | null; managerSignedIn?: boolean; demoManagerEmail?: string | null;
+}) {
+  const [turnOff, setTurnOff] = useState(false);
   const [who, setWho] = useState<Cashier | null>(null);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62,6 +120,7 @@ export function TerminalWelcome({ state, closed, signedInAs }: { state: State; c
   useEffect(() => {
     if (!who) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return;
       if (/^\d$/.test(e.key)) press(e.key);
       else if (e.key === "Backspace") press("back");
       else if (e.key === "Escape") { setWho(null); setPin(""); }
@@ -70,14 +129,6 @@ export function TerminalWelcome({ state, closed, signedInAs }: { state: State; c
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [who, pin, press, submit]);
-
-  async function leaveTerminalMode() {
-    try {
-      await api("DELETE", "/terminal");
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- браузер снова обычный, полная перезагрузка
-      window.location.href = "/login";
-    } catch (e) { setError(e instanceof ApiError ? e.message : "Не удалось"); }
-  }
 
   return (
     <div className="dark">
@@ -175,13 +226,14 @@ export function TerminalWelcome({ state, closed, signedInAs }: { state: State; c
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Link href="/login?manager=1" className="inline-flex items-center gap-1.5 font-medium underline-offset-2 hover:underline"><ShieldCheck className="size-4" /> Вход для руководителя</Link>
               {signedInAs && <span className="text-muted-foreground">В системе: {signedInAs} · <Link href="/" className="underline underline-offset-2">продолжить</Link></span>}
-              {state.demo && <button type="button" onClick={() => void leaveTerminalMode()} className="text-muted-foreground underline-offset-2 hover:underline">Выключить режим кассы на этом браузере</button>}
+              <button type="button" onClick={() => setTurnOff(true)} className="text-muted-foreground underline-offset-2 hover:underline">Выключить режим кассы (руководитель)</button>
             </div>
             <div className="text-xs text-muted-foreground">
-              {state.demo ? "Демо: PIN Анна — 2468, Марина — 1357, Продавец (демо) — 1111" : `${t.name}${t.idleLockMin ? ` · блокировка через ${t.idleLockMin} мин простоя` : ""}`}
+              {state.demo ? "Демо: PIN Анна — 2468, Марина — 1357, Продавец (демо) — 1111. Выключить режим — «Вход для руководителя» гостем" : `${t.name}${t.idleLockMin ? ` · блокировка через ${t.idleLockMin} мин простоя` : ""}`}
             </div>
           </footer>
         )}
+        {turnOff && <TurnOffPanel managerSignedIn={managerSignedIn} demoEmail={demoManagerEmail} onClose={() => setTurnOff(false)} />}
       </div>
     </div>
   );

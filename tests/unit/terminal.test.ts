@@ -46,3 +46,11 @@ describe("касса точки: права входа по PIN", () => {
     expect(courier.more).toHaveLength(0);
   });
 });
+
+describe("разделы для кассира по PIN", () => {
+  it("касса и шторки — можно, кабинет и настройки — нет", async () => {
+    const { isPinAllowedPath } = await import("@/lib/pos/terminal");
+    for (const p of ["/pos", "/messenger", "/messenger/abc", "/tasks", "/sales/receipts", "/warehouse/write-offs", "/customers/1?x=1", "/terminal"]) expect(isPinAllowedPath(p)).toBe(true);
+    for (const p of ["/", "/settings", "/settings/terminals", "/users", "/finance", "/login", "/posx", "/messengers", "", null]) expect(isPinAllowedPath(p)).toBe(false);
+  });
+});

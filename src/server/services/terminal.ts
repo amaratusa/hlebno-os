@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { audit } from "../audit";
-import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
+import { assertEntity, assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
+export { canManageTerminal };
 import { hashToken, randomToken } from "../auth/crypto";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
 import { verifyPassword } from "../auth/password";
@@ -94,6 +95,10 @@ export async function unlock(ctx: AuthCtx, input: { pin?: string | null; passwor
   return { ok: true };
 }
 
+function assertTerminalManager(ctx: AuthCtx) {
+  if (!canManageTerminal(ctx)) throw forbidden("Режим кассы включает и выключает только руководитель: владелец, управляющий или администратор");
+}
+
 /** Можно ли входить руководителю с экрана кассы по паролю. */
 export function canManagerLoginOnTerminal(role: RoleCode, overrides: { permission: string; effect: "ALLOW" | "DENY" }[]) {
   const p = resolvePermissions(role, overrides);
@@ -119,7 +124,7 @@ export async function listTerminals(ctx: AuthCtx, currentToken: string | null) {
 
 /** Сделать этот браузер кассой точки. Прежняя касса в этом браузере (если была) отключается. */
 export async function registerTerminal(ctx: AuthCtx, input: { outletId: string; name?: string | null; idleLockMin?: number | null }, currentToken: string | null) {
-  assertPerm(ctx, "settings.manage");
+  assertTerminalManager(ctx);
   const outlet = await db.outlet.findUnique({ where: { id: input.outletId } });
   if (!outlet) throw notFound("Точка не найдена");
   assertEntity(ctx, outlet.legalEntityId);
@@ -170,19 +175,49 @@ export async function revokeTerminal(ctx: AuthCtx, id: string) {
   return { ok: true };
 }
 
+/** Попытки подтвердить выключение кассы паролем руководителя (с одной кассы). */
+const TERMINAL_OFF_LIMIT = { limit: 10, windowMs: 5 * 60_000 };
+
+/** Проверка email и пароля руководителя прямо на экране кассы (без входа в его кабинет). */
+async function verifyManager(t: TerminalRecord, email: string, password: string, ip: string | null) {
+  const wait = hit(`terminal-off:${t.id}`, TERMINAL_OFF_LIMIT) ?? hit(`loginEmail:${email.toLowerCase()}`, { limit: 10, windowMs: 15 * 60_000 });
+  if (wait !== null) throw new AppError(429, `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
+  const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() }, include: { permissions: true, memberships: true } });
+  const ok = !!user && user.isActive && !(user.lockedUntil && user.lockedUntil.getTime() > Date.now()) && (await verifyPassword(password, user.passwordHash));
+  if (!user || !ok) {
+    await audit(null, "pos.terminal.off_failed", "posTerminal", t.id, { summary: `Неудачная попытка выключить режим кассы: ${email}${ip ? ` (${ip})` : ""}` });
+    throw unauthorized("Неверный email или пароль руководителя");
+  }
+  const role = user.role as RoleCode;
+  const perms = resolvePermissions(role, user.permissions);
+  const sameEntity = ALL_ENTITIES_ROLES.includes(role) || user.memberships.some((m) => m.legalEntityId === t.legalEntityId);
+  if (!(perms.has("settings.manage") || perms.has("pos.approve")) || !sameEntity) {
+    throw forbidden("Выключить режим кассы может только руководитель этой точки: владелец, управляющий или администратор");
+  }
+  if (user.totpEnabled) throw forbidden("У этой учётной записи включена 2FA: нажмите «Вход для руководителя», войдите с кодом и выключите режим кассы в меню кассы");
+  return user;
+}
+
 /**
- * Вернуть этот браузер в обычный режим. В рабочей установке — только руководитель (settings.manage) на этой же кассе;
- * на демо-стенде — любой посетитель, чтобы режим было легко попробовать и выключить.
+ * Вернуть этот браузер в обычный режим. Только руководитель: вошедший на этой кассе по паролю
+ * («Вход для руководителя») или подтвердивший действие своим email и паролем. Кассир по PIN выключить режим не может —
+ * ни кнопкой, ни прямым запросом. На демо-стенде действует то же правило: гость (владелец) подтверждает своим паролем.
  */
-export async function forgetCurrentTerminal(ctx: AuthCtx | null, token: string | null) {
+export async function forgetCurrentTerminal(ctx: AuthCtx | null, token: string | null, creds?: { email?: string | null; password?: string | null } | null, ip: string | null = null) {
   const t = await readTerminal(token);
   if (!t) return { ok: true };
-  if (!isDemo()) {
-    if (!ctx || ctx.twoFactorPending) throw unauthorized("Войдите как руководитель, чтобы отключить режим кассы");
-    assertPerm(ctx, "settings.manage");
-    assertEntity(ctx, t.legalEntityId);
+  let actor: AuthCtx | null = null;
+  if (canManageTerminal(ctx) && ctx.legalEntityIds.includes(t.legalEntityId)) {
+    actor = ctx;
+  } else if (creds?.email && creds.password) {
+    const u = await verifyManager(t, creds.email, creds.password, ip);
+    actor = { user: { id: u.id } as AuthCtx["user"], ip } as AuthCtx;
+  } else {
+    throw ctx && !ctx.viaPin && !ctx.twoFactorPending
+      ? forbidden("Выключить режим кассы может только руководитель: владелец, управляющий или администратор")
+      : unauthorized("Выключить режим кассы может только руководитель — введите его email и пароль");
   }
-  await revokeById(ctx, t.id, `Режим кассы выключен на этом браузере: ${t.name}`);
+  await revokeById(actor, t.id, `Режим кассы выключен на этом браузере: ${t.name}`);
   return { ok: true };
 }
 

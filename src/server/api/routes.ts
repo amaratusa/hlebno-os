@@ -36,7 +36,7 @@ export const routes: RouteDef[] = [
       const wait = hit(`loginEmail:${body.email}`, LIMITS.loginEmail);
       if (wait !== null) throw badRequest(`Слишком много попыток входа для этого адреса. Повторите через ${Math.ceil(wait / 60)} мин`);
       const terminal = await readTerminal(readCookie(req.headers.get("cookie"), TERMINAL_COOKIE));
-      const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent"), terminalId: terminal?.id ?? null });
+      const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent"), terminalId: terminal?.id ?? null, previousSessionToken: readCookie(req.headers.get("cookie"), SESSION_COOKIE) });
       return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired }), {
         headers: { "Content-Type": "application/json", "Set-Cookie": `${SESSION_COOKIE}=${res.token}; ${cookieOptions(SESSION_TTL_MS / 1000)}` },
       });

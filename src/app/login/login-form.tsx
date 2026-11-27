@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/api-client";
 
-export function LoginForm({ initialStep }: { initialStep: "password" | "2fa" }) {
+export function LoginForm({ initialStep, next = "/" }: { initialStep: "password" | "2fa"; next?: "/" | "/pos" }) {
   const [step, setStep] = useState(initialStep);
   const [backup, setBackup] = useState(false);
   const [email, setEmail] = useState("");
@@ -32,7 +32,7 @@ export function LoginForm({ initialStep }: { initialStep: "password" | "2fa" }) 
         else await api("POST", "/auth/2fa/verify", { code });
       }
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка сбрасывает клиентское состояние после смены сессии
-      window.location.href = "/";
+      window.location.href = next;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось войти");
     } finally {

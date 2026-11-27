@@ -202,15 +202,85 @@ describe("касса точки: вход руководителя и отклю
     expect((await dev.call("GET", "/terminal")).data.terminal).toBeNull();
   });
 
-  it("выключить режим кассы без входа можно только на демо-стенде", async () => {
+  it("кассир по PIN не выключает режим кассы ни кнопкой, ни прямым запросом", async () => {
+    const t = await setupTerminal();
+    const m = await cashier("OUTLET_MANAGER", "2468");
+    const dev = t.device();
+    await dev.call("POST", "/terminal/login", { userId: m.id, pin: "2468" });
+    // Даже у управляющей вход по PIN не даёт прав на режим кассы.
+    expect((await dev.call("DELETE", "/terminal")).status).toBe(401);
+    expect((await dev.call("POST", "/terminal/off", {})).status).toBe(401);
+    expect((await dev.call("POST", "/pos/terminals", { outletId: t.outlet.id })).status).toBe(403);
+    expect((await dev.call("DELETE", `/pos/terminals/${t.terminalId}`)).status).toBe(403);
+    expect((await dev.call("GET", "/pos/bootstrap")).data.canTerminals).toBe(false);
+    // Выход кассира (смена кассира) возвращает на экран «Добро пожаловать», касса остаётся кассой.
+    expect((await dev.call("POST", "/auth/logout")).status).toBe(200);
+    expect((await dev.call("DELETE", "/terminal")).status).toBe(401);
+    expect(cookieValue(dev, "hos_terminal")).toBeTruthy();
+    expect((await t.device().call("GET", "/terminal")).data.terminal.id).toBe(t.terminalId);
+  });
+
+  it("без входа выключить нельзя; подтверждение паролем — только руководитель своего юрлица", async () => {
     const t = await setupTerminal();
     const dev = t.device();
     expect((await dev.call("DELETE", "/terminal")).status).toBe(401);
-    process.env.DEMO_MODE = "1";
+    const seller = await userClient("SELLER", { entities: [entityId] });
+    expect((await dev.call("POST", "/terminal/off", { email: seller.user.email, password: PASSWORD })).status).toBe(403);
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    expect((await dev.call("POST", "/terminal/off", { email: mgr.user.email, password: "wrong-password" })).status).toBe(401);
+    const otherEntity = await db.legalEntity.create({ data: { name: `ООО Чужое ${Math.random().toString(36).slice(2, 6)}`, inn: String(Date.now()).slice(-10) } });
+    const foreign = await userClient("OUTLET_MANAGER", { entities: [otherEntity.id] });
+    expect((await dev.call("POST", "/terminal/off", { email: foreign.user.email, password: PASSWORD })).status).toBe(403);
+    expect((await t.device().call("GET", "/terminal")).data.terminal.id).toBe(t.terminalId);
+    const ok = await dev.call("POST", "/terminal/off", { email: mgr.user.email, password: PASSWORD });
+    expect(ok.status).toBe(200);
+    expect(cookieValue(dev, "hos_terminal")).toBeNull();
+    expect((await t.device().call("GET", "/terminal")).data.terminal).toBeNull();
+  });
+
+  it("руководитель, вошедший на кассе, выключает режим; вход поверх кассира завершает его сессию", async () => {
+    const t = await setupTerminal();
+    const u = await cashier("SELLER", "2468");
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const dev = t.device();
+    await dev.call("POST", "/terminal/login", { userId: u.id, pin: "2468" });
+    const pinSession = await db.session.findFirstOrThrow({ where: { userId: u.id, terminalId: t.terminalId, revokedAt: null } });
+    expect((await dev.call("POST", "/auth/login", { email: mgr.user.email, password: PASSWORD })).status).toBe(200);
+    expect((await db.session.findUniqueOrThrow({ where: { id: pinSession.id } })).revokedAt).not.toBeNull();
+    expect((await dev.call("GET", "/pos/bootstrap")).data.canTerminals).toBe(true);
     const r = await dev.call("DELETE", "/terminal");
     expect(r.status).toBe(200);
     expect(cookieValue(dev, "hos_terminal")).toBeNull();
+    expect((await dev.call("GET", "/auth/me")).status).toBe(401);
     expect((await t.device().call("GET", "/terminal")).data.terminal).toBeNull();
+  });
+
+  it("управляющий (без настроек) может сделать браузер кассой", async () => {
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: "Точка-управляющий", city: "СПб", status: "OPEN" } });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    expect((await mgr.c.call("POST", "/pos/terminals", { outletId: outlet.id })).status).toBe(201);
+    // Список касс и чужие кассы — по-прежнему только в настройках.
+    expect((await mgr.c.call("GET", "/pos/terminals")).status).toBe(403);
+  });
+
+  it("демо: правило то же — без входа нельзя, гость-владелец подтверждает паролем или входит как руководитель", async () => {
+    const guestEmail = `guest-${Math.random().toString(36).slice(2, 7)}@demo.test`;
+    process.env.DEMO_MODE = "1";
+    process.env.DEMO_GUEST_EMAIL = guestEmail;
+    try {
+      const guest = await userClient("OWNER", { email: guestEmail });
+      const t = await setupTerminal();
+      const dev = t.device();
+      expect((await dev.call("DELETE", "/terminal")).status).toBe(401);
+      expect((await dev.call("POST", "/terminal/off", { email: guestEmail, password: PASSWORD })).status).toBe(200);
+      expect((await t.device().call("GET", "/terminal")).data.terminal).toBeNull();
+      // Второй путь: «Вход для руководителя» гостем, затем выключение.
+      const t2 = await setupTerminal();
+      const dev2 = t2.device();
+      expect((await dev2.call("POST", "/auth/login", { email: guest.user.email, password: PASSWORD })).status).toBe(200);
+      expect((await dev2.call("DELETE", "/terminal")).status).toBe(200);
+      expect((await t2.device().call("GET", "/terminal")).data.terminal).toBeNull();
+    } finally { delete process.env.DEMO_GUEST_EMAIL; }
   });
 
   it("демо-гость может сделать кассой свой браузер, но не трогает чужие кассы", async () => {

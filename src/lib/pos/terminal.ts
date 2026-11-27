@@ -37,6 +37,15 @@ export const POS_MORE_SECTIONS: PosSection[] = [
   { key: "assortment", href: "/assortment", label: "Ассортимент и цены", anyOf: ["assortment.view"] },
 ];
 
+/** Разделы, которые кассир по PIN может открыть на кассе (касса и шторки поверх неё). Всё остальное — назад в кассу. */
+export const PIN_ALLOWED_PREFIXES = ["/pos", "/terminal", "/messenger", "/tasks", ...POS_MORE_SECTIONS.map((s) => s.href)];
+
+export function isPinAllowedPath(path: string | null | undefined): boolean {
+  if (!path) return false;
+  const p = path.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  return PIN_ALLOWED_PREFIXES.some((x) => p === x || p.startsWith(`${x}/`));
+}
+
 export function posNav(perms: Iterable<string>) {
   const set = new Set(perms);
   return {
