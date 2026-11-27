@@ -1,0 +1,661 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { toast } from "sonner";
+import {
+  Banknote, ChevronDown, CloudOff, Cpu, KeyRound, LayoutDashboard, Loader2, Lock, LogOut, Menu, Minus, MonitorSmartphone, Percent, Plus,
+  Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Pill } from "@/components/kit/page";
+import { api, ApiError } from "@/lib/api-client";
+import { formatRub } from "@/lib/money";
+import { parseWeightBarcode, priceCart } from "@/lib/pos/calc";
+import { EmulatorCardTerminal, EmulatorScale, ManualCardTerminal, SerialScaleStub } from "@/lib/pos/devices";
+import { newId, receiptQrString, type FiscalResult } from "@/lib/pos/fiscal";
+import { OfflineQueue } from "@/lib/pos/offline-queue";
+import { posColor } from "@/lib/pos/colors";
+import { cn } from "@/lib/utils";
+import {
+  BOOT_CACHE, OUTLET_KEY, displayChannel, isNetworkError, qtyLabel, runAndAck, runOnKkt,
+  type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
+} from "./lib";
+import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
+import { PaymentDialog, type PayInput } from "./parts/payment";
+import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
+import { SmartPanel, type Insights } from "./parts/smart";
+
+type Approval = { userId: string; pin: string } | null;
+interface SaleResult { receipt: Receipt | null; totalKop: number; changeKop: number; offline: boolean; fiscalError: string | null; emulated: boolean }
+
+const SALE_QUEUE_LABEL = (total: number) => `${formatRub(total)} · ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+
+export function PosApp() {
+  const [boot, setBoot] = useState<Boot | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [online, setOnline] = useState(true);
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [discount, setDiscount] = useState<{ bp: number; kop: number }>({ bp: 0, kop: 0 });
+  const [group, setGroup] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [weightFor, setWeightFor] = useState<{ product: PosProduct; key?: string; grams?: number } | null>(null);
+  const [qtyKey, setQtyKey] = useState<string | null>(null);
+  const [discountOpen, setDiscountOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [receiptsOpen, setReceiptsOpen] = useState(false);
+  const [receiptsKey, setReceiptsKey] = useState(0);
+  const [xShift, setXShift] = useState<Shift | null>(null);
+  const [xPrinting, setXPrinting] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [openShiftOpen, setOpenShiftOpen] = useState(false);
+  const [cashOp, setCashOp] = useState<"CASH_IN" | "CASH_OUT" | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinCandidates, setPinCandidates] = useState<{ id: string; name: string; hasPin: boolean }[] | null>(null);
+  const [locked, setLocked] = useState(false);
+  const [approval, setApproval] = useState<{ reason: string; resolve: (a: Approval) => void } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<SaleResult | null>(null);
+  const [queue, setQueue] = useState<{ count: number; rejected: number }>({ count: 0, rejected: 0 });
+  const [insights, setInsights] = useState<Insights | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
+
+  const outletId = boot?.outletId ?? null;
+  const settings = boot?.settings;
+  const emulated = settings?.mode === "emulator";
+  const q = useMemo(() => (typeof window !== "undefined" && outletId ? new OfflineQueue(window.localStorage, outletId) : null), [outletId]);
+  const scale = useMemo(() => (emulated ? new EmulatorScale() : new SerialScaleStub()), [emulated]);
+  const terminal = useMemo(() => (emulated ? new EmulatorCardTerminal() : new ManualCardTerminal()), [emulated]);
+  const outletName = boot?.outlets.find((o) => o.id === outletId)?.name ?? "";
+
+  // ── Загрузка ──
+  const load = useCallback(async (oid?: string | null) => {
+    const want = oid ?? (typeof window !== "undefined" ? window.localStorage.getItem(OUTLET_KEY) : null);
+    try {
+      const b = await api<Boot>("GET", `/pos/bootstrap${want ? `?outletId=${encodeURIComponent(want)}` : ""}`);
+      setBoot(b); setOnline(true); setBootError(null);
+      if (b.outletId) window.localStorage.setItem(OUTLET_KEY, b.outletId);
+      window.localStorage.setItem(BOOT_CACHE, JSON.stringify(b));
+    } catch (e) {
+      if (isNetworkError(e)) {
+        setOnline(false);
+        const cached = window.localStorage.getItem(BOOT_CACHE);
+        if (cached) { setBoot(JSON.parse(cached) as Boot); return; }
+        setBootError("Нет связи с сервером, и касса ещё ни разу не открывалась на этом устройстве");
+      } else setBootError(e instanceof ApiError ? e.message : "Не удалось открыть кассу");
+    }
+  }, []);
+  useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load]);
+
+  const refreshShift = useCallback(async () => {
+    if (!outletId) return;
+    try {
+      const shift = await api<Shift | null>("GET", `/pos/shift?outletId=${outletId}`);
+      setBoot((b) => (b ? { ...b, shift } : b));
+      setOnline(true);
+    } catch (e) { if (isNetworkError(e)) setOnline(false); }
+  }, [outletId]);
+
+  const loadInsights = useCallback(async () => {
+    if (!outletId) return;
+    try { setInsights(await api<Insights>("GET", `/pos/insights?outletId=${outletId}`)); } catch { /* подсказки необязательны */ }
+  }, [outletId]);
+  useEffect(() => {
+    const first = setTimeout(() => void loadInsights(), 0);
+    const t = setInterval(() => void loadInsights(), 5 * 60_000);
+    return () => { clearTimeout(first); clearInterval(t); };
+  }, [loadInsights]);
+
+  // ── Офлайн-очередь ──
+  const syncQueue = useCallback(async () => {
+    if (!q) return;
+    const r = await q.flush(async (item) => {
+      try {
+        await api("POST", "/pos/receipts", item.payload);
+        return "sent";
+      } catch (e) {
+        if (isNetworkError(e)) throw e;
+        return { rejected: e instanceof ApiError ? e.message : "Ошибка" };
+      }
+    });
+    const items = q.list();
+    setQueue({ count: items.length, rejected: items.filter((x) => x.rejected).length });
+    if (r.sent) { toast.success(`Отправлено чеков из очереди: ${r.sent}`); setOnline(true); void refreshShift(); setReceiptsKey((k) => k + 1); }
+    if (r.failed) toast.error("Часть чеков из очереди сервер не принял — откройте очередь");
+  }, [q, refreshShift]);
+
+  useEffect(() => {
+    if (!q) return;
+    const first = setTimeout(() => { const items = q.list(); setQueue({ count: items.length, rejected: items.filter((x) => x.rejected).length }); }, 0);
+    const t = setInterval(() => { if (q.list().some((x) => !x.rejected)) void syncQueue(); }, 20_000);
+    const on = () => { setOnline(true); void syncQueue(); void load(outletId); };
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => { clearTimeout(first); clearInterval(t); window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, [q, syncQueue, load, outletId]);
+
+  // ── Корзина ──
+  const priced = useMemo(() => priceCart(cart.map((l) => ({ productId: l.product.id, name: l.product.name, priceKop: l.product.priceKop, qtyMilli: l.qtyMilli, isWeighted: l.product.isWeighted, unit: l.product.unit })), { percentBp: discount.bp, kop: discount.kop }), [cart, discount]);
+  const count = cart.reduce((a, l) => a + (l.product.isWeighted ? 1 : l.qtyMilli / 1000), 0);
+
+  useEffect(() => { channel.current = displayChannel(); return () => channel.current?.close(); }, []);
+  const post = useCallback((m: DisplayMsg) => channel.current?.postMessage(m), []);
+  useEffect(() => {
+    if (result) return;
+    if (!cart.length) post({ type: "idle", outlet: outletName || null });
+    else post({ type: "cart", lines: priced.lines.map((l, i) => ({ name: l.name, qty: qtyLabel(l.qtyMilli, !!cart[i]?.product.isWeighted, cart[i]?.product.unit), amountKop: l.amountKop })), subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop });
+  }, [cart, priced, post, outletName, result]);
+
+  const addProduct = useCallback((p: PosProduct, qtyMilli?: number) => {
+    if (p.isWeighted && !qtyMilli) { setWeightFor({ product: p }); return; }
+    setCart((c) => {
+      if (!p.isWeighted) {
+        const i = c.findIndex((l) => l.product.id === p.id);
+        if (i >= 0) return c.map((l, j) => (j === i ? { ...l, qtyMilli: l.qtyMilli + (qtyMilli ?? 1000) } : l));
+      }
+      return [...c, { key: newId(), product: p, qtyMilli: qtyMilli ?? 1000 }];
+    });
+    setResult(null);
+  }, []);
+
+  const handleScan = useCallback((code: string) => {
+    const products = boot?.catalog.products ?? [];
+    const w = parseWeightBarcode(code);
+    if (w) {
+      // Весовой код: 2X + код товара (PLU) + вес. PLU ищем в артикуле или штрихкоде товара.
+      const plu = [w.productCode, w.productCode.slice(2), String(Number(w.productCode.slice(2)))];
+      const p = products.find((x) => x.barcode === code || (x.sku && plu.includes(x.sku)) || (x.barcode && plu.includes(x.barcode)));
+      if (p) { addProduct(p, p.isWeighted ? w.grams : 1000); return; }
+    }
+    const p = products.find((x) => x.barcode === code) ?? products.find((x) => x.sku === code);
+    if (p) addProduct(p);
+    else toast.error(`Товар со штрихкодом ${code} не найден`);
+  }, [boot, addProduct]);
+
+  // Сканер-клавиатура: быстрый ввод цифр и Enter вне полей ввода.
+  useEffect(() => {
+    let buf = "", last = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (document.querySelector("[role=dialog]")) return;
+      const now = Date.now();
+      if (now - last > 80) buf = "";
+      last = now;
+      if (e.key === "Enter") { if (buf.length >= 6) { handleScan(buf); e.preventDefault(); } buf = ""; return; }
+      if (/^\d$/.test(e.key)) buf += e.key;
+      else if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleScan]);
+
+  const visible = useMemo(() => {
+    const all = boot?.catalog.products ?? [];
+    const s = search.trim().toLowerCase();
+    if (s) return all.filter((p) => p.name.toLowerCase().includes(s) || p.barcode?.includes(s) || p.sku?.toLowerCase().includes(s));
+    return group ? all.filter((p) => p.groupId === group) : all;
+  }, [boot, group, search]);
+  const groupIndex = useMemo(() => new Map((boot?.catalog.groups ?? []).map((g, i) => [g.id, i])), [boot]);
+
+  // ── Подтверждение управляющего ──
+  const askApproval = (reason: string) => new Promise<Approval>((resolve) => setApproval({ reason, resolve }));
+  async function withApproval<T>(fn: (a: Approval) => Promise<T>): Promise<T | null> {
+    try {
+      return await fn(null);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "approval_required") {
+        for (;;) {
+          const a = await askApproval(e.message);
+          if (!a) return null;
+          try {
+            const r = await fn(a);
+            setApproval(null);
+            return r;
+          } catch (e2) {
+            if (e2 instanceof ApiError && (e2.status === 400 || e2.status === 403 || e2.status === 429)) { toast.error(e2.message); continue; }
+            setApproval(null);
+            throw e2;
+          }
+        }
+      }
+      throw e;
+    }
+  }
+
+  // ── Продажа ──
+  async function checkout(p: PayInput) {
+    if (!boot || !outletId || !settings) return;
+    const clientId = newId();
+    const payload = {
+      clientId, outletId, lines: cart.map((l) => ({ productId: l.product.id, qtyMilli: l.qtyMilli, priceKop: l.product.priceKop })),
+      discountBp: discount.kop ? 0 : discount.bp, discountKop: discount.kop, cardKop: p.cardKop, tenderedKop: p.tenderedKop, cardRrn: p.cardRrn, cardAuthCode: p.cardAuthCode,
+      customerContact: p.customerContact, electronicOnly: p.electronicOnly,
+    };
+    const total = priced.totalKop;
+    const change = Math.max(0, p.tenderedKop - (total - p.cardKop));
+    try {
+      const res = await withApproval((approval) => api<{ receipt: Receipt; task: never }>("POST", "/pos/receipts", { ...payload, approval }));
+      if (!res) return;
+      let receipt = res.receipt;
+      let fiscalError: string | null = null;
+      if (res.task) {
+        setBusy("Печать чека на кассе…");
+        fiscalError = await runAndAck(res.task, settings, "receipt", receipt.id);
+        receipt = await api<Receipt>("GET", `/pos/receipts/${receipt.id}`).catch(() => receipt);
+        setBusy(null);
+      } else if (receipt.status === "FAILED") fiscalError = receipt.fiscalError;
+      finishSale({ receipt, totalKop: total, changeKop: change, offline: false, fiscalError, emulated: receipt.fiscalMode === "emulator" });
+    } catch (e) {
+      setBusy(null);
+      if (!isNetworkError(e)) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); throw e; }
+      // Нет связи с сервером: в режиме «ККТ на этом ПК» пробиваем чек сразу, затем ставим в очередь.
+      setOnline(false);
+      let fiscal: FiscalResult | null = null;
+      let fiscalTaskId: string | null = null;
+      if (settings.mode === "browser") {
+        const lines = priced.lines.map((l) => ({ name: l.name, priceKop: l.priceKop, qtyMilli: l.qtyMilli, amountKop: l.amountKop, isWeighted: !!l.isWeighted }));
+        fiscalTaskId = newId();
+        try {
+          setBusy("Нет связи с сервером. Печать чека на кассе…");
+          fiscal = await runOnKkt({ id: fiscalTaskId, kind: "sell", operator: { name: boot.cashier.name }, receipt: { lines, totalKop: total, cashKop: total - p.cardKop, cardKop: p.cardKop, tenderedKop: p.tenderedKop, customerContact: p.customerContact, electronicOnly: p.electronicOnly } }, settings);
+        } catch (fe) {
+          setBusy(null);
+          toast.error(`Чек не пробит: ${(fe as Error).message}`);
+          throw fe;
+        }
+        setBusy(null);
+      }
+      q?.add({ clientId, payload: { ...payload, offline: true, soldAt: new Date().toISOString(), fiscal: fiscal ? { ...fiscal, info: undefined } : null, fiscalTaskId }, label: SALE_QUEUE_LABEL(total) });
+      setQueue((s) => ({ ...s, count: s.count + 1 }));
+      finishSale({ receipt: null, totalKop: total, changeKop: change, offline: true, fiscalError: null, emulated: settings.mode === "emulator" });
+    }
+  }
+
+  function finishSale(r: SaleResult) {
+    setPayOpen(false); setCartOpen(false);
+    setCart([]); setDiscount({ bp: 0, kop: 0 });
+    setResult(r);
+    const rc = r.receipt;
+    const qr = rc && rc.status === "FISCALIZED" && rc.fnNumber && rc.fiscalDocNumber && rc.fiscalSign ? receiptQrString({ at: rc.fiscalAt ?? rc.soldAt, totalKop: rc.totalKop, fnNumber: rc.fnNumber, docNumber: rc.fiscalDocNumber, sign: rc.fiscalSign }) : null;
+    post({ type: "paid", totalKop: r.totalKop, changeKop: r.changeKop, qr, emulated: r.emulated });
+    void refreshShift();
+    void loadInsights();
+    setReceiptsKey((k) => k + 1);
+  }
+
+  // ── Чеки: возврат, повтор, аннулирование ──
+  async function doRefund(r: Receipt, lines: { lineId: string; qtyMilli: number }[], reason: string) {
+    if (!settings) return false;
+    try {
+      const res = await withApproval((approval) => api<{ receipt: Receipt; task: never }>("POST", `/pos/receipts/${r.id}/refund`, { clientId: newId(), lines, approval, reason: reason || null }));
+      if (!res) return false;
+      if (res.task) {
+        setBusy("Печать чека возврата…");
+        const err = await runAndAck(res.task, settings, "receipt", res.receipt.id);
+        setBusy(null);
+        if (err) toast.error(`Возврат записан, но ККТ ответила: ${err}. Повторите пробитие в списке чеков`);
+      }
+      toast.success(`Возврат ${formatRub(res.receipt.totalKop)}${res.receipt.cashKop ? ` · выдайте наличными ${formatRub(res.receipt.cashKop)}` : ""}${res.receipt.cardKop ? ` · на карту ${formatRub(res.receipt.cardKop)}` : ""}`);
+      void refreshShift();
+      return true;
+    } catch (e) {
+      setBusy(null);
+      toast.error(e instanceof ApiError ? e.message : "Нет связи с сервером — возврат возможен только онлайн");
+      return false;
+    }
+  }
+  async function doRetry(r: Receipt) {
+    if (!settings) return;
+    try {
+      const res = await api<{ receipt: Receipt; task: never }>("POST", `/pos/receipts/${r.id}/retry`);
+      let err: string | null = res.receipt.status === "FAILED" ? res.receipt.fiscalError : null;
+      if (res.task) { setBusy("Печать чека…"); err = await runAndAck(res.task, settings, "receipt", r.id); setBusy(null); }
+      if (err) toast.error(err); else toast.success("Чек пробит");
+      void refreshShift();
+    } catch (e) { setBusy(null); toast.error(e instanceof ApiError ? e.message : "Нет связи"); }
+  }
+  async function doCancel(r: Receipt, reason: string) {
+    try {
+      const res = await withApproval((approval) => api<Receipt>("POST", `/pos/receipts/${r.id}/cancel`, { reason, approval }));
+      if (!res) return false;
+      toast.success("Чек аннулирован, продажа и списание отменены");
+      void refreshShift();
+      return true;
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); return false; }
+  }
+
+  // ── Смена ──
+  async function openShift(cash: number) {
+    if (!outletId || !settings) return;
+    try {
+      const res = await api<{ shift: Shift; task: never }>("POST", "/pos/shifts", { outletId, openingCashKop: cash });
+      if (res.task) {
+        setBusy("Открытие смены на кассе…");
+        const err = await runAndAck(res.task, settings, "shift-open", res.shift.id);
+        setBusy(null);
+        if (err) toast.error(`Смена в системе открыта, но ККТ ответила: ${err}`);
+      }
+      toast.success(`Смена №${res.shift.number} открыта`);
+      setOpenShiftOpen(false);
+      await refreshShift();
+    } catch (e) { setBusy(null); toast.error(e instanceof ApiError ? e.message : "Нет связи с сервером"); }
+  }
+  async function closeShift(counted: number | null) {
+    const sh = boot?.shift;
+    if (!sh || !settings) return;
+    try {
+      const res = await api<{ shift: Shift; task: never }>("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: counted });
+      if (res.task) {
+        setBusy("Печать Z-отчёта…");
+        const err = await runAndAck(res.task, settings, "shift-close", res.shift.id);
+        setBusy(null);
+        if (err) toast.error(`Смена закрыта в системе, но ККТ ответила: ${err}. Закройте смену на кассе вручную`);
+      }
+      const z = res.shift.zReport;
+      toast.success(`Смена №${sh.number} закрыта. Выручка ${formatRub(z?.netKop ?? 0)}${z?.diffKop ? `, расхождение ${formatRub(z.diffKop, { sign: true })}` : ""}`);
+      setCloseOpen(false);
+      await refreshShift();
+    } catch (e) { setBusy(null); toast.error(e instanceof ApiError ? e.message : "Нет связи с сервером"); }
+  }
+  async function showX() {
+    const sh = boot?.shift;
+    if (!sh) return;
+    try { setXShift(await api<Shift>("GET", `/pos/shifts/${sh.id}`)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); }
+  }
+  async function printX() {
+    if (!xShift || !settings) return;
+    setXPrinting(true);
+    try {
+      const res = await api<{ task: never; fiscalError: string | null }>("POST", `/pos/shifts/${xShift.id}/x`);
+      const err = res.task ? await runAndAck(res.task, settings, null, null) : res.fiscalError;
+      if (err) toast.error(err); else toast.success(emulated ? "X-отчёт сформирован (эмулятор)" : "X-отчёт напечатан");
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); } finally { setXPrinting(false); }
+  }
+  async function doCashOp(kop: number, reason: string) {
+    const sh = boot?.shift;
+    if (!sh || !cashOp || !settings) return;
+    try {
+      const res = await api<{ op: { id: string }; task: never }>("POST", `/pos/shifts/${sh.id}/cash`, { type: cashOp, amountKop: kop, reason: reason || null });
+      if (res.task) { setBusy("Касса…"); const err = await runAndAck(res.task, settings, "cash", res.op.id); setBusy(null); if (err) toast.error(err); }
+      toast.success(`${cashOp === "CASH_IN" ? "Внесение" : "Изъятие"} ${formatRub(kop)}`);
+      setCashOp(null);
+      await refreshShift();
+    } catch (e) { setBusy(null); toast.error(e instanceof ApiError ? e.message : "Нет связи"); }
+  }
+
+  // ── Кассиры ──
+  async function cashierLogin(userId: string, pin: string) {
+    if (!outletId) return;
+    try {
+      await api("POST", "/pos/cashier", { outletId, userId, pin });
+      setLocked(false);
+      await load(outletId);
+      toast.success("Кассир сменён");
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); }
+  }
+  async function openPin() {
+    setPinCandidates(null);
+    if (boot?.sessionUser.canManageUsers) setPinCandidates(await api<{ id: string; name: string; hasPin: boolean }[]>("GET", "/pos/pin-candidates").catch(() => null));
+    setPinOpen(true);
+  }
+
+  if (bootError) return <div className="flex h-dvh items-center justify-center p-6 text-center text-sm text-muted-foreground"><div><p>{bootError}</p><Button className="mt-3" variant="outline" onClick={() => load()}><RefreshCw /> Повторить</Button></div></div>;
+  if (!boot) return <div className="flex h-dvh items-center justify-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
+
+  const shift = boot.shift;
+  const canSell = !!shift && !shift.expired;
+  const qtyLine = cart.find((l) => l.key === qtyKey) ?? null;
+
+  const cartPanel = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {cart.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
+            <ShoppingBasket className="size-8 opacity-50" />
+            <p>Чек пуст. Нажмите на товар или отсканируйте штрихкод.</p>
+          </div>
+        ) : priced.lines.map((l, i) => {
+          const c = cart[i];
+          return (
+            <div key={c.key} className="flex items-center gap-2 border-b px-3 py-2.5">
+              <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setQtyKey(c.key)}>
+                <div className="truncate text-sm font-medium">{l.name}</div>
+                <div className="text-xs text-muted-foreground">{formatRub(l.priceKop)}{c.product.isWeighted ? " / кг" : ""}{l.discountKop ? ` · скидка ${formatRub(l.discountKop)}` : ""}</div>
+              </button>
+              {c.product.isWeighted ? (
+                <button type="button" className="num rounded-lg border px-2 py-1 text-sm" onClick={() => setWeightFor({ product: c.product, key: c.key, grams: c.qtyMilli })}>{qtyLabel(c.qtyMilli, true)}</button>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <Button size="icon" variant="outline" className="size-9 rounded-lg" aria-label="Меньше" onClick={() => setCart((cs) => cs.flatMap((x) => (x.key !== c.key ? [x] : x.qtyMilli > 1000 ? [{ ...x, qtyMilli: x.qtyMilli - 1000 }] : [])))}><Minus /></Button>
+                  <span className="num w-7 text-center text-sm font-medium">{c.qtyMilli / 1000}</span>
+                  <Button size="icon" variant="outline" className="size-9 rounded-lg" aria-label="Больше" onClick={() => setCart((cs) => cs.map((x) => (x.key === c.key ? { ...x, qtyMilli: x.qtyMilli + 1000 } : x)))}><Plus /></Button>
+                </div>
+              )}
+              <div className="num w-20 shrink-0 text-right text-sm font-semibold">{formatRub(l.amountKop)}</div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="border-t p-3">
+        <div className="mb-2 flex items-center justify-between text-sm text-muted-foreground">
+          <span>Позиций: {cart.length}</span>
+          <div className="flex gap-1">
+            <Button size="sm" variant="ghost" disabled={!cart.length} onClick={() => setDiscountOpen(true)}><Percent /> {priced.discountKop ? `−${formatRub(priced.discountKop)}` : "Скидка"}</Button>
+            <Button size="sm" variant="ghost" disabled={!cart.length} onClick={() => { setCart([]); setDiscount({ bp: 0, kop: 0 }); }}><Trash2 /> Очистить</Button>
+          </div>
+        </div>
+        <div className="mb-3 flex items-end justify-between">
+          <span className="text-sm text-muted-foreground">Итого</span>
+          <span className="num text-3xl font-semibold tracking-tight">{formatRub(priced.totalKop)}</span>
+        </div>
+        {canSell ? (
+          <Button className="h-14 w-full rounded-xl bg-olive text-lg text-olive-foreground hover:bg-olive/90" disabled={!cart.length} onClick={() => setPayOpen(true)}>
+            <Banknote className="size-5" /> Оплата
+          </Button>
+        ) : shift?.expired ? (
+          <Button className="h-14 w-full rounded-xl text-base" variant="destructive" onClick={() => setCloseOpen(true)}>Смена дольше 24 ч — закрыть смену</Button>
+        ) : (
+          <Button className="h-14 w-full rounded-xl text-base" onClick={() => setOpenShiftOpen(true)}>Открыть смену</Button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-background">
+      {/* Верхняя панель */}
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-2 sm:px-3">
+        <Link href="/" className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block" title="Вернуться в ХЛЕБНО OS">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></Link>
+        {boot.outlets.length > 1 ? (
+          <select className="h-9 max-w-[9rem] shrink rounded-lg border bg-background px-2 text-sm sm:max-w-[14rem]" value={outletId ?? ""} onChange={(e) => { setCart([]); void load(e.target.value); }} aria-label="Точка">
+            {boot.outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        ) : <span className="truncate text-sm text-muted-foreground">{outletName}</span>}
+        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          {shift ? <Pill tone={shift.expired ? "danger" : "olive"}>Смена №{shift.number}</Pill> : <Pill tone="warning">Смена закрыта</Pill>}
+          {emulated ? <Pill tone="info"><Cpu className="size-3" />Эмулятор ККТ</Pill> : <Pill tone="dark"><Cpu className="size-3" />АТОЛ</Pill>}
+          {!online && <Pill tone="danger"><CloudOff className="size-3" />Офлайн</Pill>}
+          {queue.count > 0 && <button type="button" onClick={() => void syncQueue()}><Pill tone={queue.rejected ? "danger" : "warning"}><RefreshCw className="size-3" />Очередь: {queue.count}</Pill></button>}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Button variant="ghost" className="h-9 gap-1.5 px-2" onClick={() => setLocked(true)} title="Сменить кассира">
+            <UserRound /><span className="hidden max-w-[8rem] truncate md:inline">{boot.cashier.name}</span>
+          </Button>
+          <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)}><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="outline" className="h-9 px-2.5" aria-label="Меню кассы"><Menu /><ChevronDown className="hidden sm:block" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuLabel>Смена</DropdownMenuLabel>
+              {shift ? (
+                <>
+                  <DropdownMenuItem onSelect={() => void showX()}>X-отчёт</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setCashOp("CASH_IN")}>Внесение наличных</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setCashOp("CASH_OUT")}>Изъятие наличных</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setCloseOpen(true)}>Закрыть смену (Z-отчёт)</DropdownMenuItem>
+                </>
+              ) : <DropdownMenuItem onSelect={() => setOpenShiftOpen(true)}>Открыть смену</DropdownMenuItem>}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setLocked(true)}><Lock /> Сменить кассира</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void openPin()}><KeyRound /> PIN для кассы</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => window.open("/pos/display", "hos-pos-display", "popup,width=1024,height=768")}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { void load(outletId); void syncQueue(); }}><RefreshCw /> Обновить каталог</DropdownMenuItem>
+              {boot.sessionUser.canSettings && <DropdownMenuItem asChild><Link href="/integrations#atol"><Settings2 /> Настройки ККТ</Link></DropdownMenuItem>}
+              <DropdownMenuSeparator />
+              {boot.cashier.id !== boot.sessionUser.id && <DropdownMenuItem onSelect={async () => { await api("DELETE", "/pos/cashier"); await load(outletId); }}><LogOut /> Выйти кассиру ({boot.cashier.name})</DropdownMenuItem>}
+              <DropdownMenuItem asChild><Link href="/"><LayoutDashboard /> В ХЛЕБНО OS</Link></DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      {boot.demo && <div className="shrink-0 border-b bg-muted/60 px-3 py-1.5 text-center text-xs text-muted-foreground">Демо: касса работает на эмуляторе, чеки не фискальные. PIN для входа: продавец Анна Смирнова — 2468, управляющая Марина Орлова — 1357.</div>}
+
+      <main className="flex min-h-0 flex-1">
+        {/* Каталог */}
+        <section className="flex min-w-0 flex-1 flex-col">
+          <SmartPanel insights={insights} products={boot.catalog.products} groups={boot.catalog.groups} cartIds={cart.map((l) => l.product.id)} shift={shift} onAdd={(p) => addProduct(p)} />
+          <div className="flex shrink-0 flex-col gap-2 border-b p-2 sm:p-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Поиск по названию, артикулу или штрихкоду  ( / )"
+                className="h-11 rounded-xl pr-10 pl-9 text-base"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const v = search.trim();
+                    if (/^\d{6,14}$/.test(v)) { handleScan(v); setSearch(""); }
+                    else if (visible.length === 1) { addProduct(visible[0]); setSearch(""); }
+                  }
+                  if (e.key === "Escape") setSearch("");
+                }}
+              />
+              {search ? <button type="button" className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground" onClick={() => setSearch("")} aria-label="Очистить поиск"><X className="size-4" /></button>
+                : <ScanBarcode className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />}
+            </div>
+            <div className="-mx-2 flex gap-1.5 overflow-x-auto px-2 pb-0.5 sm:-mx-3 sm:px-3">
+              <GroupChip active={!group && !search} onClick={() => { setGroup(null); setSearch(""); }} label="Все" />
+              {boot.catalog.groups.map((g, i) => <GroupChip key={g.id} active={group === g.id && !search} color={posColor(null, i)} onClick={() => { setGroup(g.id); setSearch(""); }} label={g.name} />)}
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-2 pb-24 sm:p-3 md:pb-3">
+            {visible.length === 0 ? (
+              <p className="p-8 text-center text-sm text-muted-foreground">{boot.catalog.products.length ? "Ничего не найдено." : "В ассортименте нет активных товаров с ценой. Добавьте их в разделе «Ассортимент»."}</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+                {visible.map((p) => <Tile key={p.id} p={p} color={posColor(p.color, groupIndex.get(p.groupId ?? "") ?? 0)} inCart={cart.filter((l) => l.product.id === p.id).reduce((a, l) => a + (p.isWeighted ? 1 : l.qtyMilli / 1000), 0)} onClick={() => addProduct(p)} />)}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Чек (планшет и ПК) */}
+        <aside className="hidden w-[340px] shrink-0 flex-col border-l bg-card md:flex lg:w-[400px]">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b px-3 text-sm font-semibold">Чек {shift && <span className="text-xs font-normal text-muted-foreground">{shift.totals.salesCount} чек. за смену · {formatRub(shift.totals.netKop)}</span>}</div>
+          {cartPanel}
+        </aside>
+      </main>
+
+      {/* Телефон: нижняя панель с суммой */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-card p-2 md:hidden">
+        <Button className="h-14 w-full justify-between rounded-xl px-4 text-base" onClick={() => setCartOpen(true)} variant={cart.length ? "default" : "outline"}>
+          <span className="flex items-center gap-2"><ShoppingBasket className="size-5" /> Чек · {count % 1 ? count.toFixed(0) : count} поз.</span>
+          <span className="num text-lg font-semibold">{formatRub(priced.totalKop)}</span>
+        </Button>
+      </div>
+      <Sheet open={cartOpen} onOpenChange={setCartOpen}>
+        <SheetContent side="bottom" className="flex h-[88dvh] flex-col gap-0 rounded-t-2xl p-0">
+          <SheetHeader className="border-b py-3"><SheetTitle>Чек</SheetTitle></SheetHeader>
+          {cartPanel}
+        </SheetContent>
+      </Sheet>
+
+      {/* Диалоги */}
+      {weightFor && (
+        <WeightDialog key={weightFor.key ?? weightFor.product.id} product={weightFor.product} initialGrams={weightFor.grams} scale={scale} onClose={() => setWeightFor(null)} onConfirm={(g) => {
+          if (weightFor.key) setCart((c) => c.map((l) => (l.key === weightFor.key ? { ...l, qtyMilli: g } : l)));
+          else addProduct(weightFor.product, g);
+          setWeightFor(null);
+        }} />
+      )}
+      <QtyDialog key={qtyKey ?? "none"} line={qtyLine} onClose={() => setQtyKey(null)} onSave={(qm) => { setCart((c) => c.map((l) => (l.key === qtyKey ? { ...l, qtyMilli: qm } : l))); setQtyKey(null); }} onRemove={() => { setCart((c) => c.filter((l) => l.key !== qtyKey)); setQtyKey(null); }} onWeight={() => { if (qtyLine) setWeightFor({ product: qtyLine.product, key: qtyLine.key, grams: qtyLine.qtyMilli }); setQtyKey(null); }} />
+      <DiscountDialog open={discountOpen} subtotalKop={priced.subtotalKop} maxPercent={boot.settings.maxDiscountPercent} onClose={() => setDiscountOpen(false)} onApply={(d) => { setDiscount(d); setDiscountOpen(false); }} />
+      <PaymentDialog open={payOpen} totalKop={priced.totalKop} terminal={terminal} onClose={() => setPayOpen(false)} onPay={checkout} />
+      <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
+      <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />
+      {closeOpen && shift && <CloseShiftDialog shift={shift} onClose={() => setCloseOpen(false)} onConfirm={closeShift} />}
+      <MoneyDialog open={openShiftOpen} allowZero title="Открыть смену" description="Сколько наличных в денежном ящике на начало смены (размен)." submitLabel="Открыть смену" quick={[0, 200000, 300000, 500000]} onClose={() => setOpenShiftOpen(false)} onSubmit={(k) => openShift(k)} />
+      <MoneyDialog open={!!cashOp} withReason title={cashOp === "CASH_IN" ? "Внесение наличных" : "Изъятие наличных"} description={shift ? `Сейчас в кассе должно быть ${formatRub(shift.totals.expectedCashKop)}` : undefined} submitLabel={cashOp === "CASH_IN" ? "Внести" : "Изъять"} onClose={() => setCashOp(null)} onSubmit={doCashOp} />
+      <SetPinDialog open={pinOpen} candidates={pinCandidates} onClose={() => setPinOpen(false)} onSave={async (pin, userId) => {
+        try { await api("POST", "/pos/pin", { pin, userId }); toast.success("PIN сохранён"); setPinOpen(false); void load(outletId); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
+      }} />
+      <ApprovalDialog open={!!approval} reason={approval?.reason ?? ""} approvers={boot.cashiers.filter((c) => c.canApprove)} onClose={() => { approval?.resolve(null); setApproval(null); }} onApprove={async (a) => { approval?.resolve(a); }} />
+      {locked && <LockScreen cashiers={boot.cashiers} outlet={outletName} onLogin={cashierLogin} onCancel={() => setLocked(false)} />}
+
+      <Dialog open={!!result} onOpenChange={(o) => !o && setResult(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{result?.fiscalError ? "Чек записан, но не пробит" : result?.offline ? "Чек сохранён без связи" : "Чек пробит"}</DialogTitle>
+            <DialogDescription>
+              {result?.receipt ? <>Чек №{shift?.number}-{result.receipt.number} · {formatRub(result.totalKop)}{result.receipt.fiscalDocNumber ? ` · ФД ${result.receipt.fiscalDocNumber}` : ""}</> : result && `${formatRub(result.totalKop)} · отправится на сервер автоматически, когда появится связь`}
+            </DialogDescription>
+          </DialogHeader>
+          {result && result.changeKop > 0 && (
+            <div className="rounded-xl bg-olive-soft px-4 py-3 dark:bg-olive/15">
+              <div className="text-xs text-muted-foreground">Сдача</div>
+              <div className="num text-4xl font-semibold text-olive">{formatRub(result.changeKop)}</div>
+            </div>
+          )}
+          {result?.receipt && <div className="flex flex-wrap gap-1.5"><ReceiptStatus r={result.receipt} />{result.offline && <Pill tone="warning"><Wifi className="size-3" />В очереди</Pill>}</div>}
+          {result?.fiscalError && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{result.fiscalError}. Откройте «Чеки» → этот чек → «Повторить пробитие».</p>}
+          <Button className="h-12 rounded-xl text-base" onClick={() => { setResult(null); post({ type: "idle", outlet: outletName || null }); }}>Новый чек</Button>
+        </DialogContent>
+      </Dialog>
+
+      {busy && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-background/70 backdrop-blur-sm" role="status">
+          <div className="flex items-center gap-3 rounded-2xl border bg-card px-5 py-4 text-sm shadow-lg"><Loader2 className="size-5 animate-spin" />{busy}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GroupChip({ label, active, onClick, color }: { label: string; active: boolean; onClick: () => void; color?: string }) {
+  return (
+    <button type="button" onClick={onClick} className={cn("flex h-10 shrink-0 items-center gap-2 rounded-xl border px-3.5 text-sm font-medium transition-colors", active ? "border-foreground bg-foreground text-background" : "bg-card hover:bg-muted")}>
+      {color && <span className="size-2.5 rounded-full" style={{ background: color }} aria-hidden />}{label}
+    </button>
+  );
+}
+
+function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inCart: number; onClick: () => void }) {
+  return (
+    <button
+      type="button" onClick={onClick}
+      className="group relative flex h-32 flex-col overflow-hidden rounded-xl border text-left transition-transform active:scale-[0.97] sm:h-36"
+      style={{ background: `color-mix(in oklch, ${color} 14%, var(--card))`, borderColor: `color-mix(in oklch, ${color} 35%, var(--border))` }}
+    >
+      {p.imageId ? (
+        // eslint-disable-next-line @next/next/no-img-element -- фото из вложений через защищённый API, без оптимизатора
+        <img src={`/api/v1/attachments/${p.imageId}`} alt="" className="h-16 w-full object-cover sm:h-20" loading="lazy" />
+      ) : <span className="h-1.5 w-full shrink-0" style={{ background: color }} aria-hidden />}
+      <span className="flex min-h-0 flex-1 flex-col justify-between p-2.5">
+        <span className="line-clamp-2 text-sm leading-tight font-medium">{p.name}</span>
+        <span className="flex items-end justify-between gap-1">
+          <span className="num text-base font-semibold">{formatRub(p.priceKop)}</span>
+          {p.isWeighted && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">за кг</span>}
+        </span>
+      </span>
+      {inCart > 0 && <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">{inCart}</span>}
+    </button>
+  );
+}
+

@@ -68,6 +68,8 @@ model Outlet {
   sales        Sale[]
   orders       Order[]
   employees    Employee[]
+  posShifts    PosShift[]
+  posReceipts  PosReceipt[]
 
   @@index([legalEntityId])
 }
@@ -126,6 +128,12 @@ model User {
   workTasks        WorkTask[]           @relation("WorkTaskAssignee")
   chatMemberships  ConversationMember[]
   chatMessages     Message[]            @relation("MessageAuthor")
+  /// PIN кассира (bcrypt) для быстрого входа на кассовом терминале.
+  posPinHash       String?
+  posShiftsOpened  PosShift[]           @relation("PosShiftOpenedBy")
+  posShiftsClosed  PosShift[]           @relation("PosShiftClosedBy")
+  posReceipts      PosReceipt[]         @relation("PosReceiptCashier")
+  posApprovals     PosReceipt[]         @relation("PosReceiptApprover")
 }
 
 model UserPermission {
@@ -725,6 +733,9 @@ model Product {
   isActive        Boolean          @default(true)
   showOnSite      Boolean          @default(false)
   outletIds       String[]         @default([])
+  /// Цвет плитки на кассе (ключ палитры) и порядок внутри группы.
+  posColor        String?
+  posSort         Int              @default(0)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -819,10 +830,13 @@ model StockMovement {
   productionTaskId String?
   productionTask   ProductionTask? @relation(fields: [productionTaskId], references: [id])
   stocktakeId      String?
+  posReceiptId     String?
+  posReceipt       PosReceipt?     @relation(fields: [posReceiptId], references: [id])
   createdById      String?
   createdAt        DateTime        @default(now())
 
   @@index([warehouseId, itemId])
+  @@index([posReceiptId])
   @@index([itemId, date])
 }
 
@@ -1019,6 +1033,7 @@ enum SaleSource {
   IIKO
   SABY
   SITE
+  POS
 }
 
 model Sale {
@@ -1037,7 +1052,8 @@ model Sale {
   createdById   String?
   createdAt     DateTime      @default(now())
 
-  lines SaleLine[]
+  lines      SaleLine[]
+  posReceipt PosReceipt?
 
   @@index([outletId, soldAt])
   @@index([soldAt])
@@ -1492,4 +1508,157 @@ model MessageAttachment {
   createdAt    DateTime @default(now())
 
   @@index([messageId])
+}
+
+// ───────────────────────── Касса (POS) ─────────────────────────
+
+enum PosShiftStatus {
+  OPEN
+  CLOSED
+}
+
+/// Статус фискализации документа в ККТ.
+enum FiscalStatus {
+  PENDING
+  DONE
+  FAILED
+  NOT_REQUIRED
+}
+
+model PosShift {
+  id                String         @id @default(cuid())
+  legalEntityId     String
+  outletId          String
+  outlet            Outlet         @relation(fields: [outletId], references: [id])
+  number            Int
+  status            PosShiftStatus @default(OPEN)
+  openedAt          DateTime       @default(now())
+  openedById        String
+  openedBy          User           @relation("PosShiftOpenedBy", fields: [openedById], references: [id])
+  closedAt          DateTime?
+  closedById        String?
+  closedBy          User?          @relation("PosShiftClosedBy", fields: [closedById], references: [id])
+  openingCashKop    BigInt         @default(0)
+  countedCashKop    BigInt?
+  /// Итоги Z-отчёта, зафиксированные при закрытии.
+  zReport           Json?
+  fiscalShiftNumber Int?
+  openFiscalStatus  FiscalStatus   @default(PENDING)
+  closeFiscalStatus FiscalStatus?
+  fiscalError       String?
+  createdAt         DateTime       @default(now())
+
+  receipts PosReceipt[]
+  cashOps  PosCashOp[]
+
+  @@unique([outletId, number])
+  @@index([outletId, status])
+}
+
+enum PosReceiptType {
+  SALE
+  REFUND
+}
+
+enum PosReceiptStatus {
+  /// Записан, ждёт пробития в ККТ.
+  PENDING
+  /// Пробит в ККТ (или эмуляторе).
+  FISCALIZED
+  /// ККТ вернула ошибку — можно повторить или аннулировать.
+  FAILED
+  /// Аннулирован до пробития.
+  CANCELLED
+}
+
+model PosReceipt {
+  id                  String           @id @default(cuid())
+  /// Идентификатор, созданный кассой: защита от двойной записи при повторной отправке из офлайн-очереди.
+  clientId            String           @unique
+  legalEntityId       String
+  outletId            String
+  outlet              Outlet           @relation(fields: [outletId], references: [id])
+  shiftId             String
+  shift               PosShift         @relation(fields: [shiftId], references: [id])
+  number              Int
+  type                PosReceiptType   @default(SALE)
+  status              PosReceiptStatus @default(PENDING)
+  cashierId           String
+  cashier             User             @relation("PosReceiptCashier", fields: [cashierId], references: [id])
+  approvedById        String?
+  approvedBy          User?            @relation("PosReceiptApprover", fields: [approvedById], references: [id])
+  refundOfId          String?
+  refundOf            PosReceipt?      @relation("PosRefunds", fields: [refundOfId], references: [id])
+  refunds             PosReceipt[]     @relation("PosRefunds")
+  saleId              String?          @unique
+  sale                Sale?            @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  soldAt              DateTime         @default(now())
+  subtotalKop         BigInt
+  discountKop         BigInt           @default(0)
+  totalKop            BigInt
+  cashKop             BigInt           @default(0)
+  cardKop             BigInt           @default(0)
+  tenderedKop         BigInt           @default(0)
+  changeKop           BigInt           @default(0)
+  cardRrn             String?
+  cardAuthCode        String?
+  customerContact     String?
+  electronicOnly      Boolean          @default(false)
+  offline             Boolean          @default(false)
+  fiscalMode          String
+  fiscalTaskId        String?
+  fiscalDocNumber     Int?
+  fiscalSign          String?
+  fiscalReceiptNumber Int?
+  fiscalShiftNumber   Int?
+  fnNumber            String?
+  kktRegNumber        String?
+  fiscalAt            DateTime?
+  fnsUrl              String?
+  fiscalError         String?
+  cancelledAt         DateTime?
+  cancelReason        String?
+  createdAt           DateTime         @default(now())
+
+  lines     PosReceiptLine[]
+  movements StockMovement[]
+
+  @@unique([shiftId, number])
+  @@index([outletId, soldAt])
+  @@index([status])
+}
+
+model PosReceiptLine {
+  id             String     @id @default(cuid())
+  receiptId      String
+  receipt        PosReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  productId      String?
+  name           String
+  isWeighted     Boolean    @default(false)
+  unit           String     @default("шт")
+  qtyMilli       Int
+  priceKop       BigInt
+  discountKop    BigInt     @default(0)
+  amountKop      BigInt
+  /// Для строки возврата — строка исходного чека.
+  refundOfLineId String?
+  sort           Int        @default(0)
+}
+
+enum PosCashOpType {
+  CASH_IN
+  CASH_OUT
+}
+
+model PosCashOp {
+  id           String        @id @default(cuid())
+  shiftId      String
+  shift        PosShift      @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  type         PosCashOpType
+  amountKop    BigInt
+  reason       String?
+  userId       String
+  fiscalStatus FiscalStatus  @default(PENDING)
+  fiscalError  String?
+  createdAt    DateTime      @default(now())
 }

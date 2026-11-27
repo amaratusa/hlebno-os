@@ -38,6 +38,8 @@ export const productSchema = z.object({
   isActive: z.boolean().default(true),
   showOnSite: z.boolean().default(false),
   outletIds: z.array(z.string().max(40)).max(200).default([]),
+  posColor: z.enum(["wheat", "rye", "olive", "berry", "sky", "plum", "mint", "cocoa"]).nullish().or(z.literal("")).transform((v) => (v ? v : null)),
+  posSort: z.number().int().min(0).max(9999).default(0),
 });
 
 // ── Склад ──

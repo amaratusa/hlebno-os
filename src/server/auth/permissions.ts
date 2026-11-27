@@ -53,6 +53,8 @@ export const PERMISSIONS = {
   "audit.view": "Журнал действий",
   "messenger.use": "Мессенджер: личные сообщения и чаты, в которых состоит сотрудник",
   "messenger.moderate": "Мессенджер: модерация сообщений, управление группами и каналами",
+  "pos.use": "Касса: продажи, смена, внесение и изъятие",
+  "pos.approve": "Касса: подтверждение возвратов, аннулирования и больших скидок",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -86,7 +88,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
     "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "production.view",
-    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT,
+    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve",
   ],
   TECHNOLOGIST: [
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
@@ -95,7 +97,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   // Рядовые роли видят только свои задачи и меняют их статус (tasks.view). Создание и назначение — у руководительских ролей выше.
   BAKER: ["dashboard.view", "production.view", "production.edit", "tasks.view", ...CHAT],
   STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", "tasks.view", ...CHAT],
-  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", "tasks.view", ...CHAT],
+  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", "tasks.view", ...CHAT, "pos.use"],
   COURIER: ["dashboard.view", "delivery.own", "tasks.view", ...CHAT],
 };
 

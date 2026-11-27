@@ -1,6 +1,8 @@
 /* ХЛЕБНО OS service worker: кэширует только статику и офлайн-страницу.
    Данные API и HTML-страницы с финансовыми данными не кэшируются. */
-const VERSION = "hos-v1";
+const VERSION = "hos-v2";
+/* Оболочка кассы (без данных: каталог и смена грузятся через API) — чтобы касса открывалась без связи. */
+const POS_SHELL = ["/pos", "/pos/display"];
 const OFFLINE = "/offline.html";
 
 self.addEventListener("install", (e) => {
@@ -19,6 +21,15 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
+  if (req.mode === "navigate" && POS_SHELL.includes(url.pathname)) {
+    e.respondWith(
+      fetch(req).then((res) => {
+        if (res.ok && !res.redirected) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(url.pathname, copy)); }
+        return res;
+      }).catch(() => caches.match(url.pathname).then((hit) => hit || caches.match(OFFLINE))),
+    );
+    return;
+  }
   if (req.mode === "navigate") {
     e.respondWith(fetch(req).catch(() => caches.match(OFFLINE)));
     return;

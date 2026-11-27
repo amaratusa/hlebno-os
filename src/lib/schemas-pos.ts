@@ -1,0 +1,85 @@
+import { z } from "zod";
+
+const id = z.string().min(1).max(40);
+const kop = z.number().int().min(0).max(1_000_000_000_00);
+const uuid = z.string().trim().min(8).max(64).regex(/^[\w-]+$/, "Некорректный идентификатор");
+
+export const pinSchema = z.string().regex(/^\d{4,6}$/, "PIN — 4–6 цифр");
+export const approvalSchema = z.object({ userId: id, pin: pinSchema }).nullish();
+
+export const fiscalResultSchema = z.object({
+  docNumber: z.number().int().nullable(),
+  sign: z.string().max(40).nullable(),
+  receiptNumber: z.number().int().nullable(),
+  shiftNumber: z.number().int().nullable(),
+  fnNumber: z.string().max(40).nullable(),
+  regNumber: z.string().max(40).nullable(),
+  at: z.string().max(40).nullable(),
+  fnsUrl: z.string().max(200).nullable(),
+  emulated: z.boolean(),
+});
+
+export const fiscalAckSchema = z.object({
+  ok: z.boolean(),
+  result: fiscalResultSchema.nullish(),
+  error: z.string().max(500).nullish(),
+});
+
+export const posLineSchema = z.object({
+  productId: id,
+  qtyMilli: z.number().int().min(1).max(1_000_000),
+  /** Цена, которую видел кассир: сервер сверяет с карточкой товара. */
+  priceKop: kop,
+});
+
+export const posSaleSchema = z.object({
+  clientId: uuid,
+  outletId: id,
+  lines: z.array(posLineSchema).min(1, "Чек пустой").max(200),
+  discountBp: z.number().int().min(0).max(10000).default(0),
+  discountKop: kop.default(0),
+  cardKop: kop.default(0),
+  tenderedKop: kop.default(0),
+  cardRrn: z.string().trim().max(40).nullish(),
+  cardAuthCode: z.string().trim().max(20).nullish(),
+  customerContact: z.string().trim().max(120).nullish(),
+  electronicOnly: z.boolean().default(false),
+  approval: approvalSchema,
+  /** Время продажи, если чек пришёл из офлайн-очереди. */
+  soldAt: z.string().datetime({ offset: true }).nullish(),
+  offline: z.boolean().default(false),
+  /** Касса уже пробила чек на ККТ, пока не было связи с сервером. */
+  fiscal: fiscalResultSchema.nullish(),
+  fiscalTaskId: uuid.nullish(),
+});
+
+export const posRefundSchema = z.object({
+  clientId: uuid,
+  lines: z.array(z.object({ lineId: id, qtyMilli: z.number().int().min(1).max(1_000_000) })).min(1, "Выберите позиции для возврата").max(200),
+  approval: approvalSchema,
+  reason: z.string().trim().max(300).nullish(),
+});
+
+export const posCancelSchema = z.object({ reason: z.string().trim().min(3, "Укажите причину").max(300), approval: approvalSchema });
+
+export const shiftOpenSchema = z.object({ outletId: id, openingCashKop: kop.default(0) });
+export const shiftCloseSchema = z.object({ countedCashKop: kop.nullish() });
+export const cashOpSchema = z.object({ type: z.enum(["CASH_IN", "CASH_OUT"]), amountKop: z.number().int().min(1).max(1_000_000_000_00), reason: z.string().trim().max(200).nullish() });
+
+export const cashierLoginSchema = z.object({ userId: id, pin: pinSchema });
+export const setPinSchema = z.object({ pin: pinSchema, userId: id.nullish() });
+
+export const atolSettingsSchema = z.object({
+  mode: z.enum(["emulator", "browser", "server"]),
+  baseUrl: z.string().trim().url("Адрес веб-сервера АТОЛ, например http://127.0.0.1:16732").max(200).refine((u) => /^https?:\/\//.test(u), "Только http или https"),
+  taxationType: z.enum(["osn", "usnIncome", "usnIncomeOutcome", "esn", "patent"]),
+  vat: z.enum(["none", "vat0", "vat5", "vat7", "vat10", "vat20", "vat22"]),
+  ffd: z.enum(["1.05", "1.2"]),
+  operatorInn: z.string().trim().regex(/^(\d{10}|\d{12})?$/, "ИНН — 10 или 12 цифр").default(""),
+  printPaper: z.boolean().default(true),
+  maxDiscountPercent: z.number().int().min(0).max(100),
+  refundNoApprovalKop: kop.default(0),
+  timeoutMs: z.number().int().min(5000).max(180_000).default(60_000),
+  closeHour: z.number().int().min(1).max(24).default(21),
+  dailyTargetKop: kop.default(0),
+});

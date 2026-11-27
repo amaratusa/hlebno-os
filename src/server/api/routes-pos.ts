@@ -1,0 +1,56 @@
+import { z } from "zod";
+import { defineRoute as r, type RouteDef } from "./router";
+import * as P from "@/lib/schemas-pos";
+import * as pos from "../services/pos";
+import { posInsights } from "../services/pos-insights";
+import { cookieOptions, readCookie, type AuthCtx } from "../auth/context";
+import { badRequest } from "../errors";
+
+const actor = (ctx: AuthCtx, req: Request) => pos.resolveActor(ctx, readCookie(req.headers.get("cookie"), pos.POS_CASHIER_COOKIE));
+const outletParam = (q: URLSearchParams) => {
+  const id = q.get("outletId");
+  if (!id) throw badRequest("Укажите точку (outletId)");
+  return id;
+};
+
+function withCookie(data: unknown, cookie: string, maxAgeSec: number) {
+  return new Response(JSON.stringify(data), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": `${pos.POS_CASHIER_COOKIE}=${cookie}; ${cookieOptions(maxAgeSec)}` },
+  });
+}
+
+export const posRoutes: RouteDef[] = [
+  r({ method: "GET", path: "/pos/bootstrap", tag: "POS", summary: "Старт кассы: точки, смена, кассиры, каталог, режим ККТ", handler: async ({ ctx, req, query }) => pos.posBootstrap(await actor(ctx, req), query.get("outletId")) }),
+  r({ method: "GET", path: "/pos/catalog", tag: "POS", summary: "Каталог кассы по точке", handler: ({ ctx, query }) => pos.posCatalog(ctx, outletParam(query)) }),
+  r({ method: "GET", path: "/pos/insights", tag: "POS", summary: "Умная касса: выручка, план дня, подсказки по продажам", handler: ({ ctx, query }) => posInsights(ctx, outletParam(query)) }),
+  r({ method: "GET", path: "/pos/cashiers", tag: "POS", summary: "Кассиры с PIN на точке", handler: ({ ctx, query }) => pos.listCashiers(ctx, outletParam(query)) }),
+  r({
+    method: "POST", path: "/pos/cashier", tag: "POS", summary: "Вход кассира по PIN (быстрая смена кассира)", body: P.cashierLoginSchema.extend({ outletId: z.string().min(1).max(40) }),
+    handler: async ({ ctx, body }) => {
+      const res = await pos.cashierLogin(ctx, body.outletId, body.userId, body.pin);
+      return withCookie({ cashier: res.cashier }, res.cookie, 12 * 3600);
+    },
+  }),
+  r({ method: "DELETE", path: "/pos/cashier", tag: "POS", summary: "Выход кассира (вернуться к владельцу сессии)", handler: async () => withCookie({ ok: true }, "", 0) }),
+  r({ method: "POST", path: "/pos/pin", tag: "POS", summary: "Задать PIN кассы (свой или сотрудника — для users.manage)", body: P.setPinSchema, handler: ({ ctx, body }) => pos.setPin(ctx, body.pin, body.userId) }),
+  r({ method: "GET", path: "/pos/pin-candidates", tag: "POS", summary: "Сотрудники с доступом к кассе (для назначения PIN)", handler: ({ ctx }) => pos.pinCandidates(ctx) }),
+
+  r({ method: "GET", path: "/pos/shift", tag: "POS", summary: "Текущая открытая смена точки", handler: ({ ctx, query }) => pos.currentShift(ctx, outletParam(query)) }),
+  r({ method: "GET", path: "/pos/shifts", tag: "POS", summary: "Последние смены точки", handler: ({ ctx, query }) => pos.listShifts(ctx, outletParam(query)) }),
+  r({ method: "POST", path: "/pos/shifts", tag: "POS", summary: "Открыть смену", body: P.shiftOpenSchema, created: true, handler: async ({ ctx, req, body }) => pos.openShift(await actor(ctx, req), body.outletId, body.openingCashKop) }),
+  r({ method: "GET", path: "/pos/shifts/:id", tag: "POS", summary: "Итоги смены (X-отчёт без печати)", handler: ({ ctx, params }) => pos.shiftReport(ctx, params.id) }),
+  r({ method: "POST", path: "/pos/shifts/:id/x", tag: "POS", summary: "X-отчёт на ККТ", handler: async ({ ctx, req, params }) => pos.reportX(await actor(ctx, req), params.id) }),
+  r({ method: "POST", path: "/pos/shifts/:id/close", tag: "POS", summary: "Закрыть смену (Z-отчёт)", body: P.shiftCloseSchema, handler: async ({ ctx, req, params, body }) => pos.closeShift(await actor(ctx, req), params.id, body.countedCashKop) }),
+  r({ method: "POST", path: "/pos/shifts/:id/cash", tag: "POS", summary: "Внесение / изъятие наличных", body: P.cashOpSchema, created: true, handler: async ({ ctx, req, params, body }) => pos.cashOperation(await actor(ctx, req), params.id, body.type, body.amountKop, body.reason) }),
+
+  r({ method: "GET", path: "/pos/receipts", tag: "POS", summary: "Чеки кассы (по смене или точке)", handler: ({ ctx, query }) => pos.listPosReceipts(ctx, { shiftId: query.get("shiftId") ?? undefined, outletId: query.get("outletId") ?? undefined, q: query.get("q") ?? undefined }) }),
+  r({ method: "POST", path: "/pos/receipts", tag: "POS", summary: "Продажа: записать и пробить чек (идемпотентно по clientId)", body: P.posSaleSchema, created: true, handler: async ({ ctx, req, body }) => pos.createPosSale(await actor(ctx, req), body) }),
+  r({ method: "GET", path: "/pos/receipts/:id", tag: "POS", summary: "Чек кассы", handler: ({ ctx, params }) => pos.getPosReceipt(ctx, params.id) }),
+  r({ method: "POST", path: "/pos/receipts/:id/refund", tag: "POS", summary: "Возврат по чеку (нужно подтверждение управляющего)", body: P.posRefundSchema, created: true, handler: async ({ ctx, req, params, body }) => pos.refundReceipt(await actor(ctx, req), params.id, body) }),
+  r({ method: "POST", path: "/pos/receipts/:id/cancel", tag: "POS", summary: "Аннулировать непробитый чек", body: P.posCancelSchema, handler: async ({ ctx, req, params, body }) => pos.cancelReceipt(await actor(ctx, req), params.id, body) }),
+  r({ method: "POST", path: "/pos/receipts/:id/retry", tag: "POS", summary: "Повторить пробитие чека", handler: async ({ ctx, req, params }) => pos.retryFiscal(await actor(ctx, req), params.id) }),
+  r({ method: "POST", path: "/pos/fiscal/:kind/:id", tag: "POS", summary: "Результат ККТ от кассы (receipt, shift-open, shift-close, cash)", body: P.fiscalAckSchema, handler: async ({ ctx, req, params, body }) => pos.fiscalAck(await actor(ctx, req), params.kind, params.id, body) }),
+
+  r({ method: "GET", path: "/pos/settings", tag: "POS", summary: "Настройки ККТ АТОЛ", handler: ({ ctx }) => pos.getAtolSettings(ctx) }),
+  r({ method: "PATCH", path: "/pos/settings", tag: "POS", summary: "Изменить настройки ККТ АТОЛ", body: P.atolSettingsSchema, handler: ({ ctx, body }) => pos.updateAtolSettings(ctx, body) }),
+];

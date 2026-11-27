@@ -12,6 +12,8 @@ import { DataTable } from "@/components/kit/data-table";
 import { api, ApiError } from "@/lib/api-client";
 import { formatDateTime, todayMsk, addDays } from "@/lib/dates";
 import { INTEGRATION_STATUS_LABELS } from "@/lib/labels";
+import type { AtolSettings } from "@/lib/pos/fiscal";
+import { AtolCard } from "./atol-card";
 
 type Opt = { value: string; label: string };
 type St = keyof typeof INTEGRATION_STATUS_LABELS;
@@ -21,7 +23,7 @@ const TONE: Record<St, Tone> = { NOT_CONFIGURED: "neutral", UNCHECKED: "warning"
 
 interface Action { key: string; label: string; fields?: Field[]; initial?: Record<string, unknown> }
 
-export function IntegrationsView({ items, logs, accounts }: { items: Item[]; logs: Log[]; accounts: Opt[] }) {
+export function IntegrationsView({ items, logs, accounts, atol }: { items: Item[]; logs: Log[]; accounts: Opt[]; atol: AtolSettings & { demo: boolean } }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<{ title: string; text: string } | null>(null);
@@ -56,6 +58,7 @@ export function IntegrationsView({ items, logs, accounts }: { items: Item[]; log
     <>
       <PageHeader title="Интеграции" description="Статус «Подключено» появляется только после успешной проверки реальным запросом к сервису. Ключи хранятся в переменных окружения сервера (.env), не в базе и не в браузере." />
       <div className="grid gap-4 md:grid-cols-2">
+        <AtolCard initial={atol} />
         {items.map((i) => (
           <Section key={i.key} padded title={<span className="flex items-center gap-2"><Plug className="size-4 text-muted-foreground" />{i.title}</span>} actions={<Pill tone={TONE[i.status]}>{INTEGRATION_STATUS_LABELS[i.status]}</Pill>}>
             <p className="text-sm">{i.description}</p>

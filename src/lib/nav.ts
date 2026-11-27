@@ -32,6 +32,7 @@ export const MODULES: NavModule[] = [
   { slug: "warehouse", title: "Склад", href: "/warehouse", icon: "Warehouse", status: "active", permission: "warehouse.view", group: "operations", hotkey: "g w" },
   { slug: "purchasing", title: "Закупки", href: "/purchasing", icon: "ClipboardList", status: "active", permission: "purchasing.view", group: "operations" },
   { slug: "suppliers", title: "Поставщики", href: "/suppliers", icon: "Truck", status: "active", permission: "suppliers.view", group: "operations", hotkey: "g s" },
+  { slug: "pos", title: "Касса", href: "/pos", icon: "Calculator", status: "active", permission: "pos.use", group: "commerce", hotkey: "g k" },
   { slug: "sales", title: "Продажи", href: "/sales", icon: "ShoppingBag", status: "active", permission: "sales.view", group: "commerce" },
   { slug: "assortment", title: "Ассортимент", href: "/assortment", icon: "Croissant", status: "active", permission: "assortment.view", group: "commerce", hotkey: "g a" },
   { slug: "orders", title: "Заказы", href: "/orders", icon: "Receipt", status: "active", permission: "orders.view", group: "commerce" },

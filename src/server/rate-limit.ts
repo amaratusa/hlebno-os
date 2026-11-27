@@ -17,6 +17,8 @@ export const LIMITS = {
   reset: { limit: 10, windowMs: 15 * 60_000 },
   publicApi: { limit: 120, windowMs: 60_000 },
   ai: { limit: 20, windowMs: 60_000 },
+  /** Попытки PIN кассира/управляющего на одного сотрудника. */
+  pin: { limit: 8, windowMs: 5 * 60_000 },
 } satisfies Record<string, Limit>;
 
 export function rateLimitEnabled() {

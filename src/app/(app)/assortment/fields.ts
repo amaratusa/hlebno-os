@@ -1,5 +1,6 @@
 import type { Field } from "@/components/kit/entity-form";
 import { PRODUCT_UNITS } from "@/lib/labels";
+import { POS_COLORS } from "@/lib/pos/colors";
 
 type Opt = { value: string; label: string };
 
@@ -23,6 +24,8 @@ export function productFields(o: { categories: Opt[]; suppliers: Opt[]; outlets:
     { name: "allergens", label: "Аллергены", type: "text", wide: true },
     { name: "nutrition", label: "Пищевая ценность", type: "text", wide: true, placeholder: "Белки, жиры, углеводы, ккал на 100 г" },
     { name: "outletIds", label: "Продаётся в точках", type: "multiselect", options: o.outlets, wide: true, hint: "Пусто — во всех точках" },
+    { name: "posColor", label: "Цвет плитки на кассе", type: "select", options: Object.entries(POS_COLORS).map(([value, c]) => ({ value, label: c.label })), allowEmpty: true, emptyLabel: "По группе" },
+    { name: "posSort", label: "Порядок на кассе", type: "integer", hint: "Меньше — ближе к началу группы" },
     { name: "isActive", label: "Активен (в продаже)", type: "checkbox" },
     { name: "showOnSite", label: "Показывать на сайте", type: "checkbox" },
   ];

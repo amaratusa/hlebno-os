@@ -30,6 +30,8 @@ const GUEST_BLOCKED: [string, RegExp][] = [
   ["PATCH", /^\/settings\//],
   ["POST", /^\/integrations\//],
   ["POST", /^\/ai\//],
+  ["POST", /^\/pos\/pin$/],
+  ["PATCH", /^\/pos\/settings$/],
 ];
 
 export function assertGuestAllowed(ctx: AuthCtx | null, method: string, path: string) {
