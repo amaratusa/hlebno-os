@@ -305,7 +305,7 @@ export async function processPendingStats(legalEntityId: string) {
       }
     }
 
-    const tip = recapTip(evaluated, ownProfile.shifts ? ownProfile : null);
+    const tip = recapTip(evaluated, ownProfile.shifts ? ownProfile : null, { revenueKop: cur.revenueKop, normKop: norm.normKop, receipts: cur.receipts });
     const facts = { revenueKop: cur.revenueKop, normKop: norm.normKop, receipts: cur.receipts, avgCheckKop: cur.receipts ? Math.round(cur.revenueKop / cur.receipts) : 0, earnedKop: earned, goals: evaluated.map((e) => ({ title: e.title, done: e.done, rewardKop: e.rewardKop, label: e.progress.label })), bestHour: bestHourOf(cur.data), tip };
     const template = recapText(facts);
     // Модель — только для свежих настоящих смен (не для массовой демо-истории).
@@ -502,7 +502,9 @@ async function personal(ctx: AuthCtx, opts: { full: boolean }) {
   const own = d.stats.filter((x) => x.userId === userId);
   const outletId = await cashierOutlet(userId, legalEntityId, prof, own, ctx.terminal?.outletId);
   const peers = d.stats.filter((x) => x.userId !== userId && x.outletId === outletId && x.date >= addDays(today, -180));
-  const cashier = ctx.permissions.has("pos.use");
+  // Кассир по роли, а не по текущей сессии: вне кассы точки право pos.use у рядовых снимается, но «Сегодня» в кабинете нужно.
+  const roleUser = await db.user.findUnique({ where: { id: userId }, select: { permissions: true } });
+  const cashier = ctx.permissions.has("pos.use") || resolvePermissions(ctx.user.role as RoleCode, roleUser?.permissions ?? []).has("pos.use");
   const live = cashier ? (await liveDay([userId], today)).get(userId) ?? { revenueKop: 0, receipts: 0, data: emptyShiftData() } : null;
   const norm = cashier && outletId ? computeNorm({ own: own.filter((x) => x.date < today), peers, date: today, outletId, upliftBp: d.s.normUpliftBp, defaultNormKop: Number(d.s.defaultNormKop), overrideKop: prof.normOverrideKop == null ? null : Number(prof.normOverrideKop) }) : null;
   const goals = cashier && outletId ? await ensureTodayGoals(legalEntityId, userId, outletId, own, peers, d.s, prof) : [];

@@ -500,7 +500,8 @@ export interface RecapFacts {
 }
 
 /** Совет на завтра: по самой недовыполненной цели, иначе по слабому месту профиля. */
-export function recapTip(goals: { kind: GoalKind; params: GoalParams; progress: GoalProgress }[], profile: Profile | null): string {
+export function recapTip(goals: { kind: GoalKind; params: GoalParams; progress: GoalProgress }[], profile: Profile | null, shift?: { revenueKop: number; normKop: number; receipts: number }): string {
+  if (shift && shift.receipts < 10 && shift.revenueKop < shift.normKop) return "Смена была короткой — по нескольким чекам выводы делать рано. На полной смене ориентируйтесь на норму и цели коуча.";
   const missed = goals.filter((g) => !g.progress.done).sort((a, b) => a.progress.pct - b.progress.pct)[0];
   if (missed) {
     if (missed.kind === "AVG_CHECK") return `Чтобы поднять средний чек ${missed.params.window ? WINDOWS[missed.params.window].label : ""}, предлагайте к выпечке напиток или второй товар: «Возьмёте капучино к круассану?»`.replace(/\s+/g, " ");
@@ -508,6 +509,7 @@ export function recapTip(goals: { kind: GoalKind; params: GoalParams; progress: 
     if (missed.kind === "RECEIPTS") return "Больше чеков — быстрее очередь: заранее пакуйте ходовой хлеб и держите сдачу под рукой в часы пик.";
   }
   if (profile?.weaknesses.length) return `Над чем поработать: ${profile.weaknesses[0].charAt(0).toLowerCase()}${profile.weaknesses[0].slice(1)}.`;
+  if (shift && shift.revenueKop < shift.normKop) return "До нормы не хватило: в часы пик предлагайте второй товар к покупке, в тихие часы — выпечку с витрины и новинки.";
   return "Отличная смена — держите тот же темп и предлагайте покупателям новинки.";
 }
 
