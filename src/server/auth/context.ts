@@ -29,6 +29,20 @@ export interface AuthCtx {
   terminal?: { id: string; outletId: string } | null;
   /** Вход по PIN: права урезаны до кассовых, кабинет системы на кассе не открывается. */
   viaPin?: boolean;
+  /** Рядовой сотрудник с правом кассы вне кассы точки: касса ему доступна только на кассовом компьютере по PIN. */
+  posOnTerminal?: boolean;
+}
+
+/**
+ * Касса в обычном кабинете (телефон, любой браузер не-кассы) — только руководителям: владелец, директор, управляющий
+ * (`pos.approve` или `settings.manage`). Рядовые сотрудники работают в кассе только на кассовом компьютере точки по PIN.
+ */
+export function posOnlyOnTerminal(perms: Set<Permission>): boolean {
+  return perms.has("pos.use") && !perms.has("pos.approve") && !perms.has("settings.manage");
+}
+export function cabinetPermissions(perms: Set<Permission>): Set<Permission> {
+  if (posOnlyOnTerminal(perms)) perms.delete("pos.use");
+  return perms;
 }
 
 export async function resolveSession(token: string | undefined | null, ip: string | null = null): Promise<AuthCtx | null> {
@@ -55,10 +69,13 @@ export async function resolveSession(token: string | undefined | null, ip: strin
   } else {
     legalEntityIds = u.memberships.map((m) => m.legalEntityId);
   }
+  const base = resolvePermissions(role, u.permissions);
+  const posOnTerminal = !session.viaPin && posOnlyOnTerminal(base);
   return {
     sessionId: session.id,
     user: { id: u.id, email: u.email, name: u.name, role, totpEnabled: u.totpEnabled, mustChangePassword: u.mustChangePassword },
-    permissions: session.viaPin ? pinSessionPermissions(resolvePermissions(role, u.permissions)) : resolvePermissions(role, u.permissions),
+    permissions: session.viaPin ? pinSessionPermissions(base) : cabinetPermissions(base),
+    posOnTerminal,
     legalEntityIds,
     ip,
     twoFactorPending: session.twoFactorPending,

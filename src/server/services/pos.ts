@@ -190,7 +190,8 @@ export async function cashierLogin(session: AuthCtx, outletId: string, userId: s
 export async function setPin(ctx: AuthCtx, pin: string, userId?: string | null) {
   const target = userId && userId !== ctx.user.id ? userId : ctx.user.id;
   if (target !== ctx.user.id) assertPerm(ctx, "users.manage");
-  else assertPerm(ctx, "pos.use");
+  // Свой PIN задаёт и продавец из обычного кабинета (касса у него — только на кассовом компьютере точки).
+  else if (!ctx.posOnTerminal) assertPerm(ctx, "pos.use");
   if (/^(\d)\1+$/.test(pin) || "0123456789".includes(pin) || "9876543210".includes(pin)) throw badRequest("Слишком простой PIN: не используйте одинаковые цифры и цифры подряд");
   const u = await db.user.findUnique({ where: { id: target } });
   if (!u) throw notFound("Сотрудник не найден");

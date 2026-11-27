@@ -20,7 +20,7 @@ beforeAll(async () => {
 describe("экран покупателя: серверная синхронизация", () => {
   it("касса публикует чек, другой клиент без BroadcastChannel видит его сразу; ссылка работает без входа", async () => {
     const { outlet, key } = await setup();
-    const seller = await userClient("SELLER", { entities: [entityId] });
+    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId] });
     const session = await seller.c.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
     expect(session.status).toBe(200);
     expect(session.data.code).toMatch(/^[A-Z2-9]{6}$/);
@@ -82,7 +82,7 @@ describe("экран покупателя: серверная синхрониз
 
   it("опаздывающий запрос не затирает более новое состояние; вошедший видит экран без ключа терминала", async () => {
     const { outlet, key } = await setup();
-    const seller = await userClient("SELLER", { entities: [entityId] });
+    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId] });
     await seller.c.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
     const cart = { type: "cart" as const, lines: [{ name: "Багет", qty: "1 шт", amountKop: 16000 }], subtotalKop: 16000, discountKop: 0, totalKop: 16000 };
     const paid = { type: "paid" as const, totalKop: 16000, changeKop: 0, qr: null, emulated: true };

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { ownerClient, userClient, type Client } from "../support/api";
+import { ownerClient, terminalSeller, userClient, type Client } from "../support/api";
 import { db } from "@/server/db";
 import { computeBalances } from "@/server/services/ops/stock";
 import { randomUUID } from "node:crypto";
@@ -197,7 +197,8 @@ describe("выручка кассы в финансы", () => {
       outletId: outlet.id, mode: "SHIFT", cashAccountId: cashAcc.id, cardAccountId: bankAcc.id, enabled: true,
     })).status).toBe(200);
 
-    const seller = await userClient("SELLER", { entities: [entityId] });
+    // Продавец работает на кассе точки по PIN (в обычном кабинете касса ему недоступна).
+    const seller = await terminalSeller(outlet.id);
     expect((await seller.c.call("GET", "/finance/report")).status).toBe(403);
 
     const opened = await seller.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 });
@@ -218,10 +219,11 @@ describe("выручка кассы в финансы", () => {
     // Нет настроек переноса — смена всё равно закрывается.
     const outlet2 = await db.outlet.create({ data: { legalEntityId: entityId, name: `КассаБезФин-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
     const bread2 = await db.product.create({ data: { name: `БулкаБ ${tag}`, priceKop: BigInt(10_000), categoryId: cat.id, outletIds: [outlet2.id] } });
-    const opened2 = await seller.c.call("POST", "/pos/shifts", { outletId: outlet2.id, openingCashKop: 0 });
+    const seller2 = await terminalSeller(outlet2.id);
+    const opened2 = await seller2.c.call("POST", "/pos/shifts", { outletId: outlet2.id, openingCashKop: 0 });
     expect(opened2.status).toBe(201);
-    await seller.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: outlet2.id, tenderedKop: 10_000, lines: [{ productId: bread2.id, qtyMilli: 1000, priceKop: 10_000 }] });
-    const closed2 = await seller.c.call("POST", `/pos/shifts/${opened2.data.shift.id}/close`, { countedCashKop: 10_000 });
+    await seller2.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: outlet2.id, tenderedKop: 10_000, lines: [{ productId: bread2.id, qtyMilli: 1000, priceKop: 10_000 }] });
+    const closed2 = await seller2.c.call("POST", `/pos/shifts/${opened2.data.shift.id}/close`, { countedCashKop: 10_000 });
     expect(closed2.status).toBe(200);
     expect(closed2.data.shift.status).toBe("CLOSED");
     expect(closed2.data.finance?.ok).toBe(false);

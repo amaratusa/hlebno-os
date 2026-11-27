@@ -164,7 +164,7 @@ describe("касса точки: блокировка и выход", () => {
 
   it("закрытие смены не на кассе точки — без выхода", async () => {
     const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: "Точка-обычная", city: "СПб", status: "OPEN" } });
-    const seller = await userClient("SELLER", { entities: [entityId] });
+    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId] });
     const sh = await seller.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 });
     const close = await seller.c.call("POST", `/pos/shifts/${sh.data.shift.id}/close`, { countedCashKop: 0 });
     expect(close.data.loggedOut).toBe(false);
@@ -295,5 +295,29 @@ describe("касса точки: вход руководителя и отклю
       expect((await guest.c.call("PATCH", `/pos/terminals/${t.terminalId}`, { idleLockMin: 0 })).status).toBe(403);
       expect((await guest.c.call("DELETE", "/terminal")).status).toBe(200);
     } finally { delete process.env.DEMO_GUEST_EMAIL; }
+  });
+});
+
+describe("касса в обычном кабинете — только руководителям", () => {
+  it("продавец с телефона не открывает кассу и её API; на кассе точки по PIN — работает", async () => {
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: "Точка-кабинет", city: "СПб", status: "OPEN" } });
+    const seller = await userClient("SELLER", { entities: [entityId] });
+    const me = await seller.c.call("GET", "/auth/me");
+    expect(me.data.permissions).not.toContain("pos.use");
+    expect((await seller.c.call("GET", "/pos/bootstrap")).status).toBe(403);
+    expect((await seller.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 })).status).toBe(403);
+    expect((await seller.c.call("GET", `/pos/insights?outletId=${outlet.id}`)).status).toBe(403);
+    // Тот же сотрудник на кассе точки по PIN — касса доступна.
+    const t = await setupTerminal();
+    await db.user.update({ where: { id: seller.user.id }, data: { posPinHash: await hashPassword("2468") } });
+    const dev = t.device();
+    expect((await dev.call("POST", "/terminal/login", { userId: seller.user.id, pin: "2468" })).status).toBe(200);
+    expect((await dev.call("GET", "/pos/bootstrap")).status).toBe(200);
+  });
+
+  it("владелец и управляющий открывают кассу в обычном кабинете", async () => {
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    expect((await mgr.c.call("GET", "/pos/bootstrap")).status).toBe(200);
+    expect((await owner.call("GET", "/pos/bootstrap")).status).toBe(200);
   });
 });

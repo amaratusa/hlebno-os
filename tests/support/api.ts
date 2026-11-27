@@ -85,3 +85,19 @@ export async function ownerClient() {
   if (r.status !== 200) throw new Error("owner login failed: " + JSON.stringify(r.data));
   return c;
 }
+
+/** Продавец на кассе точки: браузер отмечен кассой этой точки, вход по имени и PIN (в обычном кабинете касса рядовым недоступна). */
+export async function terminalSeller(outletId: string, role: RoleCode = "SELLER") {
+  const outlet = await db.outlet.findUniqueOrThrow({ where: { id: outletId } });
+  const u = await userClient(role, { entities: [outlet.legalEntityId] });
+  await db.user.update({ where: { id: u.user.id }, data: { posPinHash: await hashPassword("4826") } });
+  const owner = await ownerClient();
+  const r = await owner.call("POST", "/pos/terminals", { outletId });
+  if (r.status !== 201) throw new Error("terminal failed " + r.status);
+  const token = owner.cookie?.split("; ").find((x) => x.startsWith("hos_terminal="))?.slice("hos_terminal=".length);
+  const c = client();
+  c.cookie = `hos_terminal=${token}`;
+  const l = await c.call("POST", "/terminal/login", { userId: u.user.id, pin: "4826" });
+  if (l.status !== 200) throw new Error("terminal login failed " + l.status);
+  return { c, user: u.user };
+}
