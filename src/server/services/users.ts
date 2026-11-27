@@ -6,6 +6,7 @@ import { isPermission, ROLE_PERMISSIONS } from "../auth/permissions";
 import type { RoleCode } from "@/lib/labels";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { serialize } from "./common";
+import { markMessengerDirty } from "./messenger";
 import type { userCreateSchema, userUpdateSchema } from "@/lib/schemas";
 import type { z } from "zod";
 
@@ -62,6 +63,7 @@ export async function createUser(ctx: AuthCtx, input: z.infer<typeof userCreateS
     select: userSelect,
   });
   await audit(ctx, "user.created", "user", user.id, { summary: `Создан пользователь ${user.email} (${user.role})`, after: user });
+  markMessengerDirty();
   return serialize(user);
 }
 
@@ -113,6 +115,7 @@ export async function updateUser(ctx: AuthCtx, id: string, input: z.infer<typeof
     before,
     after,
   });
+  markMessengerDirty();
   return serialize(after);
 }
 

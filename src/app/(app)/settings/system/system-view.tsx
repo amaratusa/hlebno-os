@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { api } from "@/lib/api-client";
 
-interface S { aiAllowExternal: boolean; notifyOrders: boolean; notifyApprovals: boolean; onboardingDismissed: boolean; displayName: string }
+interface S { aiAllowExternal: boolean; notifyOrders: boolean; notifyApprovals: boolean; notifyMessenger: boolean; onboardingDismissed: boolean; displayName: string }
 interface E { smtp: boolean; appUrl: string; rateLimit: boolean; site: boolean; ai: boolean; telegram: boolean }
 
 function Toggle({ id, label, hint, checked, disabled, onChange }: { id: string; label: string; hint: React.ReactNode; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
@@ -52,6 +52,7 @@ export function SystemView({ settings, env, canAi }: { settings: S; env: E; canA
           <p className="mb-1 text-sm">Бот (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID): {status(env.telegram)}</p>
           <Toggle id="tgo" label="Новые заказы" hint="Сообщение в чат при новом заказе с сайта." checked={settings.notifyOrders} disabled={!env.telegram} onChange={(v) => save("telegram.notifyOrders", v)} />
           <Toggle id="tga" label="Согласования" hint="Сообщение о заявках на расход и закупку, ожидающих подтверждения." checked={settings.notifyApprovals} disabled={!env.telegram} onChange={(v) => save("telegram.notifyApprovals", v)} />
+          <Toggle id="tgm" label="Объявления из мессенджера" hint="Копия сообщений канала «Объявления» в чат Telegram. Личные сообщения и чаты точек не пересылаются." checked={settings.notifyMessenger} disabled={!env.telegram} onChange={(v) => save("telegram.notifyMessenger", v)} />
         </Section>
         <Section padded title="Окружение сервера">
           <ul className="space-y-2 text-sm">

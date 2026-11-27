@@ -16,6 +16,7 @@ import { fileResponse, toPdf, toXlsx } from "../export";
 import { clientIp, cookieOptions, SESSION_COOKIE, SESSION_TTL_MS } from "../auth/context";
 import { badRequest } from "../errors";
 import { opsRoutes } from "./routes-ops";
+import { messengerRoutes } from "./routes-messenger";
 import * as recovery from "../services/recovery";
 import * as O from "@/lib/schemas-ops";
 import { hit, LIMITS } from "../rate-limit";
@@ -198,4 +199,5 @@ export const routes: RouteDef[] = [
     },
   }),
   ...opsRoutes,
+  ...messengerRoutes,
 ];

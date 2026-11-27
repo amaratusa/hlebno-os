@@ -124,6 +124,8 @@ model User {
   deliveries       Delivery[]           @relation("DeliveryCourier")
   employee         Employee?            @relation("EmployeeUser")
   workTasks        WorkTask[]           @relation("WorkTaskAssignee")
+  chatMemberships  ConversationMember[]
+  chatMessages     Message[]            @relation("MessageAuthor")
 }
 
 model UserPermission {
@@ -1402,4 +1404,92 @@ model AiQuery {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+// ───────────────────────── Мессенджер сотрудников ─────────────────────────
+
+enum ConversationKind {
+  DIRECT
+  GROUP
+  CHANNEL
+}
+
+enum ConversationMemberRole {
+  MEMBER
+  ADMIN
+}
+
+model Conversation {
+  id            String           @id @default(cuid())
+  kind          ConversationKind
+  title         String?
+  description   String?
+  /// Автоматический чат: "announcements", "outlet:<id>", "dept:<код>", "shift:<outletId>:<дата>". null — созданный вручную.
+  autoKey       String?          @unique
+  /// Личный чат: id двух пользователей через ":" по возрастанию — не даёт создать дубль.
+  directKey     String?          @unique
+  outletId      String?
+  createdById   String?
+  archivedAt    DateTime?
+  lastMessageAt DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  members  ConversationMember[]
+  messages Message[]
+
+  @@index([lastMessageAt])
+}
+
+model ConversationMember {
+  conversationId String
+  conversation   Conversation           @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           ConversationMemberRole @default(MEMBER)
+  /// Участие выдано синхронизацией (точка, отдел, смена) и снимается ею же.
+  auto           Boolean                @default(false)
+  /// Время последнего прочитанного сообщения (createdAt).
+  lastReadAt     DateTime?
+  muted          Boolean                @default(false)
+  joinedAt       DateTime               @default(now())
+
+  @@id([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  authorId       String?
+  author         User?        @relation("MessageAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  body           String
+  replyToId      String?
+  replyTo        Message?     @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies        Message[]    @relation("MessageReply")
+  editedAt       DateTime?
+  deletedAt      DateTime?
+  deletedById    String?
+  pinnedAt       DateTime?
+  pinnedById     String?
+  createdAt      DateTime     @default(now())
+
+  attachments MessageAttachment[]
+
+  @@index([conversationId, createdAt])
+}
+
+model MessageAttachment {
+  id           String   @id @default(cuid())
+  messageId    String
+  message      Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String   @unique
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  @@index([messageId])
 }

@@ -51,6 +51,8 @@ export const PERMISSIONS = {
   "users.manage": "Пользователи и роли",
   "settings.manage": "Настройки компании, точек, счетов",
   "audit.view": "Журнал действий",
+  "messenger.use": "Мессенджер: личные сообщения и чаты, в которых состоит сотрудник",
+  "messenger.moderate": "Мессенджер: модерация сообщений, управление группами и каналами",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -60,39 +62,40 @@ const FINANCE_FULL: Permission[] = ["finance.view", "finance.request", "finance.
 
 /** Базовые наборы разрешений по ролям. Индивидуальные ALLOW/DENY применяются поверх. */
 const TASKS: Permission[] = ["tasks.view", "tasks.edit"];
+const CHAT: Permission[] = ["messenger.use"];
 
 export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   OWNER: ALL_PERMISSIONS,
   CEO: ALL_PERMISSIONS.filter((p) => p !== "users.manage" && p !== "delivery.own"),
   ADMIN: [
     "dashboard.view", "users.manage", "settings.manage", "integrations.manage", "audit.view", "opening.view", "suppliers.view",
-    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS,
+    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS, ...CHAT, "messenger.moderate",
   ],
   FINANCE_MANAGER: [
     "dashboard.view", ...FINANCE_FULL, "opening.view", "opening.edit", "opening.payments.confirm",
     "investments.view", "suppliers.view", "suppliers.edit", "audit.view",
     "sales.view", "analytics.view", "purchasing.view", "purchasing.approve", "warehouse.view", "assortment.view",
-    "documents.view", "documents.edit", "staff.view", "staff.pay", "marketing.view", "ai.use", ...TASKS,
+    "documents.view", "documents.edit", "staff.view", "staff.pay", "marketing.view", "ai.use", ...TASKS, ...CHAT,
   ],
   ACCOUNTANT: [
     "dashboard.view", "finance.view", "finance.request", "finance.edit", "finance.import", "finance.export",
     "opening.view", "investments.view", "suppliers.view",
-    "sales.view", "purchasing.view", "warehouse.view", "documents.view", "documents.edit", "staff.view", "staff.pay", ...TASKS,
+    "sales.view", "purchasing.view", "warehouse.view", "documents.view", "documents.edit", "staff.view", "staff.pay", ...TASKS, ...CHAT,
   ],
   OUTLET_MANAGER: [
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
     "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "production.view",
-    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS,
+    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT,
   ],
   TECHNOLOGIST: [
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
-    "assortment.view", "assortment.edit", "warehouse.view", "purchasing.view", ...TASKS,
+    "assortment.view", "assortment.edit", "warehouse.view", "purchasing.view", ...TASKS, ...CHAT,
   ],
-  BAKER: ["dashboard.view", "production.view", "production.edit", ...TASKS],
-  STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", ...TASKS],
-  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", ...TASKS],
-  COURIER: ["dashboard.view", "delivery.own", "tasks.view"],
+  BAKER: ["dashboard.view", "production.view", "production.edit", ...TASKS, ...CHAT],
+  STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", ...TASKS, ...CHAT],
+  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", ...TASKS, ...CHAT],
+  COURIER: ["dashboard.view", "delivery.own", "tasks.view", ...CHAT],
 };
 
 /** Роли, которым показывается требование 2FA (доступ к финансам, инвестициям, пользователям). */

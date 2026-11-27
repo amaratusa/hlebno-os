@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Bell, ChevronsLeft, ChevronsRight, Keyboard, LogOut, Menu, Monitor, Moon, Search, ShieldAlert, Store, Sun, UserRound,
+  Bell, ChevronsLeft, MessagesSquare, ChevronsRight, Keyboard, LogOut, Menu, Monitor, Moon, Search, ShieldAlert, Store, Sun, UserRound,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ export interface ShellProps {
   currentOutletId: string | null;
   notices: { id: string; level: "critical" | "warning" | "info"; title: string; detail?: string; href?: string }[];
   collapsed: boolean;
+  unreadMessages: number;
   twoFactorRecommended: boolean;
   mustChangePassword: boolean;
   children: ReactNode;
@@ -39,7 +40,7 @@ function visibleModules(perms: Set<string>) {
   return MODULES.filter((m) => moduleAllowed(m, perms) || m.status === "planned");
 }
 
-function NavList({ modules, collapsed, pathname, onNavigate }: { modules: NavModule[]; collapsed: boolean; pathname: string; onNavigate?: () => void }) {
+function NavList({ modules, collapsed, pathname, onNavigate, badges = {} }: { modules: NavModule[]; collapsed: boolean; pathname: string; onNavigate?: () => void; badges?: Record<string, number> }) {
   const groups = Object.keys(GROUP_LABELS) as NavModule["group"][];
   return (
     <nav className="flex flex-col gap-4" aria-label="Основная навигация">
@@ -58,7 +59,7 @@ function NavList({ modules, collapsed, pathname, onNavigate }: { modules: NavMod
                   onClick={onNavigate}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    "group relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                     active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
                     m.status === "planned" && "text-muted-foreground",
                     collapsed && "justify-center px-0",
@@ -67,6 +68,10 @@ function NavList({ modules, collapsed, pathname, onNavigate }: { modules: NavMod
                   <ModuleIcon name={m.icon} className={cn("size-4 shrink-0", active ? "text-olive" : "opacity-80")} />
                   {!collapsed && <span className="truncate">{m.title}</span>}
                   {!collapsed && m.status === "planned" && <span className="ml-auto rounded bg-muted px-1 text-[10px] text-muted-foreground">{m.release}</span>}
+                  {!!badges[m.slug] && !collapsed && (
+                    <span className="num ml-auto rounded-full bg-olive px-1.5 text-[10.5px] leading-[17px] font-semibold text-olive-foreground" aria-label={`Непрочитано: ${badges[m.slug]}`}>{badges[m.slug] > 99 ? "99+" : badges[m.slug]}</span>
+                  )}
+                  {!!badges[m.slug] && collapsed && <span className="absolute top-1 right-1.5 size-2 rounded-full bg-olive" aria-label={`Непрочитано: ${badges[m.slug]}`} />}
                 </Link>
               );
               return collapsed ? (
@@ -106,6 +111,7 @@ const HOTKEYS: [string, string][] = [
   ["g o", "Открытие бизнеса"],
   ["g f", "Финансы"],
   ["g i", "Инвестиции"],
+  ["g m", "Мессенджер"],
   ["g t", "Задачи"],
   ["g p", "Производство"],
   ["g w", "Склад"],
@@ -114,6 +120,42 @@ const HOTKEYS: [string, string][] = [
   ["g ,", "Настройки"],
   ["?", "Горячие клавиши"],
 ];
+
+/**
+ * Один SSE-поток на вкладку: счётчик непрочитанных в меню и события для страницы мессенджера
+ * (window-событие "hos:chat"). При обрыве EventSource переподключается сам, плюс опрос раз в минуту.
+ */
+function useMessengerStream(enabled: boolean, initial: number) {
+  const [unread, setUnread] = useState(initial);
+  const [prevInitial, setPrevInitial] = useState(initial);
+  if (initial !== prevInitial) {
+    setPrevInitial(initial);
+    setUnread(initial);
+  }
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const refresh = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try { setUnread((await api<{ total: number }>("GET", "/messenger/unread")).total); } catch { /* повторим */ }
+      }, 300);
+    };
+    const es = new EventSource("/api/v1/messenger/stream");
+    es.addEventListener("chat", (e) => {
+      try { window.dispatchEvent(new CustomEvent("hos:chat", { detail: JSON.parse((e as MessageEvent).data) })); } catch { /* пропуск */ }
+      refresh();
+    });
+    es.addEventListener("revoked", () => {
+      es.close();
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка после отзыва доступа
+      window.location.href = "/login";
+    });
+    const poll = setInterval(refresh, 60_000);
+    return () => { es.close(); clearInterval(poll); if (timer) clearTimeout(timer); };
+  }, [enabled]);
+  return unread;
+}
 
 export function AppShell(props: ShellProps) {
   const { user, permissions, outlets, currentOutletId, notices, children } = props;
@@ -127,6 +169,8 @@ export function AppShell(props: ShellProps) {
   const [helpOpen, setHelpOpen] = useState(false);
   const { theme, setTheme } = useTheme();
   const seq = useRef<{ key: string; t: number } | null>(null);
+  const unread = useMessengerStream(perms.has("messenger.use"), props.unreadMessages);
+  const badges = { messenger: unread };
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((c) => {
@@ -187,7 +231,7 @@ export function AppShell(props: ShellProps) {
         >
           <Brand collapsed={collapsed} />
           <div className="flex-1 overflow-y-auto px-2 py-2">
-            <NavList modules={modules} collapsed={collapsed} pathname={pathname} />
+            <NavList modules={modules} collapsed={collapsed} pathname={pathname} badges={badges} />
           </div>
           <div className="border-t p-2">
             <Button variant="ghost" size="sm" className={cn("w-full justify-start gap-2 text-muted-foreground", collapsed && "justify-center")} onClick={toggleCollapsed} aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}>
@@ -201,7 +245,7 @@ export function AppShell(props: ShellProps) {
             <SheetTitle className="sr-only">Меню</SheetTitle>
             <Brand collapsed={false} />
             <div className="overflow-y-auto px-2 pb-6">
-              <NavList modules={modules} collapsed={false} pathname={pathname} onNavigate={() => setMobileOpen(false)} />
+              <NavList modules={modules} collapsed={false} pathname={pathname} badges={badges} onNavigate={() => setMobileOpen(false)} />
             </div>
           </SheetContent>
         </Sheet>
@@ -238,6 +282,15 @@ export function AppShell(props: ShellProps) {
                   </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
+
+              {perms.has("messenger.use") && (
+                <Button variant="ghost" size="icon-sm" className="relative" asChild>
+                  <Link href="/messenger" aria-label={unread ? `Мессенджер: непрочитано ${unread}` : "Мессенджер"}>
+                    <MessagesSquare />
+                    {unread > 0 && <span className="num absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-olive px-1 text-center text-[9.5px] leading-4 font-semibold text-olive-foreground">{unread > 99 ? "99+" : unread}</span>}
+                  </Link>
+                </Button>
+              )}
 
               <Popover>
                 <PopoverTrigger asChild>

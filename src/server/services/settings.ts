@@ -9,7 +9,7 @@ export async function getSetting<T>(key: string): Promise<T | null> {
 }
 
 const OWNER_ONLY = new Set(["ai.allowExternal"]);
-const ALLOWED = new Set(["ai.allowExternal", "onboarding.dismissed", "company.displayName", "telegram.notifyOrders", "telegram.notifyApprovals"]);
+const ALLOWED = new Set(["ai.allowExternal", "onboarding.dismissed", "company.displayName", "telegram.notifyOrders", "telegram.notifyApprovals", "telegram.notifyMessenger"]);
 
 export async function setSetting(ctx: AuthCtx, key: string, value: unknown) {
   assertPerm(ctx, "settings.manage");

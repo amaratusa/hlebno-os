@@ -16,6 +16,7 @@ export default async function SystemPage() {
         aiAllowExternal: s["ai.allowExternal"] === true,
         notifyOrders: s["telegram.notifyOrders"] === true,
         notifyApprovals: s["telegram.notifyApprovals"] === true,
+        notifyMessenger: s["telegram.notifyMessenger"] === true,
         onboardingDismissed: s["onboarding.dismissed"] === true,
         displayName: typeof s["company.displayName"] === "string" ? (s["company.displayName"] as string) : "",
       }}

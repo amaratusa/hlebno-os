@@ -158,10 +158,13 @@ export async function runIntegrationAction(ctx: AuthCtx, key: string, action: st
 }
 
 /** Уведомление в Telegram без влияния на основную операцию (ошибки только журналируются). */
-export async function notify(text: string, dedupeKey?: string, topic?: "orders" | "approvals") {
+export async function notify(text: string, dedupeKey?: string, topic?: "orders" | "approvals" | "messenger") {
   if (!telegramConfigured()) return;
   try {
-    if (topic) {
+    // Объявления из мессенджера уходят в Telegram только при явно включённом переключателе.
+    if (topic === "messenger") {
+      if ((await getSetting<boolean>("telegram.notifyMessenger")) !== true) return;
+    } else if (topic) {
       const key = topic === "orders" ? "telegram.notifyOrders" : "telegram.notifyApprovals";
       if ((await getSetting<boolean>(key)) === false) return;
     }

@@ -25,6 +25,7 @@ export const MODULES: NavModule[] = [
   { slug: "opening", title: "Открытие бизнеса", href: "/opening", icon: "Store", status: "active", permission: "opening.view", group: "main", hotkey: "g o" },
   { slug: "finance", title: "Финансы", href: "/finance", icon: "Wallet", status: "active", permission: "finance.view", anyOf: ["finance.request"], group: "main", hotkey: "g f" },
   { slug: "investments", title: "Инвестиции", href: "/investments", icon: "Landmark", status: "active", permission: "investments.view", group: "main", hotkey: "g i" },
+  { slug: "messenger", title: "Мессенджер", href: "/messenger", icon: "MessagesSquare", status: "active", permission: "messenger.use", group: "main", hotkey: "g m" },
   { slug: "tasks", title: "Задачи", href: "/tasks", icon: "ListTodo", status: "active", permission: "tasks.view", group: "main", hotkey: "g t" },
   { slug: "production", title: "Производство", href: "/production", icon: "Factory", status: "active", permission: "production.view", group: "operations", hotkey: "g p" },
   { slug: "recipes", title: "Технологические карты", href: "/recipes", icon: "ScrollText", status: "active", permission: "recipes.view", group: "operations" },

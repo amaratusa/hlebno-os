@@ -6,6 +6,7 @@ import { formatRub, toKop } from "@/lib/money";
 import { todayMsk, addDays, parseDateOnly } from "@/lib/dates";
 import type { Prisma } from "@/generated/prisma/client";
 import { criticalStock } from "./ops/insights";
+import { searchForGlobal, unreadSummary } from "./messenger";
 
 export interface SearchResult { type: string; id: string; title: string; subtitle?: string; href: string }
 
@@ -61,6 +62,9 @@ export async function search(ctx: AuthCtx, q: string): Promise<SearchResult[]> {
   if (num !== null && can(ctx, "purchasing.view")) {
     const o = await db.purchaseOrder.findMany({ where: { legalEntityId: ents, number: num }, include: { supplier: { select: { name: true } } }, take: 3 });
     out.push(...o.map((x) => ({ type: "Заявка поставщику", id: x.id, title: `Заявка №${x.number}`, subtitle: x.supplier?.name, href: `/purchasing/${x.id}` })));
+  }
+  for (const m of await searchForGlobal(ctx, term)) {
+    out.push({ type: "Сообщение", id: m.id, title: m.snippet, subtitle: `${m.conversationTitle}${m.author ? ` · ${m.author}` : ""}`, href: `/messenger?c=${m.conversationId}&m=${m.id}` });
   }
   if (can(ctx, "users.manage")) {
     const u = await db.user.findMany({ where: { OR: [{ name: contains }, { email: contains }] }, take: 5 });
@@ -146,6 +150,12 @@ export async function notifications(ctx: AuthCtx): Promise<Notice[]> {
   if (can(ctx, "tasks.view")) {
     const n = await db.workTask.count({ where: { assigneeId: ctx.user.id, status: { not: "DONE" }, dueDate: { lt: todayD } } });
     if (n) out.push({ id: "my-overdue", level: "warning", title: `Ваши просроченные задачи: ${n}`, href: "/tasks" });
+  }
+  if (can(ctx, "messenger.use")) {
+    const u = await unreadSummary(ctx);
+    if (u.announcements) out.push({ id: "chat-announcements", level: "warning", title: `Новые объявления: ${u.announcements}`, detail: "Канал «Объявления» в мессенджере", href: "/messenger?c=announcements" });
+    const rest = u.total - u.announcements;
+    if (rest > 0) out.push({ id: "chat-unread", level: "info", title: `Непрочитанные сообщения: ${rest}`, detail: `Чатов с новыми сообщениями: ${u.conversations - (u.announcements ? 1 : 0)}`, href: "/messenger" });
   }
   return out;
 }
