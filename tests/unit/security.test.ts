@@ -61,5 +61,16 @@ describe("RBAC", () => {
     expect(ROLE_PERMISSIONS.BAKER).not.toContain("recipes.view");
     expect(ROLE_PERMISSIONS.COURIER).toEqual(expect.arrayContaining(["delivery.own"]));
     expect(ROLE_PERMISSIONS.COURIER).not.toContain("delivery.view");
+    for (const role of ["SELLER", "BAKER", "STOREKEEPER", "COURIER"] as const) {
+      expect(resolvePermissions(role, []).has("tasks.view"), role).toBe(true);
+      expect(resolvePermissions(role, []).has("tasks.edit"), role).toBe(false);
+    }
+    for (const role of ["OWNER", "CEO", "ADMIN", "OUTLET_MANAGER", "TECHNOLOGIST", "FINANCE_MANAGER", "ACCOUNTANT"] as const) {
+      expect(resolvePermissions(role, []).has("tasks.edit"), role).toBe(true);
+    }
+    expect(resolvePermissions("SELLER", [{ permission: "tasks.edit", effect: "ALLOW" }]).has("tasks.edit")).toBe(true);
+    const denied = resolvePermissions("OUTLET_MANAGER", [{ permission: "tasks.edit", effect: "DENY" }]);
+    expect(denied.has("tasks.edit")).toBe(false);
+    expect(denied.has("tasks.view")).toBe(true);
   });
 });

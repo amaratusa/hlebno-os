@@ -47,7 +47,7 @@ export function TasksView({ rows, users, outlets, canEdit, me }: { rows: Row[]; 
       search={(r) => `${r.title} ${r.description ?? ""} ${r.assignee?.name ?? ""}`}
       filters={[
         { key: "st", label: "Статус", options: [{ value: "open", label: "Открытые" }, ...options(WORK_TASK_STATUS_LABELS)], get: (r) => r.status, match: (r, v) => (v === "open" ? r.status !== "DONE" : r.status === v) },
-        { key: "who", label: "Ответственный", options: [{ value: me, label: "Мои" }, ...users.filter((u) => u.value !== me)], get: (r) => r.assigneeId },
+        ...(canEdit ? [{ key: "who", label: "Ответственный", options: [{ value: me, label: "Мои" }, ...users.filter((u) => u.value !== me)], get: (r: Row) => r.assigneeId }] : []),
         { key: "p", label: "Приоритет", options: options(PRIORITY_LABELS), get: (r) => r.priority },
       ]}
       initialFilters={{ st: "open" }}

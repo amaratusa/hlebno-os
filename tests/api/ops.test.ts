@@ -280,6 +280,36 @@ describe("задачи, поиск, уведомления", () => {
     expect((await c.call("PATCH", `/work-tasks/${mine.data.id}`, { title: "x" })).status).toBe(403);
   });
 
+  it("продавец не создаёт задачи, видит только свои и отмечает их готовность", async () => {
+    const { c, user } = await userClient("SELLER", { entities: [entityId] });
+    const mine = await owner.call("POST", "/work-tasks", { title: `Продавцу ${RUN}`, assigneeId: user.id });
+    const other = await owner.call("POST", "/work-tasks", { title: `Чужая продавцу ${RUN}` });
+    expect((await c.call("POST", "/work-tasks", { title: `Сам создал ${RUN}` })).status).toBe(403);
+    const list = await c.call<{ id: string }[]>("GET", "/work-tasks");
+    expect(list.status).toBe(200);
+    const ids = list.data.map((t) => t.id);
+    expect(ids).toContain(mine.data.id);
+    expect(ids).not.toContain(other.data.id);
+    expect((await c.call("GET", `/work-tasks/${other.data.id}`)).status).toBe(404);
+    const done = await c.call("POST", `/work-tasks/${mine.data.id}/status`, { status: "DONE" });
+    expect(done.status).toBe(200);
+    expect(done.data.completedAt).toBeTruthy();
+    expect((await c.call("POST", `/work-tasks/${other.data.id}/status`, { status: "DONE" })).status).toBe(403);
+    expect((await c.call("PATCH", `/work-tasks/${mine.data.id}`, { title: "x" })).status).toBe(403);
+    expect((await c.call("DELETE", `/work-tasks/${mine.data.id}`)).status).toBe(403);
+  });
+
+  it("индивидуальное разрешение tasks.edit позволяет продавцу создавать и видеть чужие задачи", async () => {
+    const { c, user } = await userClient("SELLER", { entities: [entityId] });
+    expect((await owner.call("PATCH", `/users/${user.id}`, { permissions: [{ permission: "tasks.edit", effect: "ALLOW" }] })).status).toBe(200);
+    const created = await c.call("POST", "/work-tasks", { title: `По разрешению ${RUN}` });
+    expect(created.status).toBe(201);
+    const other = await owner.call("POST", "/work-tasks", { title: `Видна с edit ${RUN}` });
+    const list = await c.call<{ id: string }[]>("GET", "/work-tasks");
+    expect(list.data.some((t) => t.id === other.data.id)).toBe(true);
+    expect((await c.call("DELETE", `/work-tasks/${created.data.id}`)).status).toBe(200);
+  });
+
   it("глобальный поиск находит операционные объекты с учётом прав; уведомления видят сроки документов", async () => {
     await owner.call("POST", "/documents", { title: `Санпаспорт ${RUN}`, type: "OTHER", validUntil: "2026-01-10" });
     const s = await owner.call("GET", `/search?q=${encodeURIComponent(`Мука ${RUN}`)}`);

@@ -43,8 +43,8 @@ export const PERMISSIONS = {
   "staff.pay": "Сотрудники: ставки и начисления",
   "documents.view": "Документы: просмотр",
   "documents.edit": "Документы: редактирование",
-  "tasks.view": "Задачи: просмотр",
-  "tasks.edit": "Задачи: создание и выполнение",
+  "tasks.view": "Задачи: просмотр и смена статуса своих",
+  "tasks.edit": "Задачи: создание, назначение и редактирование всех",
   "analytics.view": "Аналитика сети",
   "ai.use": "AI-ассистент",
   "integrations.manage": "Интеграции: настройки и синхронизация",
@@ -92,9 +92,10 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
     "assortment.view", "assortment.edit", "warehouse.view", "purchasing.view", ...TASKS, ...CHAT,
   ],
-  BAKER: ["dashboard.view", "production.view", "production.edit", ...TASKS, ...CHAT],
-  STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", ...TASKS, ...CHAT],
-  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", ...TASKS, ...CHAT],
+  // Рядовые роли видят только свои задачи и меняют их статус (tasks.view). Создание и назначение — у руководительских ролей выше.
+  BAKER: ["dashboard.view", "production.view", "production.edit", "tasks.view", ...CHAT],
+  STOREKEEPER: ["dashboard.view", "suppliers.view", "warehouse.view", "warehouse.edit", "purchasing.view", "purchasing.edit", "assortment.view", "production.view", "tasks.view", ...CHAT],
+  SELLER: ["dashboard.view", "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit", "assortment.view", "tasks.view", ...CHAT],
   COURIER: ["dashboard.view", "delivery.own", "tasks.view", ...CHAT],
 };
 
