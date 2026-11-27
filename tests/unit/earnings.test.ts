@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aggregateReceipts, batchClean, boundReward, buildProfile, capToBudget, computeNorm, deliveryOnTime, forecastMonth, generateGoals, goalProgress,
-  normBonus, recapText, stocktakeClean, weekday, type ShiftData, type ShiftStat,
+  achievableTarget, normBonus, quantile, recapText, stocktakeClean, weekday, type ShiftData, type ShiftStat,
 } from "@/lib/calc/earnings";
 import { ROLE_PERMISSIONS, pinSessionPermissions, resolvePermissions } from "@/server/auth/permissions";
 
@@ -189,5 +189,37 @@ describe("права «Мой заработок»", () => {
     const pin = pinSessionPermissions(resolvePermissions("OUTLET_MANAGER", []));
     expect(pin.has("earnings.own")).toBe(true);
     expect(pin.has("earnings.manage")).toBe(false);
+  });
+});
+
+describe("коуч: достижимость целей", () => {
+  it("цель не выше 75-го перцентиля истории, но выше обычного уровня", () => {
+    expect(quantile([1, 2, 3, 4, 5], 0.75)).toBe(4);
+    const hist = [120, 125, 130, 132, 134, 136, 136, 138, 140, 142, 150];
+    // медиана 136: +5% было бы 143, но 75-й перцентиль истории — 139 → цель 139
+    expect(achievableTarget(136, hist, 0.05, 1)).toBe(139);
+    // плоская история (p75 = база) — минимальный шаг вверх
+    expect(achievableTarget(100, [100, 100, 100], 0.1, 1)).toBe(110);
+    expect(achievableTarget(7, [5, 6, 7, 8, 8], 0.2, 1)).toBe(8);
+  });
+
+  it("цель по чекам: при среднем ~136 и типичном разбросе — не «150 чеков»", () => {
+    const counts = [128, 130, 132, 134, 135, 136, 136, 137, 138, 139, 140, 142];
+    const peers = counts.flatMap((n, i) => days("2026-10-01", 3).map((d) => ({ ...shift(`p${i}`, d, 5_000_000, { receipts: n }) })));
+    const fresh = days("2026-11-20", 3).map((d) => shift("new", d, 3_000_000, { receipts: 40 }));
+    const p = buildProfile(fresh, peers);
+    const goals = generateGoals(p, fresh, peers, { goalRewardKop: 15_000, minBonusKop: 5_000, maxBonusKop: 100_000, goalsPerShift: 3, shiftBudgetKop: null });
+    const rc = goals.find((g) => g.kind === "RECEIPTS");
+    expect(rc).toBeTruthy();
+    expect(rc!.params.target).toBeLessThanOrEqual(Math.ceil(quantile(peers.map((s) => s.receipts), 0.75)));
+    expect(rc!.params.target).toBeGreaterThan(136);
+    expect(rc!.title).toMatch(/чеков за день$/);
+  });
+
+  it("вечернее окно — до конца дня: продажа в 22:25 идёт в цель «вечером»", () => {
+    const a = aggregateReceipts([{ soldAt: new Date("2026-11-27T19:25:00Z"), totalKop: 45_000, refund: false, lines: [{ name: "Чиабатта с оливками", qtyMilli: 3000, amountKop: 45_000, category: "Хлеб" }] }]);
+    const g = goalProgress("PRODUCT_QTY", { product: "Чиабатта с оливками", window: "evening", target: 9 }, a);
+    expect(g.current).toBe(3);
+    expect(g.label).toBe("3 из 9 шт");
   });
 });

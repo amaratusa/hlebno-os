@@ -697,7 +697,7 @@ export function PosApp() {
         {/* Каталог */}
         <section className="flex min-w-0 flex-1 flex-col">
           <SmartPanel insights={insights} products={boot.catalog.products} groups={boot.catalog.groups} cartIds={cart.map((l) => l.product.id)} shift={shift} onAdd={(p) => addProduct(p)} />
-          {boot.cashierAuthenticated && <CoachStrip cashierId={boot.cashier.id} refreshKey={receiptsKey} onOpen={nav.more.some((m) => m.key === "earnings") ? () => openPanel("Мой заработок", "/earnings") : undefined} />}
+          {boot.cashierAuthenticated && <CoachStrip cashierId={boot.cashier.id} refreshKey={`${receiptsKey}:${shift?.id ?? ""}:${shift?.status ?? ""}`} onOpen={nav.more.some((m) => m.key === "earnings") ? () => openPanel("Мой заработок", "/earnings") : undefined} />}
           <div className="flex shrink-0 flex-col gap-2 border-b p-2 sm:p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />

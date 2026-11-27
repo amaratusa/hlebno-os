@@ -290,10 +290,15 @@ export async function processPendingStats(legalEntityId: string) {
     const dayData = mergeData(stats.filter((x) => x.row.userId === p.userId && x.stat.date === date).map((x) => x.stat));
     const evaluated: { kind: GoalKind; params: GoalParams; progress: ReturnType<typeof goalProgress>; title: string; rewardKop: number; done: boolean }[] = [];
     dayGoals = dayGoals.filter((g) => g.status === "ACTIVE" || g.status === "ACHIEVED" || g.status === "MISSED");
+    // Цели — на кассира и рабочий день: считаются по всем его сменам за день. Пока день идёт, невыполненная цель
+    // остаётся активной (следующая смена того же дня продолжает счёт); «не выполнена» — только когда день закончился.
+    const dayOpen = !p.demo && date >= today;
     for (const g of dayGoals) {
       const prog = goalProgress(g.kind as GoalKind, g.params as GoalParams, dayData);
       evaluated.push({ kind: g.kind as GoalKind, params: g.params as GoalParams, progress: prog, title: g.title, rewardKop: Number(g.rewardKop), done: prog.done });
-      if (g.status !== "ACTIVE") continue;
+      // Закрытая «невыполненной» цель повышается, если поздняя смена того же дня её всё-таки выполнила.
+      if (g.status === "ACHIEVED" || (g.status === "MISSED" && (p.demo || !prog.done))) continue;
+      if (!prog.done && dayOpen) continue;
       const fresh = newGoals.find((x) => x.id === g.id);
       if (fresh) { fresh.status = prog.done ? "ACHIEVED" : "MISSED"; fresh.progress = prog as never; }
       else goalUpdates.push({ id: g.id, status: prog.done ? "ACHIEVED" : "MISSED", progress: prog });
@@ -328,9 +333,20 @@ function bestHourOf(d: ShiftData): number | null {
   return e ? Number(e[0]) : null;
 }
 
-/** Цели прошлых дней, по которым не было смены, закрываются как невыполненные. */
+/**
+ * Цели прошедших дней, оставшиеся активными, закрываются как невыполненные (выполненные уже начислены при закрытии смены).
+ * Вчерашние — только если у кассира нет открытой смены, начатой вчера (смена через полночь досчитает их при закрытии).
+ */
 async function closeStaleGoals(legalEntityId: string) {
-  await db.coachGoal.updateMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: { lt: parseDateOnly(addDays(todayMsk(), -1)) } }, data: { status: "MISSED" } });
+  const today = todayMsk();
+  await db.coachGoal.updateMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: { lt: parseDateOnly(addDays(today, -1)) } }, data: { status: "MISSED" } });
+  const y = await db.coachGoal.findMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: parseDateOnly(addDays(today, -1)) }, select: { id: true, userId: true } });
+  if (!y.length) return;
+  const { from } = dayRange(addDays(today, -1));
+  const open = await db.posShift.findMany({ where: { legalEntityId, status: "OPEN", openedAt: { gte: from } }, select: { id: true } });
+  const busy = new Set(open.length ? (await db.posReceipt.findMany({ where: { shiftId: { in: open.map((o) => o.id) } }, select: { cashierId: true }, distinct: ["cashierId"] })).map((r) => r.cashierId) : []);
+  const ids = y.filter((g) => !busy.has(g.userId)).map((g) => g.id);
+  if (ids.length) await db.coachGoal.updateMany({ where: { id: { in: ids } }, data: { status: "MISSED" } });
 }
 
 /** Показатели ролей с автоматическим источником данных (пекарь, кладовщик, курьер). */
@@ -484,7 +500,10 @@ function settingsDto(s: SettingsRow) {
   return serialize({ monthlyBudgetKop: s.monthlyBudgetKop, outletBudgets: s.outletBudgets, minBonusKop: s.minBonusKop, maxBonusKop: s.maxBonusKop, normUpliftBp: s.normUpliftBp, defaultNormKop: s.defaultNormKop, goalsPerShift: s.goalsPerShift, goalRewardKop: s.goalRewardKop, autoActivateGoals: s.autoActivateGoals, coachEnabled: s.coachEnabled, metricRewards: s.metricRewards });
 }
 function goalDto(g: GoalRow & { reason?: string | null; progress?: unknown }, live?: { revenueKop: number; receipts: number; data: ShiftData } | null) {
-  const prog = g.status === "ACTIVE" || g.status === "PROPOSED" ? goalProgress(g.kind as GoalKind, g.params as GoalParams, live ?? { revenueKop: 0, receipts: 0, data: emptyShiftData() }) : (g.progress as ReturnType<typeof goalProgress> | null);
+  // Цели сегодняшнего дня всегда показывают живой счёт по всем чекам кассира за день (в том числе после закрытия смены).
+  const isToday = toDateOnly(g.date) === todayMsk();
+  const liveProg = isToday && g.status !== "DISABLED" && g.status !== "MISSED" ? goalProgress(g.kind as GoalKind, g.params as GoalParams, live ?? { revenueKop: 0, receipts: 0, data: emptyShiftData() }) : null;
+  const prog = liveProg ? (g.status === "ACHIEVED" ? { ...liveProg, done: true, pct: 100 } : liveProg) : (g.progress as ReturnType<typeof goalProgress> | null);
   return { id: g.id, kind: g.kind, title: g.title, rewardKop: Number(g.rewardKop), status: g.status, date: toDateOnly(g.date), reason: g.reason ?? null, params: g.params, progress: prog };
 }
 
@@ -560,7 +579,9 @@ export async function myEarnings(ctx: AuthCtx): Promise<MyEarnings> {
 }
 /** Компактный блок для кассы: норма, прогресс, цели смены. */
 export async function myToday(ctx: AuthCtx) {
-  if (!can(ctx, "earnings.own") || NO_EARNINGS_ROLES.includes(ctx.user.role)) return { today: null, name: ctx?.user.name ?? "" };
+  if (!can(ctx, "earnings.own") || NO_EARNINGS_ROLES.includes(ctx.user.role)) {
+    return { today: null, name: ctx?.user.name ?? "", note: `Норма и цели коуча — у сотрудников. Сейчас за кассой ${ctx?.user.name ?? "руководитель"}: эти чеки в цели продавцов не идут. Чтобы считались цели продавца — «Сменить» и его PIN.` };
+  }
   return personal(ctx, { full: false });
 }
 

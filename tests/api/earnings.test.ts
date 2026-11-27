@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { ownerClient, terminalSeller, userClient, type Client } from "../support/api";
 import { db } from "@/server/db";
+import { randomUUID } from "node:crypto";
 import { todayMsk } from "@/lib/dates";
 
 const monthOf = (d: string) => d.slice(0, 7);
@@ -99,5 +100,55 @@ describe("Мой заработок: задачи с наградой и рас�
     expect((await owner.call("POST", `/earnings/payroll/${month}/reopen`, {})).status).toBe(200);
     const after = await db.transaction.findUnique({ where: { id: ap.data.transactionId } });
     expect(after?.status).toBe("CANCELLED");
+  });
+});
+
+describe("цели коуча: живой прогресс по чекам кассира за весь день", () => {
+  it("продажа сразу двигает цель; закрытие смены не «замораживает» её — вторая смена дня продолжает счёт и выполняет цель", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `Цели-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+    const wh = await db.warehouse.create({ data: { legalEntityId: entityId, outletId: outlet.id, name: `Склад ${tag}` } });
+    void wh;
+    const bread = await db.product.create({ data: { name: `Чиабатта ${tag}`, priceKop: BigInt(15000), outletIds: [outlet.id] } });
+    const t = await terminalSeller(outlet.id);
+    const today = todayMsk();
+    const goal = await db.coachGoal.create({ data: { legalEntityId: entityId, outletId: outlet.id, userId: t.user.id, date: new Date(`${today}T00:00:00Z`), kind: "PRODUCT_QTY", title: `Продай 5 шт «${bread.name}»`, params: { product: bread.name, target: 5, window: null }, rewardKop: BigInt(15000), status: "ACTIVE" } });
+    const coachGoal = async () => (await t.c.call("GET", "/pos/coach")).data.today.goals.find((g: { id: string }) => g.id === goal.id);
+    expect((await coachGoal()).progress.current).toBe(0);
+
+    const sell = (qty: number) => t.c.call("POST", "/pos/receipts", { clientId: randomUUID(), outletId: outlet.id, tenderedKop: 100_000, lines: [{ productId: bread.id, qtyMilli: qty * 1000, priceKop: 15000 }] });
+    const sh1 = (await t.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 })).data.shift;
+    expect((await sell(3)).status).toBe(201);
+    const g1 = await coachGoal();
+    expect(g1.progress.current).toBe(3);
+    expect(g1.progress.label).toBe("3 из 5 шт");
+
+    expect((await t.c.call("POST", `/pos/shifts/${sh1.id}/close`, { countedCashKop: 45_000 })).status).toBe(200);
+    if ((await t.c.call("GET", "/pos/coach")).status !== 200) {
+      expect((await t.c.call("POST", "/terminal/login", { userId: t.user.id, pin: "4826" })).status).toBe(200);
+    }
+    const afterClose = await coachGoal();
+    expect(afterClose.status).toBe("ACTIVE");
+    expect(afterClose.progress.current).toBe(3);
+    expect((await db.coachGoal.findUniqueOrThrow({ where: { id: goal.id } })).status).toBe("ACTIVE");
+
+    const sh2 = (await t.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 })).data.shift;
+    expect((await sell(2)).status).toBe(201);
+    const g2 = await coachGoal();
+    expect(g2.progress.current).toBe(5);
+    expect(g2.progress.done).toBe(true);
+    expect((await t.c.call("POST", `/pos/shifts/${sh2.id}/close`, { countedCashKop: 30_000 })).status).toBe(200);
+    if ((await t.c.call("GET", "/pos/coach")).status !== 200) await t.c.call("POST", "/terminal/login", { userId: t.user.id, pin: "4826" });
+    await t.c.call("GET", "/pos/coach");
+    expect((await db.coachGoal.findUniqueOrThrow({ where: { id: goal.id } })).status).toBe("ACHIEVED");
+    const entry = await db.earningEntry.findUnique({ where: { key: `goal:${goal.id}` } });
+    expect(Number(entry?.amountKop)).toBe(15000);
+  });
+
+  it("если за кассой собственник, виджет не показывает чужие цели, а объясняет почему", async () => {
+    const r = await owner.call("GET", "/pos/coach");
+    expect(r.status).toBe(200);
+    expect(r.data.today).toBeNull();
+    expect(r.data.note).toMatch(/у сотрудников/);
   });
 });

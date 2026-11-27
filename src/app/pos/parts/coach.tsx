@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { GoalList, NormBar, rub0, type TodayView } from "@/components/earnings/parts";
 import { api } from "@/lib/api-client";
@@ -12,19 +12,32 @@ import { cn } from "@/lib/utils";
  */
 export function CoachStrip({ cashierId, refreshKey, onOpen }: { cashierId: string; refreshKey: unknown; onOpen?: () => void }) {
   const [today, setToday] = useState<TodayView | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   // На телефоне по умолчанию свёрнуто (одна строка), на кассе с большим экраном — развёрнуто; выбор запоминается.
   const [open, setOpen] = useState(() => {
     if (typeof window === "undefined") return true;
     const saved = window.localStorage.getItem("hos_pos_coach");
     return saved ? saved === "1" : window.innerWidth >= 640;
   });
-  const load = useCallback(() => api<{ today: TodayView | null }>("GET", "/pos/coach").then((r) => setToday(r.today)).catch(() => undefined), []);
+  const seq = useRef(0);
+  // Последний запрос побеждает: медленный старый ответ не перетирает свежий прогресс после продажи.
+  const load = useCallback(() => {
+    const n = ++seq.current;
+    return api<{ today: TodayView | null; note?: string }>("GET", "/pos/coach").then((r) => { if (n !== seq.current) return; setToday(r.today); setNote(r.today ? null : r.note ?? null); }).catch(() => undefined);
+  }, []);
   useEffect(() => {
     const first = setTimeout(() => void load(), 300);
     const t = setInterval(() => void load(), 45_000);
     return () => { clearTimeout(first); clearInterval(t); };
   }, [load, cashierId, refreshKey]);
-  if (!today) return null;
+  if (!today) {
+    if (!note) return null;
+    return (
+      <div className="flex shrink-0 items-start gap-2 border-b bg-card/60 px-2 py-1.5 text-xs text-muted-foreground sm:px-3" data-testid="pos-coach-note">
+        <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-hidden /><span>{note}</span>
+      </div>
+    );
+  }
   const doneGoals = today.goals.filter((g) => g.status === "ACHIEVED" || (g.status === "ACTIVE" && g.progress?.done)).length;
   const toggle = () => { const v = !open; setOpen(v); try { window.localStorage.setItem("hos_pos_coach", v ? "1" : "0"); } catch { /* приватный режим */ } };
   const pct = today.normKop ? Math.min(100, Math.round((today.revenueKop / today.normKop) * 100)) : 0;

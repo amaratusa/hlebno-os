@@ -5,9 +5,9 @@
 
 export type WindowKey = "morning" | "day" | "evening";
 export const WINDOWS: Record<WindowKey, { from: number; to: number; label: string; short: string }> = {
-  morning: { from: 7, to: 11, label: "утром (7–11)", short: "7–11" },
+  morning: { from: 7, to: 11, label: "утром (до 11:00)", short: "до 11" },
   day: { from: 11, to: 16, label: "днём (11–16)", short: "11–16" },
-  evening: { from: 16, to: 22, label: "вечером (16–22)", short: "16–22" },
+  evening: { from: 16, to: 24, label: "вечером (после 16:00)", short: "после 16" },
 };
 export const WINDOW_KEYS: WindowKey[] = ["morning", "day", "evening"];
 
@@ -86,6 +86,24 @@ export function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+/** Квантиль (линейная интерполяция), q от 0 до 1. */
+export function quantile(xs: number[], q: number): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const pos = (s.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+}
+/**
+ * Достижимая цель: немного выше обычного уровня (медианы/среднего), но не выше 75-го перцентиля истории —
+ * то есть результата, который уже случался хотя бы в каждой четвёртой смене. Минимум — обычный уровень + шаг.
+ */
+export function achievableTarget(base: number, history: number[], upliftPct: number, step: number): number {
+  const p75 = quantile(history, 0.75);
+  const want = base * (1 + upliftPct);
+  const capped = p75 > base ? Math.min(want, p75) : want;
+  const aboveBase = (Math.floor(base / step + 1e-9) + 1) * step; // ближайший шаг строго выше обычного уровня
+  return Math.max(aboveBase, Math.ceil(capped / step - 1e-9) * step);
 }
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 /** Понедельник = 0 … воскресенье = 6. */
@@ -376,6 +394,17 @@ function topProduct(stats: ShiftStat[], filter: (name: string, cat: string | nul
 
 const WEIGHT_RE = /весов/i;
 
+/** Средний чек в окне по каждой смене истории (смены, где в окне было хотя бы 3 чека). */
+function windowAvgChecks(stats: ShiftStat[], w: WindowKey): number[] {
+  const out: number[] = [];
+  for (const s of stats) {
+    let r = 0, n = 0;
+    for (const [h, v] of Object.entries(s.data.hours)) if (windowOf(Number(h)) === w) { r += v.r; n += v.n; }
+    if (n >= 3) out.push(r / n);
+  }
+  return out;
+}
+
 /**
  * 2–3 конкретные цели на смену в слабые места кассира. Цели достижимые: на 10–25% выше его обычного уровня.
  * Награда — фиксированная сумма в границах руководителя, общая сумма целей не превышает бюджет смены.
@@ -395,7 +424,8 @@ export function generateGoals(profile: Profile, own: ShiftStat[], peers: ShiftSt
   }).filter((x) => x.base > 0 && x.receipts >= 10);
   if (windowGaps.length) {
     const weakest = [...windowGaps].sort((a, b) => a.gap - b.gap || a.base - b.base)[0];
-    const target = Math.max(weakest.base + 1000, roundTo(weakest.base * 1.08, 1000));
+    const history = windowAvgChecks(profile.coldStart || profile.byWindow[weakest.k].receipts < 20 ? peers : recentOwn, weakest.k);
+    const target = achievableTarget(weakest.base, history, 0.06, 1000);
     drafts.push({
       kind: "AVG_CHECK", weight: weakest.gap < 0.95 ? 3 : 1.5,
       title: `Подними средний чек ${WINDOWS[weakest.k].label} до ${rub(target)}`,
@@ -416,7 +446,8 @@ export function generateGoals(profile: Profile, own: ShiftStat[], peers: ShiftSt
       if (!best || q > best.q) best = { name, w, q };
     }
     if (!best || best.q < 1) continue;
-    const target = Math.max(3, Math.ceil(best.q * 1.2));
+    const history = pool.map((x) => x.data.products[best.name]?.w[best.w] ?? 0);
+    const target = Math.max(2, achievableTarget(best.q, history, 0.2, 1));
     drafts.push({
       kind: "PRODUCT_QTY", weight: profile.coldStart ? 1 : 2.5,
       title: `Продай ${target} шт «${best.name}» ${WINDOWS[best.w].label}`,
@@ -431,13 +462,13 @@ export function generateGoals(profile: Profile, own: ShiftStat[], peers: ShiftSt
   const receiptsBase = profile.coldStart ? median(peers.map((s) => s.receipts)) : median(recentOwn.map((s) => s.receipts));
   const peerReceipts = median(peers.map((s) => s.receipts));
   if (receiptsBase > 0) {
-    const target = Math.max(Math.ceil(receiptsBase * 1.1), Math.ceil(receiptsBase) + 3);
+    const target = achievableTarget(receiptsBase, (profile.coldStart ? peers : recentOwn).map((x) => x.receipts), 0.05, 1);
     drafts.push({
       kind: "RECEIPTS", weight: !profile.coldStart && peerReceipts && receiptsBase < peerReceipts * 0.95 ? 2 : 1,
-      title: `Пробей не меньше ${target} чеков за смену`,
+      title: `Пробей не меньше ${target} ${plural(target, "чека", "чеков", "чеков")} за день`,
       params: { window: null, target },
       rewardKop: reward(0.7),
-      reason: profile.coldStart ? `На точке в среднем ${Math.round(peerReceipts)} чеков за смену` : `Обычно у вас ${Math.round(receiptsBase)} чеков за смену${peerReceipts ? `, у коллег ${Math.round(peerReceipts)}` : ""}`,
+      reason: profile.coldStart ? `На точке обычно ${Math.round(peerReceipts)} чеков за смену` : `Обычно у вас ${Math.round(receiptsBase)} чеков за смену${peerReceipts ? `, у коллег ${Math.round(peerReceipts)}` : ""}`,
     });
   }
 
@@ -479,7 +510,7 @@ export function goalProgress(kind: GoalKind, p: GoalParams, d: { revenueKop: num
     return { current, target: p.target, pct, done: enough && current >= p.target, label };
   } else if (kind === "RECEIPTS") {
     current = d.receipts;
-    label = `${current} из ${p.target} чеков`;
+    label = `${current} из ${p.target} ${plural(p.target, "чека", "чеков", "чеков")}`;
   } else if (kind === "CATEGORY_REVENUE") {
     current = d.data.categories[p.category ?? ""] ?? 0;
     label = `${rub(current)} из ${rub(p.target)}`;
