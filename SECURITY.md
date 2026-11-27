@@ -24,7 +24,7 @@
 
 - **CSRF**: для изменяющих запросов проверяется `Origin` (должен совпадать с хостом или быть в `ALLOWED_ORIGINS`) плюс `SameSite=Lax`.
 - **Валидация**: все входные данные проходят Zod-схемы; ошибки возвращаются на русском без внутренних деталей. Тело запроса ограничено 1 МБ.
-- **Заголовки**: CSP (`default-src 'self'`, `frame-ancestors 'none'`, `object-src 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, HSTS в production. Ответы API — `Cache-Control: no-store`.
+- **Заголовки**: CSP (`default-src 'self'`, `frame-ancestors 'self'` (только свои страницы — разделы во фрейме поверх кассы; `X-Frame-Options: SAMEORIGIN`), `object-src 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, HSTS в production. Ответы API — `Cache-Control: no-store`.
 - **Файлы**: белый список MIME (PDF, изображения, Office, CSV), до 15 МБ (импорт — 5 МБ), имя на диске — UUID, оригинальное имя очищается, скачивание только через API с проверкой прав на объект, `Content-Disposition: attachment`.
 - **Импорт** не исполняет формулы и макросы — читаются только значения ячеек.
 - **Service worker** не кэширует API и страницы с данными.

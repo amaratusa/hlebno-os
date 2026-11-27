@@ -1,14 +1,21 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import Link from "next/link";
 import { getServerCtx } from "@/server/auth/server-ctx";
+import { readTerminal } from "@/server/services/terminal";
+import { TERMINAL_COOKIE } from "@/lib/pos/terminal";
 import { demoLoginHint } from "@/server/demo";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Вход" };
 
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await getServerCtx();
-  if (ctx && !ctx.twoFactorPending) redirect("/");
+  if (ctx && !ctx.twoFactorPending) redirect(ctx.viaPin ? "/pos" : "/");
+  const terminal = await readTerminal((await cookies()).get(TERMINAL_COOKIE)?.value);
+  // На кассе точки обычная форма входа — только для руководителя; кассиры входят с экрана «Добро пожаловать».
+  if (terminal && (await searchParams).manager !== "1" && !ctx?.twoFactorPending) redirect("/terminal");
   const demo = demoLoginHint();
   return (
     <div className="grid min-h-dvh place-items-center bg-background px-4">
@@ -20,6 +27,13 @@ export default async function LoginPage() {
             <div className="text-xs text-muted-foreground">Система управления сетью пекарен</div>
           </div>
         </div>
+        {terminal && (
+          <div className="mb-6 rounded-lg border bg-muted/50 p-3 text-sm">
+            <div className="font-medium">Касса точки · {terminal.outletName}</div>
+            <div className="mt-1 text-muted-foreground">Вход для руководителя: управляющий, владелец или администратор входят по email и паролю.</div>
+            <Link href="/terminal" className="mt-2 inline-block font-medium underline underline-offset-2">← К выбору кассира</Link>
+          </div>
+        )}
         {demo && (
           <div className="mb-6 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
             <div className="font-medium">Демо-версия с вымышленными данными</div>

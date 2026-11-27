@@ -1,0 +1,66 @@
+import { z } from "zod";
+import { defineRoute as r, type RouteDef } from "./router";
+import * as terminal from "../services/terminal";
+import * as pos from "../services/pos";
+import { clientIp, cookieOptions, ctxFromRequest, readCookie, SESSION_COOKIE } from "../auth/context";
+import { pinSchema } from "@/lib/schemas-pos";
+import { IDLE_LOCK_OPTIONS, TERMINAL_COOKIE, TERMINAL_COOKIE_DAYS } from "@/lib/pos/terminal";
+
+const id = z.string().min(1).max(40);
+const idleMin = z.number().int().refine((v) => (IDLE_LOCK_OPTIONS as readonly number[]).includes(v), "Недопустимое время блокировки");
+const terminalToken = (req: Request) => readCookie(req.headers.get("cookie"), TERMINAL_COOKIE);
+
+/** JSON-ответ с несколькими Set-Cookie. */
+function withCookies(data: unknown, cookies: string[], status = 200) {
+  const h = new Headers({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  for (const c of cookies) h.append("Set-Cookie", c);
+  return new Response(JSON.stringify(data), { status, headers: h });
+}
+const setCookie = (name: string, value: string, maxAgeSec: number) => `${name}=${value}; ${cookieOptions(maxAgeSec)}`;
+
+export const terminalRoutes: RouteDef[] = [
+  r({
+    method: "GET", path: "/terminal", tag: "POS", summary: "Экран «Добро пожаловать» кассы точки: точка и кассиры (по cookie кассы)", auth: false,
+    handler: ({ req }) => terminal.terminalState(terminalToken(req)),
+  }),
+  r({
+    method: "POST", path: "/terminal/login", tag: "POS", summary: "Вход кассира на кассе точки по имени и PIN", auth: false, limit: "login",
+    body: z.object({ userId: id, pin: pinSchema }),
+    handler: async ({ req, body }) => {
+      const res = await terminal.pinLogin(terminalToken(req), body.userId, body.pin, {
+        ip: clientIp(req), userAgent: req.headers.get("user-agent"), previousSessionToken: readCookie(req.headers.get("cookie"), SESSION_COOKIE),
+      });
+      return withCookies({ cashier: res.cashier }, [setCookie(SESSION_COOKIE, res.token, res.ttlSec), setCookie(pos.POS_CASHIER_COOKIE, "", 0)]);
+    },
+  }),
+  r({
+    method: "POST", path: "/terminal/unlock", tag: "POS", summary: "Разблокировать кассу после простоя (PIN или пароль того же сотрудника)",
+    body: z.object({ pin: pinSchema.nullish(), password: z.string().min(1).max(200).nullish() }),
+    handler: ({ ctx, body }) => terminal.unlock(ctx, body),
+  }),
+  r({
+    method: "DELETE", path: "/terminal", tag: "POS", summary: "Выключить режим кассы в этом браузере", auth: false,
+    handler: async ({ req }) => {
+      const ctx = await ctxFromRequest(req);
+      await terminal.forgetCurrentTerminal(ctx, terminalToken(req));
+      return withCookies({ ok: true }, [setCookie(TERMINAL_COOKIE, "", 0), ...(ctx?.terminal ? [setCookie(SESSION_COOKIE, "", 0)] : [])]);
+    },
+  }),
+
+  r({ method: "GET", path: "/pos/terminals", tag: "POS", summary: "Кассовые компьютеры точек", handler: ({ ctx, req }) => terminal.listTerminals(ctx, terminalToken(req)) }),
+  r({
+    method: "POST", path: "/pos/terminals", tag: "POS", summary: "Сделать этот браузер кассой точки", created: true,
+    body: z.object({ outletId: id, name: z.string().trim().max(80).nullish(), idleLockMin: idleMin.nullish() }),
+    handler: async ({ ctx, req, body }) => {
+      const res = await terminal.registerTerminal(ctx, body, terminalToken(req));
+      return withCookies({ terminal: res.terminal }, [setCookie(TERMINAL_COOKIE, res.token, TERMINAL_COOKIE_DAYS * 86400)], 201);
+    },
+  }),
+  r({
+    method: "PATCH", path: "/pos/terminals/:id", tag: "POS", summary: "Название кассы и блокировка при простое",
+    body: z.object({ name: z.string().trim().max(80).nullish(), idleLockMin: idleMin.nullish() }),
+    handler: ({ ctx, params, body }) => terminal.updateTerminal(ctx, params.id, body),
+  }),
+  r({ method: "DELETE", path: "/pos/terminals/:id", tag: "POS", summary: "Отключить кассу (все её сессии завершаются)", handler: ({ ctx, params }) => terminal.revokeTerminal(ctx, params.id) }),
+];
+

@@ -1,7 +1,7 @@
 import { db } from "../db";
 import { forbidden, unauthorized } from "../errors";
 import { hashToken } from "./crypto";
-import { ALL_ENTITIES_ROLES, resolvePermissions, type Permission } from "./permissions";
+import { ALL_ENTITIES_ROLES, pinSessionPermissions, resolvePermissions, type Permission } from "./permissions";
 import type { RoleCode } from "@/lib/labels";
 
 export const SESSION_COOKIE = "hos_session";
@@ -25,15 +25,21 @@ export interface AuthCtx {
   legalEntityIds: string[];
   ip: string | null;
   twoFactorPending: boolean;
+  /** Сессия открыта на кассовом компьютере точки (вход по PIN или вход руководителя с экрана кассы). */
+  terminal?: { id: string; outletId: string } | null;
+  /** Вход по PIN: права урезаны до кассовых, кабинет системы на кассе не открывается. */
+  viaPin?: boolean;
 }
 
 export async function resolveSession(token: string | undefined | null, ip: string | null = null): Promise<AuthCtx | null> {
   if (!token || token.length < 20 || token.length > 200) return null;
   const session = await db.session.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { user: { include: { permissions: true, memberships: true } } },
+    include: { user: { include: { permissions: true, memberships: true } }, terminal: { select: { id: true, outletId: true, revokedAt: true } } },
   });
   if (!session || session.revokedAt) return null;
+  // Касса отключена — входы по PIN на ней больше не действуют.
+  if (session.viaPin && (!session.terminal || session.terminal.revokedAt)) return null;
   const now = Date.now();
   if (session.expiresAt.getTime() < now) return null;
   if (now - session.lastSeenAt.getTime() > SESSION_IDLE_MS) return null;
@@ -52,10 +58,12 @@ export async function resolveSession(token: string | undefined | null, ip: strin
   return {
     sessionId: session.id,
     user: { id: u.id, email: u.email, name: u.name, role, totpEnabled: u.totpEnabled, mustChangePassword: u.mustChangePassword },
-    permissions: resolvePermissions(role, u.permissions),
+    permissions: session.viaPin ? pinSessionPermissions(resolvePermissions(role, u.permissions)) : resolvePermissions(role, u.permissions),
     legalEntityIds,
     ip,
     twoFactorPending: session.twoFactorPending,
+    terminal: session.terminal && !session.terminal.revokedAt ? { id: session.terminal.id, outletId: session.terminal.outletId } : null,
+    viaPin: session.viaPin,
   };
 }
 

@@ -53,8 +53,7 @@ export function client(): Client {
         body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       });
       const res = await dispatch(req);
-      const set = res.headers.get("set-cookie");
-      if (set) c.cookie = mergeCookie(c.cookie, set);
+      for (const set of res.headers.getSetCookie()) c.cookie = mergeCookie(c.cookie, set);
       const type = res.headers.get("content-type") ?? "";
       const data = type.includes("json") ? await res.clone().json() : null;
       return { status: res.status, data, res };

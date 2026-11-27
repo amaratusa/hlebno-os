@@ -1,6 +1,6 @@
 /* ХЛЕБНО OS service worker: кэширует только статику и офлайн-страницу.
    Данные API и HTML-страницы с финансовыми данными не кэшируются. */
-const VERSION = "hos-v3";
+const VERSION = "hos-v4";
 /* Оболочка кассы (без данных: каталог и смена грузятся через API) — чтобы касса открывалась без связи. */
 const POS_SHELL = ["/pos", "/pos/display"];
 const OFFLINE = "/offline.html";
@@ -21,6 +21,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
+  // Разделы во фрейме поверх кассы грузит сам браузер: так сервер видит, что страница открыта во фрейме.
+  if (req.mode === "navigate" && req.destination !== "document") return;
   if (req.mode === "navigate" && POS_SHELL.includes(url.pathname)) {
     e.respondWith(
       fetch(req).then((res) => {

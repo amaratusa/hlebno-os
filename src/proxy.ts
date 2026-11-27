@@ -7,10 +7,11 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(req: NextRequest) {
   const hasSession = req.cookies.has("hos_session");
   const { pathname } = req.nextUrl;
-  const publicPage = ["/login", "/forgot-password", "/reset-password"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/");
+  const publicPage = ["/login", "/forgot-password", "/reset-password", "/terminal"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/");
   if (!hasSession && !publicPage) {
     const url = req.nextUrl.clone();
-    url.pathname = "/login";
+    // Кассовый компьютер точки: вместо формы входа — экран «Добро пожаловать» со списком кассиров.
+    url.pathname = req.cookies.has("hos_terminal") ? "/terminal" : "/login";
     url.search = "";
     return NextResponse.redirect(url);
   }

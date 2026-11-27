@@ -15,11 +15,14 @@ import * as misc from "../services/misc";
 import { importStatement } from "../services/import";
 import { buildExport, type ExportKind } from "../services/exports";
 import { fileResponse, toPdf, toXlsx } from "../export";
-import { clientIp, cookieOptions, SESSION_COOKIE, SESSION_TTL_MS } from "../auth/context";
+import { clientIp, cookieOptions, readCookie, SESSION_COOKIE, SESSION_TTL_MS } from "../auth/context";
+import { readTerminal } from "../services/terminal";
+import { TERMINAL_COOKIE } from "@/lib/pos/terminal";
 import { badRequest } from "../errors";
 import { opsRoutes } from "./routes-ops";
 import { messengerRoutes } from "./routes-messenger";
 import { posRoutes } from "./routes-pos";
+import { terminalRoutes } from "./routes-terminal";
 import * as recovery from "../services/recovery";
 import { hit, LIMITS } from "../rate-limit";
 
@@ -32,7 +35,8 @@ export const routes: RouteDef[] = [
     handler: async ({ req, body }) => {
       const wait = hit(`loginEmail:${body.email}`, LIMITS.loginEmail);
       if (wait !== null) throw badRequest(`Слишком много попыток входа для этого адреса. Повторите через ${Math.ceil(wait / 60)} мин`);
-      const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent") });
+      const terminal = await readTerminal(readCookie(req.headers.get("cookie"), TERMINAL_COOKIE));
+      const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent"), terminalId: terminal?.id ?? null });
       return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired }), {
         headers: { "Content-Type": "application/json", "Set-Cookie": `${SESSION_COOKIE}=${res.token}; ${cookieOptions(SESSION_TTL_MS / 1000)}` },
       });
@@ -206,4 +210,5 @@ export const routes: RouteDef[] = [
   ...opsRoutes,
   ...messengerRoutes,
   ...posRoutes,
+  ...terminalRoutes,
 ];

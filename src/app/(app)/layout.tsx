@@ -1,4 +1,5 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { AppShell } from "@/components/shell/app-shell";
 import { requireServerCtx } from "@/server/auth/server-ctx";
 import { listOutlets } from "@/server/services/org";
@@ -9,6 +10,12 @@ import { unreadSummary } from "@/server/services/messenger";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireServerCtx();
   const store = await cookies();
+  // Разделы, открытые поверх кассы (во фрейме шторки), показываются без меню и шапки системы.
+  const h = await headers();
+  const embedded = h.get("sec-fetch-dest") === "iframe";
+  // Кассир, вошедший по PIN на кассе точки, не попадает в кабинет системы напрямую — только в кассу.
+  // Переход верхнего уровня: mode=navigate (через service worker dest приходит как "empty"), но не фрейм.
+  if (ctx.viaPin && h.get("sec-fetch-mode") === "navigate" && !embedded) redirect("/pos");
   const [outlets, notices, profile, unread] = await Promise.all([listOutlets(ctx), notifications(ctx), me(ctx), unreadSummary(ctx)]);
   const current = store.get("hos_outlet")?.value || null;
   return (
@@ -22,6 +29,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       unreadMessages={unread.total}
       twoFactorRecommended={profile.twoFactorRecommended}
       mustChangePassword={ctx.user.mustChangePassword}
+      embedded={embedded}
+      pinSession={!!ctx.viaPin}
     >
       {children}
     </AppShell>

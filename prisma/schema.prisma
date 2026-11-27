@@ -72,6 +72,7 @@ model Outlet {
   posShifts           PosShift[]
   posReceipts         PosReceipt[]
   posDisplays         PosDisplay[]
+  posTerminals        PosTerminal[]
   writeOffActs        WriteOffAct[]
   posFinanceSettings  PosFinanceSettings?
 
@@ -134,11 +135,15 @@ model User {
   chatMessages     Message[]            @relation("MessageAuthor")
   /// PIN кассира (bcrypt) для быстрого входа на кассовом терминале.
   posPinHash       String?
+  /// Неудачные попытки PIN подряд и блокировка PIN (общая для всех экземпляров сервера).
+  posPinFailed      Int       @default(0)
+  posPinLockedUntil DateTime?
   posShiftsOpened  PosShift[]           @relation("PosShiftOpenedBy")
   posShiftsClosed  PosShift[]           @relation("PosShiftClosedBy")
   posReceipts      PosReceipt[]         @relation("PosReceiptCashier")
   posApprovals     PosReceipt[]         @relation("PosReceiptApprover")
   posDisplays      PosDisplay[]         @relation("PosDisplayCreatedBy")
+  posTerminals     PosTerminal[]        @relation("PosTerminalCreatedBy")
   writeOffsCreated    WriteOffAct[]        @relation("WriteOffCreatedBy")
   writeOffsPosted     WriteOffAct[]        @relation("WriteOffPostedBy")
   writeOffsCancelled  WriteOffAct[]        @relation("WriteOffCancelledBy")
@@ -175,8 +180,14 @@ model Session {
   twoFactorPending Boolean   @default(false)
   ip               String?
   userAgent        String?
+  /// Сессия открыта на кассовом компьютере точки.
+  terminalId       String?
+  terminal         PosTerminal? @relation(fields: [terminalId], references: [id], onDelete: SetNull)
+  /// Вход по PIN на кассовом компьютере: права урезаны до кассовых.
+  viaPin           Boolean   @default(false)
 
   @@index([userId])
+  @@index([terminalId])
 }
 
 model AuditLog {
@@ -1800,5 +1811,27 @@ model PosDisplay {
   updatedAt     DateTime @updatedAt
 
   @@index([outletId, updatedAt])
+  @@index([legalEntityId])
+}
+
+/// Кассовый компьютер точки: браузер, отмеченный как «Касса точки». В браузере — секрет в httpOnly-cookie, в БД — только его хэш.
+model PosTerminal {
+  id            String    @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  outlet        Outlet    @relation(fields: [outletId], references: [id])
+  name          String
+  tokenHash     String    @unique
+  /// Через сколько минут простоя касса блокируется (0 — не блокировать).
+  idleLockMin   Int       @default(5)
+  createdById   String?
+  createdBy     User?     @relation("PosTerminalCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  revokedAt     DateTime?
+
+  sessions Session[]
+
+  @@index([outletId])
   @@index([legalEntityId])
 }

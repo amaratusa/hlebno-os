@@ -31,6 +31,10 @@ export interface ShellProps {
   notices: { id: string; level: "critical" | "warning" | "info"; title: string; detail?: string; href?: string }[];
   collapsed: boolean;
   unreadMessages: number;
+  /** Раздел открыт во фрейме поверх кассы: без меню и шапки. */
+  embedded?: boolean;
+  /** Вход по PIN на кассе точки: вне шторки кассы кабинет не показывается. */
+  pinSession?: boolean;
   twoFactorRecommended: boolean;
   mustChangePassword: boolean;
   children: ReactNode;
@@ -219,6 +223,19 @@ export function AppShell(props: ShellProps) {
   }
 
   const currentOutlet = outlets.find((o) => o.id === currentOutletId);
+
+  // Страховка на клиенте: кассир по PIN, оказавшийся в кабинете не во фрейме кассы, возвращается в кассу.
+  useEffect(() => {
+    if (props.pinSession && window.self === window.top) window.location.replace("/pos");
+  }, [props.pinSession]);
+
+  if (props.embedded) {
+    return (
+      <ConfirmProvider>
+        <main className="min-h-dvh w-full min-w-0 overflow-x-clip bg-background px-3 py-4 sm:px-5">{children}</main>
+      </ConfirmProvider>
+    );
+  }
   const critical = notices.filter((n) => n.level === "critical").length;
 
   return (

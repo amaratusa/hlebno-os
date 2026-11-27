@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { audit } from "../audit";
-import { badRequest, unauthorized } from "../errors";
+import { badRequest, forbidden, unauthorized } from "../errors";
+import { canManagerLoginOnTerminal } from "./terminal";
 import { hashToken, randomToken, encrypt, decrypt } from "../auth/crypto";
 import { dummyVerify, hashPassword, passwordProblems, verifyPassword } from "../auth/password";
 import { generateTotpSecret, otpauthUri, verifyTotp } from "../auth/totp";
@@ -12,8 +13,8 @@ const MAX_FAILED = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
 
-export async function login(email: string, password: string, meta: { ip: string | null; userAgent: string | null }) {
-  const user = await db.user.findUnique({ where: { email: email.toLowerCase() } });
+export async function login(email: string, password: string, meta: { ip: string | null; userAgent: string | null; terminalId?: string | null }) {
+  const user = await db.user.findUnique({ where: { email: email.toLowerCase() }, include: { permissions: true } });
   if (!user || !user.isActive) {
     await dummyVerify(password);
     await audit(null, "auth.login_failed", "user", null, { summary: `Неудачный вход: ${email}` });
@@ -32,6 +33,9 @@ export async function login(email: string, password: string, meta: { ip: string 
     await audit(null, "auth.login_failed", "user", user.id, { summary: `Неверный пароль: ${email}` });
     throw unauthorized("Неверный email или пароль");
   }
+  if (meta.terminalId && !canManagerLoginOnTerminal(user.role as RoleCode, user.permissions)) {
+    throw forbidden("На кассе по паролю входят только руководители. Кассиры — по имени и PIN на экране «Добро пожаловать»");
+  }
   await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
   const token = randomToken();
   const session = await db.session.create({
@@ -42,10 +46,11 @@ export async function login(email: string, password: string, meta: { ip: string 
       twoFactorPending: user.totpEnabled,
       ip: meta.ip,
       userAgent: meta.userAgent?.slice(0, 300) ?? null,
+      terminalId: meta.terminalId ?? null,
     },
   });
   await audit({ user: { id: user.id } as AuthCtx["user"], ip: meta.ip }, "auth.login", "session", session.id, {
-    summary: user.totpEnabled ? "Вход: ожидается код 2FA" : "Вход в систему",
+    summary: `${user.totpEnabled ? "Вход: ожидается код 2FA" : "Вход в систему"}${meta.terminalId ? " (руководитель на кассе точки)" : ""}`,
   });
   return { token, twoFactorRequired: user.totpEnabled };
 }

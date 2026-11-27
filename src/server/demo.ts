@@ -37,6 +37,9 @@ const GUEST_BLOCKED: [string, RegExp][] = [
   ["POST", /^\/ai\//],
   ["POST", /^\/pos\/pin$/],
   ["PATCH", /^\/pos\/settings$/],
+  // Гость может сделать кассой свой браузер и выключить этот режим, но не трогает чужие кассы.
+  ["PATCH", /^\/pos\/terminals\//],
+  ["DELETE", /^\/pos\/terminals\//],
 ];
 
 export function assertGuestAllowed(ctx: AuthCtx | null, method: string, path: string) {

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import {
   Banknote, ChevronDown, CloudOff, Cpu, KeyRound, LayoutDashboard, Loader2, Lock, LogOut, Menu, Minus, MonitorSmartphone, Percent, Plus,
-  ClipboardMinus, Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
+  ClipboardMinus, LayoutGrid, ListTodo, MessagesSquare, MonitorCheck, MonitorOff, Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -22,7 +22,7 @@ import { OfflineQueue } from "@/lib/pos/offline-queue";
 import { posColor } from "@/lib/pos/colors";
 import { cn } from "@/lib/utils";
 import {
-  BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
+  BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, TERMINAL_CART_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
   type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
 } from "./lib";
 import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
@@ -30,6 +30,8 @@ import { DisplayPairDialog, type DisplaySession } from "./parts/display-pair";
 import { PaymentDialog, type PayInput } from "./parts/payment";
 import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
 import { SmartPanel, type Insights } from "./parts/smart";
+import { MakeTerminalDialog, SidePanel, TerminalLock, useUnreadMessages } from "./parts/terminal";
+import { shouldIdleLock } from "@/lib/pos/terminal";
 
 type Approval = { userId: string; pin: string } | null;
 interface SaleResult { receipt: Receipt | null; totalKop: number; changeKop: number; offline: boolean; fiscalError: string | null; emulated: boolean }
@@ -67,6 +69,12 @@ export function PosApp() {
   const [displayOpen, setDisplayOpen] = useState(false);
   const [displaySession, setDisplaySession] = useState<DisplaySession | null>(null);
   const [displayBusy, setDisplayBusy] = useState(false);
+  /** Раздел системы поверх кассы (мессенджер, задачи, «Ещё»). */
+  const [panel, setPanel] = useState<{ title: string; href: string } | null>(null);
+  const [idleLocked, setIdleLocked] = useState(false);
+  const [makeTerminalOpen, setMakeTerminalOpen] = useState(false);
+  const lastActivity = useRef(0);
+  const cartRestored = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const postTimer = useRef<number>(0);
@@ -104,20 +112,24 @@ export function PosApp() {
   }, []);
   useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load]);
 
+  // Простой: на кассе точки — блокировка с PIN того же кассира (минуты из настроек кассы), иначе — снова «Кто за кассой?».
+  const idleMin = boot?.terminal ? boot.terminal.idleLockMin : CASHIER_IDLE_MS / 60_000;
+  const isTerminal = !!boot?.terminal;
+  const bumpActivity = useCallback(() => { lastActivity.current = Date.now(); }, []);
   useEffect(() => {
-    if (!boot?.cashierAuthenticated || locked) return;
-    let last = Date.now();
-    const bump = () => { last = Date.now(); };
-    const evts: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
-    for (const e of evts) window.addEventListener(e, bump, { passive: true });
+    if (!boot?.cashierAuthenticated || locked || idleLocked || !idleMin) return;
+    lastActivity.current = Date.now();
+    const evts: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart", "wheel"];
+    for (const e of evts) window.addEventListener(e, bumpActivity, { passive: true });
     const t = window.setInterval(() => {
-      if (Date.now() - last >= CASHIER_IDLE_MS) setLocked("gate");
-    }, 15_000);
+      if (!shouldIdleLock(lastActivity.current, Date.now(), idleMin)) return;
+      if (isTerminal) setIdleLocked(true); else setLocked("gate");
+    }, 10_000);
     return () => {
-      for (const e of evts) window.removeEventListener(e, bump);
+      for (const e of evts) window.removeEventListener(e, bumpActivity);
       window.clearInterval(t);
     };
-  }, [boot?.cashierAuthenticated, locked]);
+  }, [boot?.cashierAuthenticated, locked, idleLocked, idleMin, isTerminal, bumpActivity]);
 
   const refreshShift = useCallback(async () => {
     if (!outletId) return;
@@ -166,6 +178,26 @@ export function PosApp() {
     window.addEventListener("offline", off);
     return () => { clearTimeout(first); clearInterval(t); window.removeEventListener("online", on); window.removeEventListener("offline", off); };
   }, [q, syncQueue, load, outletId]);
+
+  // Кассир сменился на кассе точки: чек предыдущего кассира продолжается.
+  useEffect(() => {
+    if (!boot?.terminal || !boot.outletId || cartRestored.current) return;
+    cartRestored.current = true;
+    const raw = window.sessionStorage.getItem(TERMINAL_CART_KEY);
+    if (!raw) return;
+    window.sessionStorage.removeItem(TERMINAL_CART_KEY);
+    try {
+      const saved = JSON.parse(raw) as { outletId: string; cart: CartLine[]; discount: { bp: number; kop: number } };
+      if (saved.outletId !== boot.outletId || !saved.cart?.length) return;
+      const ids = new Set(boot.catalog.products.map((p) => p.id));
+      const t = window.setTimeout(() => {
+        setCart(saved.cart.filter((l) => ids.has(l.product.id)));
+        setDiscount(saved.discount ?? { bp: 0, kop: 0 });
+        toast.info("Чек предыдущего кассира сохранён — можно продолжить");
+      }, 0);
+      return () => window.clearTimeout(t);
+    } catch { /* повреждённые данные — начинаем с пустого чека */ }
+  }, [boot]);
 
   // ── Корзина ──
   const priced = useMemo(() => priceCart(cart.map((l) => ({ productId: l.product.id, name: l.product.name, priceKop: l.product.priceKop, qtyMilli: l.qtyMilli, isWeighted: l.product.isWeighted, unit: l.product.unit })), { percentBp: discount.bp, kop: discount.kop }), [cart, discount]);
@@ -413,7 +445,7 @@ export function PosApp() {
     const sh = boot?.shift;
     if (!sh || !settings) return;
     try {
-      const res = await api<{ shift: Shift; task: never }>("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: counted });
+      const res = await api<{ shift: Shift; task: never; loggedOut?: boolean }>("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: counted });
       if (res.task) {
         setBusy("Печать Z-отчёта…");
         const err = await runAndAck(res.task, settings, "shift-close", res.shift.id);
@@ -423,6 +455,15 @@ export function PosApp() {
       const z = res.shift.zReport;
       toast.success(`Смена №${sh.number} закрыта. Выручка ${formatRub(z?.netKop ?? 0)}${z?.diffKop ? `, расхождение ${formatRub(z.diffKop, { sign: true })}` : ""}`);
       setCloseOpen(false);
+      if (res.loggedOut) {
+        // Касса точки: после Z-отчёта сотрудник вышел из системы — возвращаемся на «Добро пожаловать».
+        window.sessionStorage.removeItem(TERMINAL_CART_KEY);
+        window.setTimeout(() => {
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- сессия завершена сервером, полная загрузка экрана входа
+          window.location.href = `/terminal?closed=${sh.number}&net=${z?.netKop ?? 0}`;
+        }, 300);
+        return;
+      }
       setBoot((b) => (b ? { ...b, shift: null, cashierAuthenticated: false } : b));
       // Сначала закрываем диалог, затем экран входа — так iOS не роняет вкладку при снятии модалки.
       window.setTimeout(() => setLocked("gate"), 50);
@@ -464,6 +505,26 @@ export function PosApp() {
       toast.success("Кассир сменён");
     } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); }
   }
+  /** Касса точки: сменить кассира — выйти из профиля и вернуться на «Добро пожаловать». Чек переходит следующему кассиру. */
+  async function switchCashier() {
+    if (cart.length && outletId) window.sessionStorage.setItem(TERMINAL_CART_KEY, JSON.stringify({ outletId, cart, discount }));
+    setBusy("Выход…");
+    await api("POST", "/auth/logout").catch(() => undefined);
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- после выхода полная загрузка экрана входа кассы
+    window.location.href = "/terminal";
+  }
+  const changeCashier = () => (boot?.terminal ? void switchCashier() : setLocked("change"));
+  async function leaveTerminalMode() {
+    try {
+      await api("DELETE", "/terminal");
+      toast.success("Режим кассы на этом браузере выключен");
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- сессия кассы могла завершиться, полная перезагрузка
+      window.location.href = "/pos";
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "Не удалось"); }
+  }
+  const openPanel = useCallback((title: string, href: string) => setPanel({ title, href }), []);
+  const unread = useUnreadMessages(!!boot?.nav?.messenger, !!boot?.demo, () => openPanel("Мессенджер", "/messenger"));
+
   async function openPin() {
     setPinCandidates(null);
     if (boot?.sessionUser.canManageUsers) setPinCandidates(await api<{ id: string; name: string; hasPin: boolean }[]>("GET", "/pos/pin-candidates").catch(() => null));
@@ -485,6 +546,7 @@ export function PosApp() {
   if (bootError) return <div className="flex h-dvh items-center justify-center p-6 text-center text-sm text-muted-foreground"><div><p>{bootError}</p><Button className="mt-3" variant="outline" onClick={() => load()}><RefreshCw /> Повторить</Button></div></div>;
   if (!boot) return <div className="flex h-dvh items-center justify-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
 
+  const nav = boot.nav ?? { messenger: false, tasks: false, more: [] };
   const shift = boot.shift;
   const canSell = !!shift && !shift.expired;
   const qtyLine = cart.find((l) => l.key === qtyKey) ?? null;
@@ -548,7 +610,9 @@ export function PosApp() {
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       {/* Верхняя панель */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-2 sm:px-3">
-        <Link href="/" className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block" title="Вернуться в ХЛЕБНО OS">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></Link>
+        {boot.terminal?.pinSession
+          ? <span className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></span>
+          : <Link href="/" className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block" title="Вернуться в ХЛЕБНО OS">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></Link>}
         {boot.outlets.length > 1 ? (
           <select className="h-9 max-w-[9rem] shrink rounded-lg border bg-background px-2 text-sm sm:max-w-[14rem]" value={outletId ?? ""} onChange={(e) => { setCart([]); void load(e.target.value); }} aria-label="Точка">
             {boot.outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -566,8 +630,9 @@ export function PosApp() {
               <UserRound className="size-4 shrink-0" />
               <span className="max-w-[6.5rem] truncate font-medium sm:max-w-[9rem]">{boot.cashier.name}</span>
             </span>
-            <Button variant="ghost" className="h-9 shrink-0 px-2 text-xs sm:text-sm" onClick={() => setLocked("change")}>Сменить</Button>
+            <Button variant="ghost" className="h-9 shrink-0 px-2 text-xs sm:text-sm" onClick={changeCashier} title="Сменить кассира">Сменить<span className="hidden xl:inline">&nbsp;кассира</span></Button>
           </div>
+          <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="hidden sm:flex" />
           <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)}><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-9 px-2.5" aria-label="Меню кассы"><Menu /><ChevronDown className="hidden sm:block" /></Button></DropdownMenuTrigger>
@@ -582,20 +647,38 @@ export function PosApp() {
                 </>
               ) : <DropdownMenuItem onSelect={() => setOpenShiftOpen(true)}>Открыть смену</DropdownMenuItem>}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setLocked("change")}><Lock /> Сменить кассира</DropdownMenuItem>
+              <DropdownMenuItem onSelect={changeCashier}><Lock /> Сменить кассира</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void openPin()}><KeyRound /> PIN для кассы</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { setDisplayOpen(true); void ensureDisplay(false).catch(() => undefined); }}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { void load(outletId); void syncQueue(); }}><RefreshCw /> Обновить каталог</DropdownMenuItem>
               <DropdownMenuItem disabled={!outletId} onSelect={() => void writeOffShowcase()}><ClipboardMinus /> Списать остаток витрины</DropdownMenuItem>
               {boot.sessionUser.canSettings && <DropdownMenuItem asChild><Link href="/integrations#atol"><Settings2 /> Настройки ККТ</Link></DropdownMenuItem>}
+              {!boot.terminal && boot.canTerminals && <DropdownMenuItem disabled={!outletId} onSelect={() => setMakeTerminalOpen(true)}><MonitorCheck /> Сделать этот браузер кассой точки</DropdownMenuItem>}
+              {boot.terminal && (boot.canTerminals || boot.demo) && <DropdownMenuItem onSelect={() => void leaveTerminalMode()}><MonitorOff /> Выключить режим кассы на браузере</DropdownMenuItem>}
               <DropdownMenuSeparator />
-              {boot.cashier.id !== boot.sessionUser.id && <DropdownMenuItem onSelect={async () => { await api("DELETE", "/pos/cashier"); await load(outletId); }}><LogOut /> Выйти кассиру ({boot.cashier.name})</DropdownMenuItem>}
-              <DropdownMenuItem asChild><Link href="/"><LayoutDashboard /> В ХЛЕБНО OS</Link></DropdownMenuItem>
+              {boot.terminal ? (
+                <DropdownMenuItem onSelect={() => void switchCashier()}><LogOut /> Выйти ({boot.cashier.name})</DropdownMenuItem>
+              ) : (
+                <>
+                  {boot.cashier.id !== boot.sessionUser.id && <DropdownMenuItem onSelect={async () => { await api("DELETE", "/pos/cashier"); await load(outletId); }}><LogOut /> Выйти кассиру ({boot.cashier.name})</DropdownMenuItem>}
+                </>
+              )}
+              {!boot.terminal?.pinSession && <DropdownMenuItem asChild><Link href="/"><LayoutDashboard /> В ХЛЕБНО OS</Link></DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </header>
 
+      {(nav.messenger || nav.tasks || nav.more.length > 0) && (
+        <div className="shrink-0 border-b bg-card px-2 py-1.5 sm:hidden">
+          <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="grid grid-cols-3" wide />
+        </div>
+      )}
+      {boot.demo && !boot.terminal && boot.canTerminals && (
+        <div className="shrink-0 border-b bg-olive/10 px-3 py-1.5 text-center text-xs">
+          Попробуйте режим кассового компьютера: <button type="button" className="font-medium underline underline-offset-2" onClick={() => setMakeTerminalOpen(true)}>сделать этот браузер кассой точки</button> — появится экран «Добро пожаловать» со входом по имени и PIN.
+        </div>
+      )}
       {boot.demo && <div className="shrink-0 border-b bg-muted/60 px-3 py-1.5 text-center text-xs text-muted-foreground">Демо: касса работает на эмуляторе, чеки не фискальные. PIN для входа: продавец Анна Смирнова — 2468, управляющая Марина Орлова — 1357.</div>}
 
       <main className="flex min-h-0 flex-1">
@@ -685,7 +768,18 @@ export function PosApp() {
         try { await api("POST", "/pos/pin", { pin, userId }); toast.success("PIN сохранён"); setPinOpen(false); void load(outletId); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
       }} />
       <ApprovalDialog open={!!approval} reason={approval?.reason ?? ""} approvers={boot.cashiers.filter((c) => c.canApprove)} onClose={() => { approval?.resolve(null); setApproval(null); }} onApprove={async (a) => { approval?.resolve(a); }} />
-      {(!boot.cashierAuthenticated || locked) && (
+      <SidePanel panel={panel} onActivity={bumpActivity} onClose={() => { setPanel(null); window.dispatchEvent(new Event("hos:unread-refresh")); }} />
+      <MakeTerminalDialog open={makeTerminalOpen} outlet={boot.outlets.find((o) => o.id === outletId) ?? null} onClose={() => setMakeTerminalOpen(false)} onDone={async () => {
+        setMakeTerminalOpen(false);
+        toast.success("Этот браузер теперь касса точки");
+        await api("POST", "/auth/logout").catch(() => undefined);
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- переход на экран входа кассы после выхода
+        window.location.href = "/terminal";
+      }} />
+      {idleLocked && boot.terminal && (
+        <TerminalLock name={boot.cashier.name} hasPin={boot.cashier.hasPin} onUnlocked={() => { lastActivity.current = Date.now(); setIdleLocked(false); }} onSwitch={() => void switchCashier()} />
+      )}
+      {!boot.terminal && (!boot.cashierAuthenticated || locked) && (
         <LockScreen
           cashiers={boot.cashiers}
           outlet={outletName}
@@ -754,3 +848,33 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
   );
 }
 
+/** Кнопки разделов поверх кассы: мессенджер (с непрочитанными), мои задачи, «Ещё». */
+function PanelButtons({ nav, unread, onOpen, className, wide }: { nav: Boot["nav"]; unread: number; onOpen: (title: string, href: string) => void; className?: string; wide?: boolean }) {
+  const btn = cn("relative h-9 gap-1.5 px-2.5", wide && "w-full");
+  return (
+    <div className={cn("items-center gap-1", className)}>
+      {nav.messenger && (
+        <Button variant="ghost" className={btn} onClick={() => onOpen("Мессенджер", "/messenger")} aria-label={unread ? `Мессенджер: непрочитано ${unread}` : "Мессенджер"}>
+          <MessagesSquare /><span className={cn(!wide && "hidden lg:inline")}>Мессенджер</span>
+          {unread > 0 && <span className="num min-w-4 rounded-full bg-olive px-1 text-center text-[10px] leading-4 font-semibold text-olive-foreground">{unread > 99 ? "99+" : unread}</span>}
+        </Button>
+      )}
+      {nav.tasks && (
+        <Button variant="ghost" className={btn} onClick={() => onOpen("Мои задачи", "/tasks")}>
+          <ListTodo /><span className={cn(!wide && "hidden lg:inline")}>Мои задачи</span>
+        </Button>
+      )}
+      {nav.more.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" className={btn}><LayoutGrid /><span className={cn(!wide && "hidden lg:inline")}>Ещё</span></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuLabel>Открыть поверх кассы</DropdownMenuLabel>
+            {nav.more.map((m) => <DropdownMenuItem key={m.key} onSelect={() => onOpen(m.label, m.href)}>{m.label}</DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}

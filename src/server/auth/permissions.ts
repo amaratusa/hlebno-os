@@ -120,6 +120,20 @@ export function resolvePermissions(role: RoleCode, overrides: { permission: stri
   return set;
 }
 
+/**
+ * Что доступно после входа по PIN на кассовом компьютере: касса и рабочие разделы продавца.
+ * Финансы, пользователи, настройки и интеграции — только через вход руководителя по паролю.
+ */
+export const PIN_SESSION_ALLOWED: Permission[] = [
+  "dashboard.view", "pos.use", "pos.approve", "tasks.view", "tasks.edit", "messenger.use",
+  "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit",
+  "assortment.view", "warehouse.view", "warehouse.writeoff", "production.view", "documents.view", "delivery.own",
+];
+
+export function pinSessionPermissions(full: Set<Permission>): Set<Permission> {
+  return new Set(PIN_SESSION_ALLOWED.filter((p) => full.has(p)));
+}
+
 export function isPermission(p: string): p is Permission {
   return p in PERMISSIONS;
 }

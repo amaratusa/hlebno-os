@@ -2,6 +2,7 @@
 
 import { api } from "@/lib/api-client";
 import { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg } from "@/lib/pos/display";
+import type { PosNav } from "@/lib/pos/terminal";
 import { AtolWebServerAdapter, DEFAULT_ATOL_SETTINGS, FiscalError, type AtolSettings, type FiscalResult, type FiscalTask } from "@/lib/pos/fiscal";
 
 export { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg };
@@ -36,7 +37,15 @@ export interface Boot {
   settings: PosSettings; demo: boolean;
   /** Кассир вошёл по PIN в этой сессии терминала. Без этого касса показывает экран входа. */
   cashierAuthenticated: boolean;
+  /** Этот браузер — касса точки (вход с экрана «Добро пожаловать»). */
+  terminal: { id: string; name: string; idleLockMin: number; pinSession: boolean } | null;
+  /** Можно отмечать браузеры как кассы точек (settings.manage). */
+  canTerminals: boolean;
+  nav: PosNav;
 }
+
+/** Чек кассы на время смены кассира на кассе точки (sessionStorage): следующий кассир продолжит. */
+export const TERMINAL_CART_KEY = "hos_pos_terminal_cart";
 
 export interface CartLine { key: string; product: PosProduct; qtyMilli: number }
 

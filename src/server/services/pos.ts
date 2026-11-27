@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword } from "../auth/password";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import { hit, LIMITS } from "../rate-limit";
 import { isDemo } from "../demo";
+import { posNav } from "@/lib/pos/terminal";
 import { serialize } from "./common";
 import { postClosedShiftFinance } from "./pos-finance";
 import { logSync, setState } from "../integrations/http";
@@ -116,6 +117,8 @@ export function cashierCookieValue(sessionId: string, userId: string, now = Date
 /** Определить кассира по подписанной cookie (привязана к сессии терминала). */
 export async function resolveActor(session: AuthCtx, cookie: string | null): Promise<PosActor> {
   assertPerm(session, "pos.use");
+  // Кассовый компьютер: сотрудник вошёл с экрана «Добро пожаловать» (PIN или пароль руководителя) — он и есть кассир.
+  if (session.terminal) return { session, cashier: session, cashierAuthenticated: true };
   if (cookie) {
     const [userId, expS, sig] = cookie.split(".");
     const exp = Number(expS);
@@ -132,11 +135,30 @@ export async function resolveActor(session: AuthCtx, cookie: string | null): Pro
   return { session, cashier: session, cashierAuthenticated: false };
 }
 
-async function checkPin(userId: string, pin: string) {
-  const wait = hit(`pin:${userId}`, LIMITS.pin);
+/** Сколько неверных PIN подряд допускается, прежде чем PIN сотрудника блокируется. */
+export const PIN_MAX_FAILED = 5;
+export const PIN_LOCK_MS = 5 * 60_000;
+
+/**
+ * Проверка PIN. Два уровня защиты от подбора: окно в памяти процесса и счётчик в БД
+ * (действует на всех экземплярах сервера): после 5 ошибок подряд PIN блокируется на 5 минут.
+ */
+export async function checkPin(userId: string, pin: string, now = Date.now()) {
+  const wait = hit(`pin:${userId}`, LIMITS.pin, now);
   if (wait !== null) throw new AppError(429, `Слишком много попыток PIN. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
-  const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, isActive: true, posPinHash: true } });
-  if (!u || !u.isActive || !u.posPinHash || !(await verifyPassword(pin, u.posPinHash))) throw badRequest("Неверный PIN");
+  const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, isActive: true, posPinHash: true, posPinFailed: true, posPinLockedUntil: true } });
+  if (u?.posPinLockedUntil && u.posPinLockedUntil.getTime() > now) {
+    throw new AppError(429, `PIN заблокирован после ${PIN_MAX_FAILED} ошибок. Повторите через ${Math.ceil((u.posPinLockedUntil.getTime() - now) / 60_000)} мин или войдите как руководитель`, "rate_limited");
+  }
+  if (!u || !u.isActive || !u.posPinHash || !(await verifyPassword(pin, u.posPinHash))) {
+    if (u) {
+      const failed = u.posPinFailed + 1;
+      const lock = failed >= PIN_MAX_FAILED;
+      await db.user.update({ where: { id: u.id }, data: { posPinFailed: lock ? 0 : failed, posPinLockedUntil: lock ? new Date(now + PIN_LOCK_MS) : null } });
+    }
+    throw badRequest("Неверный PIN");
+  }
+  if (u.posPinFailed || u.posPinLockedUntil) await db.user.update({ where: { id: u.id }, data: { posPinFailed: 0, posPinLockedUntil: null } });
   return u;
 }
 
@@ -679,7 +701,9 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
 
 export async function posBootstrap(actor: PosActor, outletId: string | null) {
   const ctx = actor.session;
-  const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, status: { not: "CLOSED" } }, orderBy: { name: "asc" }, select: { id: true, name: true, legalEntityId: true } });
+  // На кассе точки — только её точка.
+  const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, status: { not: "CLOSED" }, ...(ctx.terminal ? { id: ctx.terminal.outletId } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true, legalEntityId: true } });
+  const term = ctx.terminal ? await db.posTerminal.findUnique({ where: { id: ctx.terminal.id }, select: { id: true, name: true, idleLockMin: true } }) : null;
   const oid = outlets.some((o) => o.id === outletId) ? outletId! : outlets[0]?.id ?? null;
   const s = await atolSettings();
   const [shift, cashiers, catalog, me] = await Promise.all([
@@ -699,6 +723,11 @@ export async function posBootstrap(actor: PosActor, outletId: string | null) {
     settings: { mode: s.mode, baseUrl: s.mode === "browser" ? s.baseUrl : null, maxDiscountPercent: s.maxDiscountPercent, printPaper: s.printPaper, timeoutMs: s.timeoutMs, taxationType: s.taxationType, vat: s.vat, ffd: s.ffd, operatorInn: s.operatorInn, refundNoApprovalKop: s.refundNoApprovalKop },
     cashierAuthenticated: actor.cashierAuthenticated,
     demo: isDemo(),
+    /** Касса точки: вход с экрана «Добро пожаловать», выход после Z-отчёта, блокировка при простое. */
+    terminal: term ? { id: term.id, name: term.name, idleLockMin: term.idleLockMin, pinSession: !!ctx.viaPin } : null,
+    canTerminals: ctx.permissions.has("settings.manage"),
+    /** Разделы поверх кассы: по правам сессии (мессенджер и разделы открываются под ней). */
+    nav: posNav(ctx.permissions),
   };
 }
 
