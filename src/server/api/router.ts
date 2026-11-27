@@ -2,6 +2,7 @@ import { z, ZodError, type ZodType } from "zod";
 import { AppError, forbidden } from "../errors";
 import { clientIp, ctxFromRequest, type AuthCtx } from "../auth/context";
 import { hit, LIMITS } from "../rate-limit";
+import { assertGuestAllowed } from "../demo";
 
 export type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
@@ -121,6 +122,7 @@ export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
         ctx = await ctxFromRequest(req);
         if (!ctx) return json({ error: { code: "unauthorized", message: "Требуется вход в систему" } }, 401);
         if (ctx.twoFactorPending && !route.allowPending2fa) return json({ error: { code: "2fa_required", message: "Требуется код двухфакторной аутентификации" } }, 401);
+        assertGuestAllowed(ctx, method, path);
       }
       let body: unknown = undefined;
       if (!route.multipart && (method === "POST" || method === "PATCH")) {

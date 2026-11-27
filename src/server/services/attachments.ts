@@ -1,3 +1,4 @@
+import { assertUploadsAllowed } from "../demo";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -76,6 +77,7 @@ export function safeFileName(name: string) {
 export async function upload(ctx: AuthCtx, entityType: string, entityId: string, file: File) {
   if (!isEntityType(entityType)) throw badRequest("Неизвестный тип объекта");
   assertPerm(ctx, PERMS[entityType].edit);
+  assertUploadsAllowed();
   await checkEntity(ctx, entityType, entityId);
   if (file.size === 0) throw badRequest("Пустой файл");
   if (file.size > MAX_UPLOAD_BYTES) throw badRequest("Файл больше 15 МБ");

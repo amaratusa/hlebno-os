@@ -1,3 +1,4 @@
+import { assertUploadsAllowed } from "../demo";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -282,6 +283,7 @@ export async function sendMessage(ctx: AuthCtx, id: string, input: { body: strin
   if (!body && !files.length) throw badRequest("Пустое сообщение");
   if (body.length > MAX_BODY) throw badRequest(`Сообщение длиннее ${MAX_BODY} символов`);
   if (files.length > MAX_FILES) throw badRequest(`Не больше ${MAX_FILES} файлов в одном сообщении`);
+  if (files.length) assertUploadsAllowed();
   const prepared: { fileName: string; mimeType: string; sizeBytes: number; storageKey: string; data: Uint8Array }[] = [];
   for (const f of files) {
     if (f.size === 0) throw badRequest(`Пустой файл: ${f.name}`);

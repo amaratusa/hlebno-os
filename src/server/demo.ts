@@ -1,0 +1,46 @@
+import { forbidden } from "./errors";
+import type { AuthCtx } from "./auth/context";
+
+/**
+ * Режим публичного демо-стенда (DEMO_MODE=1). Локально и в рабочей установке выключен.
+ * - файлы не сохраняются: на serverless-хостинге нет постоянного диска;
+ * - мгновенная доставка (SSE) выключена, мессенджер обновляется опросом;
+ * - гостевой учётной записи (DEMO_GUEST_EMAIL) запрещены действия, которые помешают другим гостям.
+ */
+export const isDemo = () => process.env.DEMO_MODE === "1";
+
+export const DEMO_UPLOAD_MESSAGE = "В демо-версии загрузка файлов отключена";
+
+export function assertUploadsAllowed() {
+  if (isDemo()) throw forbidden(DEMO_UPLOAD_MESSAGE);
+}
+
+export function isDemoGuest(email: string | undefined | null) {
+  const guest = process.env.DEMO_GUEST_EMAIL?.trim().toLowerCase();
+  return isDemo() && !!guest && !!email && email.toLowerCase() === guest;
+}
+
+/** Маршруты, закрытые для гостя: учётные записи, пароль и 2FA, настройки и интеграции. */
+const GUEST_BLOCKED: [string, RegExp][] = [
+  ["POST", /^\/auth\/(password|2fa\/(setup|enable|disable|backup-codes))$/],
+  ["DELETE", /^\/auth\/sessions\//],
+  ["PATCH", /^\/me\/preferences$/],
+  ["POST", /^\/users(\/|$)/],
+  ["PATCH", /^\/users\//],
+  ["PATCH", /^\/settings\//],
+  ["POST", /^\/integrations\//],
+  ["POST", /^\/ai\//],
+];
+
+export function assertGuestAllowed(ctx: AuthCtx | null, method: string, path: string) {
+  if (!ctx || !isDemoGuest(ctx.user.email)) return;
+  if (GUEST_BLOCKED.some(([m, re]) => m === method && re.test(path))) {
+    throw forbidden("В демо-версии это действие недоступно для гостевого входа");
+  }
+}
+
+/** Подсказка на странице входа: показывается, только если заданы обе переменные. */
+export function demoLoginHint() {
+  const email = process.env.DEMO_GUEST_EMAIL, password = process.env.DEMO_GUEST_PASSWORD;
+  return isDemo() && email && password ? { email, password } : null;
+}

@@ -4,6 +4,7 @@ import * as chat from "../services/messenger";
 import { subscribe, type ChatEvent } from "../messenger-bus";
 import { assertPerm } from "../auth/context";
 import { db } from "../db";
+import { isDemo } from "../demo";
 import { badRequest } from "../errors";
 import { MAX_BODY, MAX_FILES, MAX_FILE_BYTES } from "@/lib/messenger";
 
@@ -34,6 +35,9 @@ async function readMessageInput(req: Request) {
 
 /** Поток событий (SSE): клиенту приходят только события чатов, в которых он состоит. */
 function stream(req: Request, userId: string) {
+  // На serverless (демо-стенд) шина событий в памяти не общая между экземплярами: 204 — EventSource
+  // не переподключается, интерфейс обновляется опросом.
+  if (isDemo() || process.env.MESSENGER_SSE === "off") return new Response(null, { status: 204 });
   const enc = new TextEncoder();
   let cleanup = () => {};
   const body = new ReadableStream<Uint8Array>({
