@@ -36,18 +36,18 @@ export function ProjectsView({ projects, entities, outlets, canEdit }: { project
             const s = p.summary;
             const pct = s.planned > 0 ? Math.round((s.paid / s.planned) * 100) : 0;
             return (
-              <Link key={p.id} href={`/opening/${p.id}`} className="group rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20">
+              <Link key={p.id} href={`/opening/${p.id}`} className="group min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-foreground/20">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium group-hover:underline">{p.name}</div>
+                    <div className="break-words font-medium group-hover:underline">{p.name}</div>
                     <div className="mt-0.5 text-xs text-muted-foreground">{p.city}{p.address ? `, ${p.address}` : " · адрес уточняется"} · {p.targetDate ? `открытие ${formatDate(p.targetDate)}` : "дата не задана"}</div>
                   </div>
                   <Pill tone={PROJECT_TONE[p.status]}>{PROJECT_STATUS_LABELS[p.status]}</Pill>
                 </div>
                 <dl className="mt-4 grid grid-cols-3 gap-2 text-xs">
-                  <div><dt className="text-muted-foreground">План</dt><dd className="num mt-0.5 text-sm font-semibold">{formatRub(s.planned)}</dd></div>
-                  <div><dt className="text-muted-foreground">Факт</dt><dd className="num mt-0.5 text-sm font-semibold">{formatRub(s.fact)}</dd></div>
-                  <div><dt className="text-muted-foreground">Оплачено</dt><dd className="num mt-0.5 text-sm font-semibold">{formatRub(s.paid)}</dd></div>
+                  <div className="min-w-0"><dt className="text-muted-foreground">План</dt><dd className="num mt-0.5 break-words text-sm font-semibold">{formatRub(s.planned)}</dd></div>
+                  <div className="min-w-0"><dt className="text-muted-foreground">Факт</dt><dd className="num mt-0.5 break-words text-sm font-semibold">{formatRub(s.fact)}</dd></div>
+                  <div className="min-w-0"><dt className="text-muted-foreground">Оплачено</dt><dd className="num mt-0.5 break-words text-sm font-semibold">{formatRub(s.paid)}</dd></div>
                 </dl>
                 <div className="mt-3"><Progress value={pct} tone={s.warnings.length ? "warning" : "olive"} /></div>
                 <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">

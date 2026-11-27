@@ -141,7 +141,20 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply overflow-x-clip bg-background text-foreground;
+  }
+  main {
+    min-width: 0;
+    overflow-x: clip;
+  }
+  /* Один широкий потомок не должен раздувать страницу. */
+  main :where(.flex, .grid) > * {
+    min-width: 0;
+  }
+  /* Вкладки должны сохранять ширину текста и листать сам ряд, а не сжиматься. */
+  main :where(nav.flex) > * {
+    min-width: auto;
+    flex-shrink: 0;
   }
   html {
     @apply font-sans;
@@ -149,6 +162,13 @@
 }
 @layer utilities {
   .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

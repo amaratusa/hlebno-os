@@ -7,7 +7,7 @@ export function PageHeader({ title, description, actions, eyebrow }: { title: st
       <div className="min-w-0">
         {eyebrow && <div className="mb-1 text-xs font-medium text-muted-foreground">{eyebrow}</div>}
         <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{title}</h1>
-        {description && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</p>}
+        {description && <p className="mt-1 max-w-2xl break-words text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -16,12 +16,12 @@ export function PageHeader({ title, description, actions, eyebrow }: { title: st
 
 export function Section({ title, description, actions, children, className, padded }: { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; padded?: boolean }) {
   return (
-    <section className={cn("rounded-xl border bg-card", className)}>
+    <section className={cn("min-w-0 rounded-xl border bg-card", className)}>
       {(title || actions) && (
         <div className="flex flex-wrap items-start justify-between gap-2 border-b px-4 py-3">
           <div className="min-w-0">
             {title && <h2 className="text-sm font-semibold">{title}</h2>}
-            {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+            {description && <p className="mt-0.5 break-words text-xs text-muted-foreground">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>

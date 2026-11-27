@@ -355,17 +355,17 @@ export function AppShell(props: ShellProps) {
           </header>
 
           {(props.twoFactorRecommended || props.mustChangePassword) && (
-            <div className="flex items-center gap-2 border-b bg-warning-soft px-4 py-2 text-xs">
-              <ShieldAlert className="size-3.5 shrink-0 text-warning" />
-              <span className="min-w-0">
+            <div className="flex flex-wrap items-start gap-x-2 gap-y-1 border-b bg-warning-soft px-3 py-2 text-xs sm:items-center sm:px-4">
+              <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning sm:mt-0" />
+              <span className="min-w-0 flex-1 break-words">
                 {props.mustChangePassword ? "Смените временный пароль. " : ""}
                 {props.twoFactorRecommended ? "У вас доступ к финансовым данным — включите двухфакторную аутентификацию." : ""}
               </span>
-              <Link href="/settings" className="ml-auto shrink-0 font-medium underline underline-offset-2">Настроить</Link>
+              <Link href="/settings" className="shrink-0 font-medium underline underline-offset-2">Настроить</Link>
             </div>
           )}
 
-          <main className="mx-auto w-full max-w-[1400px] flex-1 px-3 py-5 sm:px-6 sm:py-6 animate-in fade-in-0 duration-200">{children}</main>
+          <main className="mx-auto w-full min-w-0 max-w-[1400px] flex-1 overflow-x-clip px-3 py-5 sm:px-6 sm:py-6 animate-in fade-in-0 duration-200">{children}</main>
         </div>
       </div>
 

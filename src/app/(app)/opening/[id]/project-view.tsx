@@ -209,6 +209,7 @@ export function ProjectView(props: {
             )}
           </Section>
           <Section title="Отклонения" className="lg:col-span-2">
+            <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="px-3 py-2 font-medium">Категория</th><th className="px-3 py-2 text-right font-medium">План</th><th className="px-3 py-2 text-right font-medium">Факт − план</th></tr></thead>
               <tbody>
@@ -221,6 +222,7 @@ export function ProjectView(props: {
                 ))}
               </tbody>
             </table>
+            </div>
           </Section>
         </TabsContent>
 

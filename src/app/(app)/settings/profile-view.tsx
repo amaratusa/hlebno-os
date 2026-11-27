@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { ROLE_LABELS, type RoleCode } from "@/lib/labels";
 import { formatDateTime } from "@/lib/dates";
+import { formatUserAgent } from "@/lib/user-agent";
 import { BackupCodes } from "./backup-codes";
 import { api, ApiError } from "@/lib/api-client";
 
@@ -66,7 +67,7 @@ export function ProfileView({ user, privileged, sessions }: {
         <Section padded title="Смена пароля" description="Не короче 10 символов, буквы и цифры.">
           <form onSubmit={changePassword} className="space-y-3">
             <div className="space-y-1.5"><Label htmlFor="pw-cur">Текущий пароль</Label><Input id="pw-cur" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required /></div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5"><Label htmlFor="pw-new">Новый пароль</Label><Input id="pw-new" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required minLength={10} /></div>
               <div className="space-y-1.5"><Label htmlFor="pw-rep">Повторите</Label><Input id="pw-rep" type="password" autoComplete="new-password" value={pw.repeat} onChange={(e) => setPw({ ...pw, repeat: e.target.value })} required /></div>
             </div>
@@ -83,7 +84,7 @@ export function ProfileView({ user, privileged, sessions }: {
             <>
             <form onSubmit={disable2fa} className="space-y-3">
               <p className="text-sm text-muted-foreground">Чтобы отключить, введите пароль и текущий код.</p>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input type="password" placeholder="Пароль" aria-label="Пароль" value={disable.password} onChange={(e) => setDisable({ ...disable, password: e.target.value })} required />
                 <Input inputMode="numeric" placeholder="Код" aria-label="Код" maxLength={6} value={disable.code} onChange={(e) => setDisable({ ...disable, code: e.target.value })} required />
               </div>
@@ -117,15 +118,25 @@ export function ProfileView({ user, privileged, sessions }: {
         <Section padded title="Активные сессии" description="Сессия истекает через 7 дней или после 24 часов бездействия." className="lg:col-span-2">
           <ul className="divide-y text-sm">
             {sessions.map((s) => (
-              <li key={s.id} className="flex items-center gap-3 py-2">
-                <Laptop className="size-4 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">{s.userAgent ?? "Неизвестное устройство"}</div>
-                  <div className="text-xs text-muted-foreground">IP {s.ip ?? "—"} · вход {formatDateTime(s.createdAt)} · активность {formatDateTime(s.lastSeenAt)}</div>
+              <li key={s.id} className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-start sm:gap-3">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words" title={s.userAgent ?? undefined}>{formatUserAgent(s.userAgent)}</div>
+                    <div className="text-xs text-muted-foreground break-words">
+                      <span>IP {s.ip ?? "—"}</span>
+                      <span className="hidden sm:inline"> · </span>
+                      <span className="block sm:inline">вход {formatDateTime(s.createdAt)}</span>
+                      <span className="hidden sm:inline"> · </span>
+                      <span className="block sm:inline">активность {formatDateTime(s.lastSeenAt)}</span>
+                    </div>
+                  </div>
                 </div>
-                {s.current ? <Pill tone="olive">Текущая</Pill> : (
-                  <Button size="sm" variant="ghost" onClick={async () => { try { await api("DELETE", `/auth/sessions/${s.id}`); router.refresh(); } catch (e) { err(e); } }}>Завершить</Button>
-                )}
+                <div className="shrink-0 pl-7 sm:self-center sm:pl-0">
+                  {s.current ? <Pill tone="olive">Текущая</Pill> : (
+                    <Button size="sm" variant="ghost" onClick={async () => { try { await api("DELETE", `/auth/sessions/${s.id}`); router.refresh(); } catch (e) { err(e); } }}>Завершить</Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

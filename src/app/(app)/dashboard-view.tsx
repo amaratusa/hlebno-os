@@ -134,12 +134,12 @@ export function DashboardView(props: {
                     <li key={p.id}>
                       <Link href={`/opening/${p.id}`} className="block px-4 py-3 hover:bg-muted/40">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{p.name}</span>
+                          <span className="min-w-0 break-words font-medium">{p.name}</span>
                           <Pill tone={PROJECT_TONE[p.status]}>{PROJECT_STATUS_LABELS[p.status as keyof typeof PROJECT_STATUS_LABELS]}</Pill>
                           {s.warnings.length > 0 && <Pill tone="warning">Предупреждений: {s.warnings.length}</Pill>}
-                          <span className="ml-auto text-xs text-muted-foreground">{p.targetDate ? `Открытие ${formatDate(p.targetDate)}` : "Дата открытия не задана"}</span>
+                          <span className="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto">{p.targetDate ? `Открытие ${formatDate(p.targetDate)}` : "Дата открытия не задана"}</span>
                         </div>
-                        <div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
+                        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4 sm:gap-x-6">
                           <div><span className="text-muted-foreground">План </span><span className="num font-medium">{formatRub(s.planned)}</span></div>
                           <div><span className="text-muted-foreground">Факт </span><span className="num font-medium">{formatRub(s.fact)}</span></div>
                           <div><span className="text-muted-foreground">Оплачено </span><span className="num font-medium">{formatRub(s.paid)}</span></div>
