@@ -227,7 +227,7 @@ describe("касса точки: вход руководителя и отклю
     const seller = await userClient("SELLER", { entities: [entityId] });
     expect((await dev.call("POST", "/terminal/off", { email: seller.user.email, password: PASSWORD })).status).toBe(403);
     const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
-    expect((await dev.call("POST", "/terminal/off", { email: mgr.user.email, password: "wrong-password" })).status).toBe(401);
+    expect((await dev.call("POST", "/terminal/off", { email: mgr.user.email, password: "wrong-password" })).status).toBe(400);
     const otherEntity = await db.legalEntity.create({ data: { name: `ООО Чужое ${Math.random().toString(36).slice(2, 6)}`, inn: String(Date.now()).slice(-10) } });
     const foreign = await userClient("OUTLET_MANAGER", { entities: [otherEntity.id] });
     expect((await dev.call("POST", "/terminal/off", { email: foreign.user.email, password: PASSWORD })).status).toBe(403);

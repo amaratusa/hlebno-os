@@ -186,7 +186,7 @@ async function verifyManager(t: TerminalRecord, email: string, password: string,
   const ok = !!user && user.isActive && !(user.lockedUntil && user.lockedUntil.getTime() > Date.now()) && (await verifyPassword(password, user.passwordHash));
   if (!user || !ok) {
     await audit(null, "pos.terminal.off_failed", "posTerminal", t.id, { summary: `Неудачная попытка выключить режим кассы: ${email}${ip ? ` (${ip})` : ""}` });
-    throw unauthorized("Неверный email или пароль руководителя");
+    throw badRequest("Неверный email или пароль руководителя");
   }
   const role = user.role as RoleCode;
   const perms = resolvePermissions(role, user.permissions);
