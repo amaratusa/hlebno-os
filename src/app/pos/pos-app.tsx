@@ -920,7 +920,7 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
       {p.imageId ? (
         // eslint-disable-next-line @next/next/no-img-element -- фото из вложений через защищённый API, без оптимизатора
         <img src={`/api/v1/attachments/${p.imageId}`} alt="" className="h-16 w-full object-cover sm:h-20" loading="lazy" />
-      ) : <span className="h-1.5 w-full shrink-0" style={{ background: color }} aria-hidden />}
+      ) : <span className="h-6 w-full shrink-0 border-t-[6px]" style={{ borderColor: color }} aria-hidden />}
       <span className="flex min-h-0 flex-1 flex-col justify-between p-2.5">
         <span className="line-clamp-2 text-sm leading-tight font-medium">{p.name}</span>
         <span className="flex items-end justify-between gap-1">
@@ -929,15 +929,20 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
           {!!p.modifierGroups?.length && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">+ добавки</span>}
         </span>
       </span>
-      {p.expiry && (
-        <span
-          className="absolute top-1.5 left-1.5 rounded-md bg-warning px-1.5 py-0.5 text-[11px] font-semibold text-black shadow-sm"
-          data-testid="tile-expiry" title={`Срок годности до ${p.expiry.until.split("-").reverse().join(".")}: не успеет разойтись ~${p.expiry.units} шт. Продайте — получите бонус`}
-        >
-          срок{p.expiry.daysLeft <= 0 ? " сегодня" : p.expiry.daysLeft === 1 ? " завтра" : ""}
+      {(p.expiry || inCart > 0) && (
+        // Правый верхний угол: метка срока и счётчик в корзине в один ряд (счётчик — у самого края), имя не перекрывают.
+        <span className="absolute top-1 right-1.5 flex items-center gap-1" data-testid="tile-corner">
+          {p.expiry && (
+            <span
+              className="rounded-md bg-warning px-1.5 py-0.5 text-[11px] leading-tight font-semibold whitespace-nowrap text-black shadow-sm"
+              data-testid="tile-expiry" title={`Срок годности до ${p.expiry.until.split("-").reverse().join(".")}: не успеет разойтись ~${p.expiry.units} шт. Продайте — получите бонус`}
+            >
+              срок{p.expiry.daysLeft <= 0 ? " сегодня" : p.expiry.daysLeft === 1 ? " завтра" : ""}
+            </span>
+          )}
+          {inCart > 0 && <span className="flex size-6 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">{inCart}</span>}
         </span>
       )}
-      {inCart > 0 && <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">{inCart}</span>}
     </button>
   );
 }
