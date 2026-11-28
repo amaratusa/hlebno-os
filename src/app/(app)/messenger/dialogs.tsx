@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Pill } from "@/components/kit/page";
 import { useConfirm } from "@/components/kit/confirm";
@@ -27,19 +27,19 @@ function ContactPicker({ contacts, selected, onToggle, single, onPick }: { conta
     return t ? contacts.filter((c) => [c.name, c.position ?? "", c.outlet ?? "", ROLE_LABELS[c.role]].join(" ").toLowerCase().includes(t)) : contacts;
   }, [contacts, q]);
   return (
-    <div className="flex min-h-0 flex-col gap-2">
-      <div className="relative">
+    <div className="flex min-h-0 min-w-0 flex-col gap-2">
+      <div className="relative min-w-0">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, должность или точка" className="pl-8" aria-label="Поиск сотрудника" />
       </div>
-      <ul className="max-h-[50dvh] overflow-y-auto rounded-lg border">
+      <ul className="min-w-0 overflow-x-hidden rounded-lg border">
         {list.length === 0 && <li className="px-3 py-6 text-center text-xs text-muted-foreground">{contacts.length ? "Никого не нашли" : "Пока нет других сотрудников с доступом к системе"}</li>}
         {list.map((c) => (
-          <li key={c.id} className="border-b last:border-b-0">
-            <label className={cn("flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted")} onClick={single ? () => onPick?.(c.id) : undefined}>
+          <li key={c.id} className="min-w-0 border-b last:border-b-0">
+            <label className={cn("flex min-w-0 cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted")} onClick={single ? () => onPick?.(c.id) : undefined}>
               {!single && <Checkbox checked={selected?.has(c.id)} onCheckedChange={() => onToggle?.(c.id)} aria-label={c.name} />}
               <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">{initials(c.name)}</span>
-              <span className="min-w-0">
+              <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{c.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">{[c.position ?? ROLE_LABELS[c.role], c.outlet].filter(Boolean).join(" · ")}</span>
               </span>
@@ -79,28 +79,34 @@ export function NewChatDialog({ open, onOpenChange, contacts, moderator, onOpene
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{mode === "direct" ? "Новое сообщение" : mode === "GROUP" ? "Новая группа" : "Новый канал"}</DialogTitle>
-          <DialogDescription>{mode === "direct" ? "Личный чат с коллегой. Его видите только вы двое." : mode === "GROUP" ? "Писать могут все участники." : "Пишут руководство, управляющие и админы канала, остальные читают."}</DialogDescription>
-        </DialogHeader>
-        {moderator && (
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1 text-xs" role="tablist">
-            {([["direct", "Личное"], ["GROUP", "Группа"], ["CHANNEL", "Канал"]] as const).map(([k, l]) => (
-              <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn("rounded-md py-1.5 font-medium text-muted-foreground", mode === k && "bg-background text-foreground shadow-xs")}>{l}</button>
-            ))}
-          </div>
-        )}
-        {mode === "direct" ? (
-          <ContactPicker contacts={contacts} single onPick={openDirect} />
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="grid gap-1.5"><Label htmlFor="gt">Название</Label><Input id="gt" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder={mode === "CHANNEL" ? "Например, «Новости производства»" : "Например, «Закупка к Новому году»"} /></div>
-            <div className="grid gap-1.5"><Label htmlFor="gd">Описание</Label><Textarea id="gd" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} className="min-h-14" /></div>
-            <div className="text-xs text-muted-foreground">Участники: выбрано {selected.size}</div>
-            <ContactPicker contacts={contacts} selected={selected} onToggle={toggle} />
-            <DialogFooter><Button onClick={createGroup} disabled={busy || !title.trim()}>Создать</Button></DialogFooter>
-          </div>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-md">
+        <div className="shrink-0 space-y-3 px-4 pt-4 pr-12 pb-3">
+          <DialogHeader>
+            <DialogTitle>{mode === "direct" ? "Новое сообщение" : mode === "GROUP" ? "Новая группа" : "Новый канал"}</DialogTitle>
+            <DialogDescription>{mode === "direct" ? "Личный чат с коллегой. Его видите только вы двое." : mode === "GROUP" ? "Писать могут все участники." : "Пишут руководство, управляющие и админы канала, остальные читают."}</DialogDescription>
+          </DialogHeader>
+          {moderator && (
+            <div className="grid min-w-0 grid-cols-3 gap-1 rounded-lg bg-muted p-1 text-xs" role="tablist">
+              {([["direct", "Личное"], ["GROUP", "Группа"], ["CHANNEL", "Канал"]] as const).map(([k, l]) => (
+                <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn("min-w-0 truncate rounded-md py-1.5 font-medium text-muted-foreground", mode === k && "bg-background text-foreground shadow-xs")}>{l}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        <DialogBody className="px-4 py-3">
+          {mode === "direct" ? (
+            <ContactPicker contacts={contacts} single onPick={openDirect} />
+          ) : (
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="grid min-w-0 gap-1.5"><Label htmlFor="gt">Название</Label><Input id="gt" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder={mode === "CHANNEL" ? "Например, «Новости производства»" : "Например, «Закупка к Новому году»"} /></div>
+              <div className="grid min-w-0 gap-1.5"><Label htmlFor="gd">Описание</Label><Textarea id="gd" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} className="min-h-14" /></div>
+              <div className="text-xs text-muted-foreground">Участники: выбрано {selected.size}</div>
+              <ContactPicker contacts={contacts} selected={selected} onToggle={toggle} />
+            </div>
+          )}
+        </DialogBody>
+        {mode !== "direct" && (
+          <DialogFooter className="mx-0 mb-0"><Button onClick={createGroup} disabled={busy || !title.trim()}>Создать</Button></DialogFooter>
         )}
       </DialogContent>
     </Dialog>
@@ -120,8 +126,8 @@ export function InfoSheet({ open, onOpenChange, conv, contacts, onChanged }: { o
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-sm">
-        <SheetHeader className="border-b">
+      <SheetContent side="right" className="w-full min-w-0 gap-0 overflow-x-hidden overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] sm:max-w-sm">
+        <SheetHeader className="sticky top-0 z-10 border-b bg-popover">
           <SheetTitle>{conv.title}</SheetTitle>
           <SheetDescription>
             {conv.kind === "DIRECT" ? (conv.peer ? `${ROLE_LABELS[conv.peer.role]}${conv.peer.isActive ? "" : " · не работает"}` : "") : conv.description ?? (conv.kind === "CHANNEL" ? "Канал" : "Группа")}
@@ -199,24 +205,27 @@ export function ManageDialog({ open, onOpenChange, onOpen }: { open: boolean; on
   }
   return (
     <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (o) void load(); }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Группы и каналы</DialogTitle>
-          <DialogDescription>Все чаты компании, кроме личных: личную переписку видят только её участники.</DialogDescription>
-        </DialogHeader>
-        <div className="flex justify-end">
-          <Button variant="outline" size="sm" onClick={async () => { try { const r = await api<{ chats: number }>("POST", "/messenger/admin/sync"); toast.success(`Автоматические чаты обновлены: ${r.chats}`); await load(); } catch (e) { err(e); } }}>
-            <RefreshCw /> Обновить состав по ролям и графику
-          </Button>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <div className="shrink-0 space-y-3 px-4 pt-4 pr-12 pb-3">
+          <DialogHeader>
+            <DialogTitle>Группы и каналы</DialogTitle>
+            <DialogDescription>Все чаты компании, кроме личных: личную переписку видят только её участники.</DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" onClick={async () => { try { const r = await api<{ chats: number }>("POST", "/messenger/admin/sync"); toast.success(`Автоматические чаты обновлены: ${r.chats}`); await load(); } catch (e) { err(e); } }}>
+              <RefreshCw /> Обновить состав по ролям и графику
+            </Button>
+          </div>
         </div>
-        <ul className="max-h-[55dvh] divide-y overflow-y-auto rounded-lg border">
+        <DialogBody className="px-4 pb-4">
+        <ul className="min-w-0 divide-y overflow-x-hidden rounded-lg border">
           {rows === null && <li className="px-3 py-6 text-center text-xs text-muted-foreground">Загрузка…</li>}
           {rows?.map((r) => (
-            <li key={r.id} className="flex items-center gap-2.5 px-3 py-2">
+            <li key={r.id} className="flex min-w-0 items-center gap-2.5 px-3 py-2">
               {r.kind === "CHANNEL" ? <Megaphone className="size-4 shrink-0 text-olive" /> : <Users className="size-4 shrink-0 text-olive" />}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium">{r.title}</span>
-                <span className="block text-[11px] text-muted-foreground">{r.members} участн. · {r.messages} сообщ.{r.auto ? " · автоматический" : ""}</span>
+                <span className="block truncate text-[11px] text-muted-foreground">{r.members} участн. · {r.messages} сообщ.{r.auto ? " · автоматический" : ""}</span>
               </span>
               {r.archived && <Pill>архив</Pill>}
               {r.joined ? (
@@ -227,6 +236,7 @@ export function ManageDialog({ open, onOpenChange, onOpen }: { open: boolean; on
             </li>
           ))}
         </ul>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

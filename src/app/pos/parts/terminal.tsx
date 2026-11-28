@@ -39,7 +39,7 @@ export function SidePanel({ panel, onClose, onActivity }: { panel: { title: stri
 
   return (
     <Sheet open={!!panel} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[560px] lg:data-[side=right]:max-w-[640px]">
+      <SheetContent side="right" showCloseButton={false} className="w-full min-w-0 gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:sm:max-w-[560px] lg:data-[side=right]:max-w-[640px]">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b px-2 sm:px-3">
           <Button variant="ghost" className="h-9 gap-1.5 px-2" onClick={onClose} aria-label="Вернуться в кассу"><ArrowLeft /> Касса</Button>
           <SheetTitle className="min-w-0 flex-1 truncate text-base">{panel?.title}</SheetTitle>
