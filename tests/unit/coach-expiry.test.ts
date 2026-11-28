@@ -154,6 +154,18 @@ describe("выдача целей по срокам", () => {
     expect(planExpirySync({ ...syncBase, plan: [plan()], budgetLeftKop: 300 }).create).toEqual([]);
   });
 
+  it("цель дня не растёт от продаж и от чужих устаревших целей", () => {
+    const mine = live({ id: "e1", kind: "EXPIRY_SELL", dedupeKey: "exp:i1", target: 4, unitBonusKop: 2_500, rewardKop: 10_000, sold: 2 });
+    const stale = live({ id: "e2", userId: "z", kind: "EXPIRY_SELL", dedupeKey: "exp:i1", target: 3, unitBonusKop: 2_500, rewardKop: 7_500 });
+    // два штуки уже продано, осталось на 2 меньше риска: сумма дня прежняя — 4
+    const r = planExpirySync({ ...syncBase, plan: [plan({ todayUnits: 2 })], goals: [mine, stale], soldBy: () => 2 });
+    expect(r.update).toEqual([]);
+    expect(r.create).toEqual([]);
+    // а когда продано больше плана, цель растёт ровно на проданное сверх
+    const more = planExpirySync({ ...syncBase, plan: [plan({ todayUnits: 2 })], goals: [mine], soldBy: () => 3 });
+    expect(more.update[0].draft.params.target).toBe(5);
+  });
+
   it("выполненная цель не пересобирается", () => {
     const done = live({ id: "e1", kind: "EXPIRY_SELL", dedupeKey: "exp:i1", target: 4, status: "ACHIEVED", unitBonusKop: 2_500, rewardKop: 10_000 });
     const r = planExpirySync({ ...syncBase, plan: [plan()], goals: [done] });

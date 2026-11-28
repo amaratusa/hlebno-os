@@ -360,8 +360,8 @@ export function planExpirySync(i: ExpirySyncInput): ExpirySyncResult {
     const existing = state.filter((g) => g.kind === "EXPIRY_SELL" && g.dedupeKey === key && g.status !== "DISABLED");
     const achieved = existing.filter((g) => g.status === "ACHIEVED");
     const teamSold = i.cashiers.reduce((a, u) => a + i.soldBy(u, it.product), 0);
-    const planned = existing.reduce((a, g) => a + g.target, 0);
-    const day = Math.max(planned, it.todayUnits + Math.floor(teamSold));
+    // Цель дня = что ещё не успеет разойтись + что команда уже продала сегодня: она не растёт и не тает от самих продаж.
+    const day = it.todayUnits + Math.floor(teamSold);
     const locked = achieved.reduce((a, g) => a + g.target, 0);
     const pool = Math.max(0, day - locked);
     const takers = i.cashiers.filter((u) => !achieved.some((g) => g.userId === u));
