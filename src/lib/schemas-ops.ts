@@ -185,7 +185,7 @@ export const saleSchema = z.object({
   soldAt: isoDateTime,
   totalKop: kop,
   discountKop: kop.default(0),
-  paymentMethod: z.enum(["CASH", "CARD", "ONLINE", "MIXED", "OTHER"]).default("CARD"),
+  paymentMethod: z.enum(["CASH", "CARD", "SBP", "ONLINE", "MIXED", "OTHER"]).default("CARD"),
   isReturn: z.boolean().default(false),
   lines: z.array(saleLine).max(500).default([]),
 });

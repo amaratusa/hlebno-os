@@ -131,7 +131,8 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
                 {sel.discountKop > 0 && <div className="flex justify-between text-muted-foreground"><span>Скидка</span><span className="num">−{formatRub(sel.discountKop)}</span></div>}
                 <div className="flex justify-between font-semibold"><span>Итого</span><span className="num">{formatRub(sel.totalKop)}</span></div>
                 {sel.cashKop > 0 && <div className="flex justify-between text-muted-foreground"><span>Наличными{sel.changeKop ? ` (получено ${formatRub(sel.tenderedKop)}, сдача ${formatRub(sel.changeKop)})` : ""}</span><span className="num">{formatRub(sel.cashKop)}</span></div>}
-                {sel.cardKop > 0 && <div className="flex justify-between text-muted-foreground"><span>Картой</span><span className="num">{formatRub(sel.cardKop)}</span></div>}
+                {sel.cardKop - (sel.sbpKop ?? 0) > 0 && <div className="flex justify-between text-muted-foreground"><span>{sel.type === "REFUND" ? "На карту" : "Картой"}</span><span className="num">{formatRub(sel.cardKop - (sel.sbpKop ?? 0))}</span></div>}
+                {(sel.sbpKop ?? 0) > 0 && <div className="flex justify-between text-muted-foreground"><span>{sel.type === "REFUND" ? "По СБП" : "СБП"}</span><span className="num">{formatRub(sel.sbpKop ?? 0)}</span></div>}
               </div>
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
@@ -144,6 +145,21 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
               {sel.customerContact && <><dt className="text-muted-foreground">Эл. чек</dt><dd>{sel.customerContact}</dd></>}
               {sel.cancelReason && <><dt className="text-muted-foreground">Причина</dt><dd>{sel.cancelReason}</dd></>}
             </dl>
+            {!!sel.payments?.length && (
+              <div className="mt-3 grid gap-1.5 rounded-xl border p-3 text-xs">
+                <div className="text-sm font-medium">Платежи по чеку</div>
+                {sel.payments.map((p) => (
+                  <div key={p.id} className="grid gap-0.5 border-t pt-1.5 first:border-t-0 first:pt-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{p.kind === "REFUND" ? "Возврат" : "Оплата"} · {p.channel === "SBP" ? "СБП" : "карта"} · {p.providerTitle}{p.emulated ? " (эмулятор)" : ""}{p.manual ? " · вручную" : ""}</span>
+                      <span className="num shrink-0">{formatRub(p.amountKop)}</span>
+                    </div>
+                    <div className="text-muted-foreground">{p.status === "APPROVED" ? "одобрено" : p.status}{p.rrn ? ` · RRN ${p.rrn}` : ""}{p.authCode ? ` · код ${p.authCode}` : ""}{p.maskedPan ? ` · ${p.maskedPan}` : ""}</div>
+                    {p.slipText && <details><summary className="cursor-pointer text-muted-foreground">Слип</summary><pre className="mt-1 overflow-auto rounded-lg bg-muted p-2 font-mono whitespace-pre-wrap">{p.slipText}</pre></details>}
+                  </div>
+                ))}
+              </div>
+            )}
             {(sel.status === "PENDING" || sel.status === "FAILED") && (
               <div className="mt-4 grid gap-2">
                 <Button className="h-11 rounded-xl" disabled={busy} onClick={async () => { setBusy(true); try { await onRetry(sel); setSel(null); void load(); } finally { setBusy(false); } }}><RefreshCw /> Повторить пробитие</Button>
@@ -164,7 +180,7 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
                     if (await onRefund(sel, lines, reason.trim())) { setSel(null); void load(); }
                   } finally { setBusy(false); }
                 }}><RotateCcw /> Оформить возврат {refundTotal > 0 && formatRub(refundTotal)}</Button>
-                <p className="text-xs text-muted-foreground">Возврат подтверждает управляющий PIN-кодом. Деньги возвращаются тем же способом: сначала на карту, остальное наличными.</p>
+                <p className="text-xs text-muted-foreground">Возврат подтверждает управляющий PIN-кодом. Деньги возвращаются тем же способом: сначала на карту, затем по СБП (через банк, до чека возврата), остальное наличными.</p>
               </div>
             )}
           </div>

@@ -4,13 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-export function SettingsNav({ users, company }: { users: boolean; company: boolean }) {
+export function SettingsNav({ users, company, payments }: { users: boolean; company: boolean; payments: boolean }) {
   const path = usePathname();
   const tabs = [
     { href: "/settings", label: "Профиль и безопасность", show: true },
     { href: "/settings/users", label: "Пользователи и роли", show: users },
     { href: "/settings/company", label: "Компания и точки", show: company },
     { href: "/settings/terminals", label: "Кассы точек", show: company },
+    { href: "/settings/payments", label: "Платежи: карта и СБП", show: payments },
     { href: "/settings/system", label: "Система", show: company },
   ].filter((t) => t.show);
   return (

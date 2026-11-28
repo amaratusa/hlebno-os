@@ -25,7 +25,7 @@ export interface SaleImportRow {
   soldAt: string; // ISO (МСК)
   totalKop: number;
   discountKop: number;
-  paymentMethod: "CASH" | "CARD" | "ONLINE" | "MIXED" | "OTHER";
+  paymentMethod: "CASH" | "CARD" | "SBP" | "ONLINE" | "MIXED" | "OTHER";
   isReturn: boolean;
   lines: SaleImportLine[];
 }
@@ -44,7 +44,8 @@ export function paymentOf(v: Cell): SaleImportRow["paymentMethod"] {
   if (!s) return "OTHER";
   if (/нал(?!.*безнал)|cash/.test(s) && !/безнал/.test(s)) return "CASH";
   if (/карт|безнал|card|эквайр/.test(s)) return "CARD";
-  if (/онлайн|сайт|сбп|online|qr/.test(s)) return "ONLINE";
+  if (/сбп|sbp|быстр.*плат/.test(s)) return "SBP";
+  if (/онлайн|сайт|online|qr/.test(s)) return "ONLINE";
   if (/смеш|mixed|комб/.test(s)) return "MIXED";
   return "OTHER";
 }

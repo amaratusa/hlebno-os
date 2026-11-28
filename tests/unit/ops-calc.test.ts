@@ -104,7 +104,7 @@ describe("продажи", () => {
     expect(r.rows[1].soldAt).toBe("2026-11-20T08:00:00.000Z");
     expect(r.errors).toHaveLength(1);
     expect(paymentOf("Наличные")).toBe("CASH");
-    expect(paymentOf("СБП")).toBe("ONLINE");
+    expect(paymentOf("СБП")).toBe("SBP");
   });
 });
 

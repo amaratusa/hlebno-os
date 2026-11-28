@@ -75,6 +75,8 @@ model Outlet {
   posTerminals        PosTerminal[]
   writeOffActs        WriteOffAct[]
   posFinanceSettings  PosFinanceSettings?
+  paymentConfig       OutletPaymentConfig?
+  paymentTransactions PaymentTransaction[]
 
   @@index([legalEntityId])
 }
@@ -1146,6 +1148,7 @@ enum PaymentMethod {
   ONLINE
   MIXED
   OTHER
+  SBP
 }
 
 enum SaleSource {
@@ -1313,7 +1316,10 @@ model OrderPayment {
   /// Деньги, принятые (или возвращённые) в этой операции: наличные + карта.
   amountKop BigInt
   cashKop   BigInt           @default(0)
+  /// Безналичные (карта и СБП вместе).
   cardKop   BigInt           @default(0)
+  /// Из безналичных: по СБП.
+  sbpKop    BigInt           @default(0)
   /// Только для окончательного расчёта: сколько предоплаты зачтено.
   offsetKop BigInt           @default(0)
   receiptId String           @unique
@@ -1778,7 +1784,10 @@ model PosReceipt {
   discountKop         BigInt           @default(0)
   totalKop            BigInt
   cashKop             BigInt           @default(0)
+  /// Безналичные (карта и СБП вместе): так их видит ККТ (тип оплаты «электронными»).
   cardKop             BigInt           @default(0)
+  /// Из безналичных: по СБП. Картой = cardKop − sbpKop.
+  sbpKop              BigInt           @default(0)
   tenderedKop         BigInt           @default(0)
   changeKop           BigInt           @default(0)
   cardRrn             String?
@@ -1812,6 +1821,8 @@ model PosReceipt {
   lines     PosReceiptLine[]
   movements StockMovement[]
   orderPayment OrderPayment?
+  /// Платежи терминала и СБП, закрывающие безналичную часть чека (и их возвраты).
+  payments PaymentTransaction[]
 
   @@unique([shiftId, number])
   @@index([outletId, soldAt])
@@ -2172,4 +2183,102 @@ model PayrollSheet {
   updatedAt     DateTime      @updatedAt
 
   @@unique([legalEntityId, month])
+}
+
+// ───────────────────────── Платежи: банковский терминал и СБП ─────────────────────────
+
+enum PaymentChannel {
+  CARD
+  SBP
+}
+
+enum PaymentTxKind {
+  PAYMENT
+  REFUND
+}
+
+enum PaymentTxStatus {
+  /// Ждём покупателя или ответ банка.
+  PENDING
+  APPROVED
+  DECLINED
+  CANCELLED
+  /// Время ожидания вышло.
+  EXPIRED
+  ERROR
+}
+
+/// Платёжные настройки точки: какой провайдер принимает карту и СБП. Секреты хранятся зашифрованными и клиенту не отдаются.
+model OutletPaymentConfig {
+  id              String    @id @default(cuid())
+  outletId        String    @unique
+  outlet          Outlet    @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  /// manual | emulator | sber-arcus | inpas | tbank-terminal …
+  cardProvider    String    @default("manual")
+  /// none | emulator | tbank | tochka | alfa
+  sbpProvider     String    @default("none")
+  /// Руководитель может подтвердить карту вручную, если терминал не отвечает.
+  allowManualCard Boolean   @default(true)
+  cardTimeoutSec  Int       @default(90)
+  sbpTimeoutSec   Int       @default(300)
+  /// Несекретные поля по провайдерам: { [providerId]: { [field]: value } }.
+  config          Json      @default("{}")
+  /// Секретные поля, зашифрованные (AES-256-GCM): строка v1.iv.tag.data.
+  secretsEnc      String?
+  lastTestAt      DateTime?
+  lastTestOk      Boolean?
+  lastTestMessage String?
+  updatedById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+/// Операция по карте или СБП: оплата или возврат. Чек кассы пробивается только после одобренной оплаты.
+model PaymentTransaction {
+  id            String               @id @default(cuid())
+  /// Ключ идемпотентности от кассы; для возвратов — «ключ:родительский платёж».
+  clientId      String               @unique
+  legalEntityId String
+  outletId      String
+  outlet        Outlet               @relation(fields: [outletId], references: [id])
+  shiftId       String?
+  /// Идентификатор провайдера на момент операции: manual | emulator | sber-arcus | …
+  provider      String
+  emulated      Boolean              @default(false)
+  /// Подтверждено кассиром вручную (терминал банка без связи с кассой).
+  manual        Boolean              @default(false)
+  channel       PaymentChannel
+  kind          PaymentTxKind        @default(PAYMENT)
+  status        PaymentTxStatus      @default(PENDING)
+  amountKop     BigInt
+  /// SALE | PREPAYMENT | SETTLEMENT | REFUND | REVERSAL — зачем принят платёж.
+  purpose       String               @default("SALE")
+  parentId      String?
+  parent        PaymentTransaction?  @relation("PaymentRefunds", fields: [parentId], references: [id])
+  refunds       PaymentTransaction[] @relation("PaymentRefunds")
+  receiptId     String?
+  receipt       PosReceipt?          @relation(fields: [receiptId], references: [id], onDelete: SetNull)
+  providerTxId  String?
+  rrn           String?
+  authCode      String?
+  maskedPan     String?
+  cardBrand     String?
+  slipText      String?
+  /// Платёжная ссылка СБП (то, что кодируется в QR). Для эмулятора — служебная ссылка «не для оплаты».
+  qrPayload     String?
+  message       String?
+  /// Служебные данные провайдера (без секретов): решение эмулятора, коды ответа.
+  raw           Json?
+  offline       Boolean              @default(false)
+  createdById   String?
+  approvedById  String?
+  expiresAt     DateTime?
+  finishedAt    DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@index([outletId, createdAt])
+  @@index([receiptId])
+  @@index([parentId])
+  @@index([status])
 }

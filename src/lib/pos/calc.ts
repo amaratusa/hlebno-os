@@ -70,18 +70,23 @@ export function discountBp(subtotalKop: number, discountKop: number): number {
 }
 
 export interface PaymentInput {
-  /** Сколько оплачено картой. */
+  /** Сколько оплачено безналично (карта и СБП вместе). */
   cardKop: number;
+  /** Из безналичных: сколько по СБП. */
+  sbpKop?: number;
   /** Сколько наличных дал покупатель (для сдачи). */
   tenderedKop: number;
 }
 
 export interface PaymentSplit {
   cashKop: number;
+  /** Безналичные (карта и СБП вместе): так их видит ККТ. */
   cardKop: number;
+  /** Из безналичных: по СБП. */
+  sbpKop: number;
   tenderedKop: number;
   changeKop: number;
-  method: "CASH" | "CARD" | "MIXED";
+  method: "CASH" | "CARD" | "SBP" | "MIXED";
 }
 
 /**
@@ -90,12 +95,43 @@ export interface PaymentSplit {
  */
 export function splitPayment(totalKop: number, p: PaymentInput): PaymentSplit {
   if (p.cardKop < 0 || p.tenderedKop < 0) throw new Error("Сумма оплаты не может быть отрицательной");
-  if (p.cardKop > totalKop) throw new Error("Картой нельзя оплатить больше суммы чека");
+  const sbpKop = p.sbpKop ?? 0;
+  if (sbpKop < 0 || sbpKop > p.cardKop) throw new Error("Сумма по СБП не может быть больше безналичной части");
+  if (p.cardKop > totalKop) throw new Error("Безналичными нельзя оплатить больше суммы чека");
   const cashKop = totalKop - p.cardKop;
   if (cashKop > 0 && p.tenderedKop < cashKop) throw new Error(`Не хватает наличных: нужно ещё ${((cashKop - p.tenderedKop) / 100).toFixed(2)} ₽`);
   const tenderedKop = cashKop > 0 ? p.tenderedKop : 0;
   const changeKop = tenderedKop - cashKop;
-  return { cashKop, cardKop: p.cardKop, tenderedKop, changeKop, method: p.cardKop === 0 ? "CASH" : cashKop === 0 ? "CARD" : "MIXED" };
+  const method = p.cardKop === 0 ? "CASH" : cashKop > 0 ? "MIXED" : sbpKop === p.cardKop ? "SBP" : sbpKop === 0 ? "CARD" : "MIXED";
+  return { cashKop, cardKop: p.cardKop, sbpKop, tenderedKop, changeKop, method };
+}
+
+/** Способ оплаты для продажи по итоговым деньгам: наличные, карта, СБП или смешанная. */
+export function paymentMethodOf(m: { cashKop: number; cardKop: number; sbpKop: number }): "CASH" | "CARD" | "SBP" | "MIXED" {
+  if (m.cardKop <= 0) return "CASH";
+  if (m.cashKop > 0) return "MIXED";
+  if (m.sbpKop >= m.cardKop) return "SBP";
+  return m.sbpKop > 0 ? "MIXED" : "CARD";
+}
+
+/** Карта без СБП из безналичной суммы (карта и СБП хранятся вместе). */
+export const cardOnlyKop = (m: { cardKop: number; sbpKop?: number }) => m.cardKop - (m.sbpKop ?? 0);
+
+/**
+ * Возврат по каналам: безналичная часть возвращается на ту же карту и в тот же СБП, что платили, остаток — наличными.
+ * Сначала на карту (до оплаченного ею), затем по СБП, затем наличные.
+ * cardKop в результате — карта без СБП; безналичные всего = cardKop + sbpKop.
+ */
+export function refundChannels(
+  refundKop: number,
+  original: { cardKop: number; sbpKop: number; cashKop: number },
+  already: { cardKop: number; sbpKop: number } = { cardKop: 0, sbpKop: 0 },
+): { cardKop: number; sbpKop: number; cashKop: number } {
+  const cardLeft = Math.max(0, original.cardKop - original.sbpKop - (already.cardKop - already.sbpKop));
+  const sbpLeft = Math.max(0, original.sbpKop - already.sbpKop);
+  const card = Math.min(refundKop, cardLeft);
+  const sbp = Math.min(refundKop - card, sbpLeft);
+  return { cardKop: card, sbpKop: sbp, cashKop: refundKop - card - sbp };
 }
 
 /** Возврат идёт теми же способами, что и оплата: сначала на карту (не больше оплаченного картой), остальное наличными. */
@@ -110,7 +146,10 @@ export interface ShiftReceiptLite {
   status: "PENDING" | "FISCALIZED" | "FAILED" | "CANCELLED";
   totalKop: number;
   cashKop: number;
+  /** Безналичные: карта и СБП вместе. */
   cardKop: number;
+  /** Из безналичных: по СБП. */
+  sbpKop?: number;
   discountKop: number;
   /** Назначение чека; без поля — обычная продажа или возврат. */
   payKind?: "SALE" | "PREPAYMENT" | "SETTLEMENT" | "PREPAY_REFUND";
@@ -127,12 +166,15 @@ export interface ShiftTotals {
   salesCount: number;
   salesKop: number;
   salesCashKop: number;
+  /** Безналичные продажи (карта и СБП вместе): в финансы уходят одной суммой. Карта без СБП = salesCardKop − salesSbpKop. */
   salesCardKop: number;
+  salesSbpKop: number;
   discountKop: number;
   refundsCount: number;
   refundsKop: number;
   refundsCashKop: number;
   refundsCardKop: number;
+  refundsSbpKop: number;
   cashInKop: number;
   cashOutKop: number;
   /** Выручка за вычетом возвратов. */
@@ -147,11 +189,13 @@ export interface ShiftTotals {
   prepaymentsKop: number;
   prepaymentsCashKop: number;
   prepaymentsCardKop: number;
+  prepaymentsSbpKop: number;
   /** Возвраты предоплат (отмена заказа, переплата при сборке). */
   prepayRefundsCount: number;
   prepayRefundsKop: number;
   prepayRefundsCashKop: number;
   prepayRefundsCardKop: number;
+  prepayRefundsSbpKop: number;
   /** Окончательные расчёты по заказам: сколько предоплаты зачтено в выручку. */
   settlementsCount: number;
   prepaidOffsetKop: number;
@@ -160,25 +204,25 @@ export interface ShiftTotals {
 /** Итоги смены (X- и Z-отчёт). Аннулированные чеки не учитываются, неотправленные в ККТ — учитываются и считаются отдельно. */
 export function shiftTotals(openingCashKop: number, receipts: ShiftReceiptLite[], cashOps: CashOpLite[]): ShiftTotals {
   const t: ShiftTotals = {
-    salesCount: 0, salesKop: 0, salesCashKop: 0, salesCardKop: 0, discountKop: 0,
-    refundsCount: 0, refundsKop: 0, refundsCashKop: 0, refundsCardKop: 0,
+    salesCount: 0, salesKop: 0, salesCashKop: 0, salesCardKop: 0, salesSbpKop: 0, discountKop: 0,
+    refundsCount: 0, refundsKop: 0, refundsCashKop: 0, refundsCardKop: 0, refundsSbpKop: 0,
     cashInKop: 0, cashOutKop: 0, netKop: 0, expectedCashKop: 0, pendingCount: 0, cancelledCount: 0, averageKop: 0,
-    prepaymentsCount: 0, prepaymentsKop: 0, prepaymentsCashKop: 0, prepaymentsCardKop: 0,
-    prepayRefundsCount: 0, prepayRefundsKop: 0, prepayRefundsCashKop: 0, prepayRefundsCardKop: 0, settlementsCount: 0, prepaidOffsetKop: 0,
+    prepaymentsCount: 0, prepaymentsKop: 0, prepaymentsCashKop: 0, prepaymentsCardKop: 0, prepaymentsSbpKop: 0,
+    prepayRefundsCount: 0, prepayRefundsKop: 0, prepayRefundsCashKop: 0, prepayRefundsCardKop: 0, prepayRefundsSbpKop: 0, settlementsCount: 0, prepaidOffsetKop: 0,
   };
   for (const r of receipts) {
     if (r.status === "CANCELLED") { t.cancelledCount++; continue; }
     if (r.status !== "FISCALIZED") t.pendingCount++;
     if (r.payKind === "PREPAYMENT") {
       // Аванс: деньги в кассе есть, выручки ещё нет.
-      t.prepaymentsCount++; t.prepaymentsKop += r.totalKop; t.prepaymentsCashKop += r.cashKop; t.prepaymentsCardKop += r.cardKop;
+      t.prepaymentsCount++; t.prepaymentsKop += r.totalKop; t.prepaymentsCashKop += r.cashKop; t.prepaymentsCardKop += r.cardKop; t.prepaymentsSbpKop += r.sbpKop ?? 0;
     } else if (r.payKind === "PREPAY_REFUND") {
-      t.prepayRefundsCount++; t.prepayRefundsKop += r.totalKop; t.prepayRefundsCashKop += r.cashKop; t.prepayRefundsCardKop += r.cardKop;
+      t.prepayRefundsCount++; t.prepayRefundsKop += r.totalKop; t.prepayRefundsCashKop += r.cashKop; t.prepayRefundsCardKop += r.cardKop; t.prepayRefundsSbpKop += r.sbpKop ?? 0;
     } else if (r.type === "SALE") {
       if (r.payKind === "SETTLEMENT") { t.settlementsCount++; t.prepaidOffsetKop += r.prepaidOffsetKop ?? 0; }
-      t.salesCount++; t.salesKop += r.totalKop; t.salesCashKop += r.cashKop; t.salesCardKop += r.cardKop; t.discountKop += r.discountKop;
+      t.salesCount++; t.salesKop += r.totalKop; t.salesCashKop += r.cashKop; t.salesCardKop += r.cardKop; t.salesSbpKop += r.sbpKop ?? 0; t.discountKop += r.discountKop;
     } else {
-      t.refundsCount++; t.refundsKop += r.totalKop; t.refundsCashKop += r.cashKop; t.refundsCardKop += r.cardKop;
+      t.refundsCount++; t.refundsKop += r.totalKop; t.refundsCashKop += r.cashKop; t.refundsCardKop += r.cardKop; t.refundsSbpKop += r.sbpKop ?? 0;
     }
   }
   for (const o of cashOps) {

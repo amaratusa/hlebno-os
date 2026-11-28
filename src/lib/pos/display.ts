@@ -8,6 +8,21 @@ export const displayLineSchema = z.object({
   amountKop: kop,
 });
 
+/**
+ * Электронная оплата на экране покупателя: ожидание (СБП — QR на сумму, карта — «приложите карту»), успех, отказ или время вышло.
+ * QR передаётся строкой платёжной ссылки, картинку рисует сам экран.
+ */
+export const displayPaySchema = z.object({
+  channel: z.enum(["CARD", "SBP"]),
+  state: z.enum(["waiting", "approved", "failed", "timeout", "cancelled"]),
+  amountKop: kop,
+  qr: z.string().max(1000).nullable(),
+  emulated: z.boolean(),
+  expiresAt: z.string().max(40).nullable(),
+  message: z.string().max(200).nullable(),
+});
+export type DisplayPay = z.infer<typeof displayPaySchema>;
+
 /** Состояние, которое касса показывает покупателю. */
 export const displayMsgSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("idle"), outlet: z.string().max(120).nullable() }),
@@ -22,7 +37,9 @@ export const displayMsgSchema = z.discriminatedUnion("type", [
     type: z.literal("paying"),
     lines: z.array(displayLineSchema).max(200),
     totalKop: kop,
-    method: z.enum(["cash", "card", "mixed"]).nullish(),
+    method: z.enum(["cash", "card", "sbp", "mixed"]).nullish(),
+    /** Идёт оплата картой на терминале или по СБП: покупателю — QR или подсказка у терминала. */
+    pay: displayPaySchema.nullish(),
   }),
   z.object({
     type: z.literal("paid"),

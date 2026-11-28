@@ -17,7 +17,9 @@ import { api, ApiError } from "@/lib/api-client";
 import { formatRub } from "@/lib/money";
 import { parseWeightBarcode, priceCart } from "@/lib/pos/calc";
 import { modifiersLabel, selectionKey } from "@/lib/pos/modifiers";
-import { EmulatorCardTerminal, EmulatorScale, ManualCardTerminal, SerialScaleStub } from "@/lib/pos/devices";
+import { EmulatorScale, SerialScaleStub } from "@/lib/pos/devices";
+import type { DisplayPay } from "@/lib/pos/display";
+import { makePayApi } from "./pay-api";
 import { newId, receiptQrString, type FiscalResult } from "@/lib/pos/fiscal";
 import { OfflineQueue } from "@/lib/pos/offline-queue";
 import { posColor } from "@/lib/pos/colors";
@@ -57,6 +59,7 @@ export function PosApp() {
   const [modFor, setModFor] = useState<{ product: PosProduct; qtyMilli: number; key?: string; initial?: string[] } | null>(null);
   const [discountOpen, setDiscountOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [displayPay, setDisplayPay] = useState<DisplayPay | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [receiptsKey, setReceiptsKey] = useState(0);
@@ -96,7 +99,6 @@ export function PosApp() {
   const emulated = settings?.mode === "emulator";
   const q = useMemo(() => (typeof window !== "undefined" && outletId ? new OfflineQueue(window.localStorage, outletId) : null), [outletId]);
   const scale = useMemo(() => (emulated ? new EmulatorScale() : new SerialScaleStub()), [emulated]);
-  const terminal = useMemo(() => (emulated ? new EmulatorCardTerminal() : new ManualCardTerminal()), [emulated]);
   const outletName = boot?.outlets.find((o) => o.id === outletId)?.name ?? "";
 
   // ── Загрузка ──
@@ -253,10 +255,10 @@ export function PosApp() {
   useEffect(() => {
     if (result) return;
     const lines = priced.lines.map((l, i) => ({ name: l.name, qty: qtyLabel(l.qtyMilli, !!cart[i]?.product.isWeighted, cart[i]?.product.unit), amountKop: l.amountKop }));
-    if (payOpen && cart.length) post({ type: "paying", lines, totalKop: priced.totalKop }, true);
+    if (payOpen && cart.length) post({ type: "paying", lines, totalKop: priced.totalKop, pay: displayPay }, true);
     else if (!cart.length) post({ type: "idle", outlet: outletName || null }, true);
     else post({ type: "cart", lines, subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop });
-  }, [cart, priced, post, outletName, result, payOpen]);
+  }, [cart, priced, post, outletName, result, payOpen, displayPay]);
 
   /** Добавить строку: тот же товар с тем же набором модификаторов складывается, другой набор — отдельная строка. */
   const addLine = useCallback((p: PosProduct, qtyMilli: number, modIds: string[] = []) => {
@@ -355,14 +357,18 @@ export function PosApp() {
     }
   }
 
+  const payApi = makePayApi({ outletId: outletId ?? "", payments: boot?.payments, online, allowOfflineSale: true, purpose: "SALE", withApproval, onDisplay: setDisplayPay });
+
   // ── Продажа ──
   async function checkout(p: PayInput) {
     if (!boot || !outletId || !settings) return;
     const clientId = newId();
     const payload = {
       clientId, outletId, lines: cart.map((l) => ({ productId: l.product.id, qtyMilli: l.qtyMilli, priceKop: lineUnitPrice(l), modifierIds: l.modIds ?? [] })),
-      discountBp: discount.kop ? 0 : discount.bp, discountKop: discount.kop, cardKop: p.cardKop, tenderedKop: p.tenderedKop, cardRrn: p.cardRrn, cardAuthCode: p.cardAuthCode,
+      discountBp: discount.kop ? 0 : discount.bp, discountKop: discount.kop, cardKop: p.cardKop, sbpKop: p.sbpKop, paymentIds: p.paymentIds, tenderedKop: p.tenderedKop, cardRrn: p.cardRrn, cardAuthCode: p.cardAuthCode,
       customerContact: p.customerContact, electronicOnly: p.electronicOnly,
+      // Карта подтверждена по слипу без связи: чек идёт как офлайн-продажа и в сверке помечен ручным.
+      ...(p.offlineCard ? { offline: true, soldAt: new Date().toISOString() } : {}),
     };
     const total = priced.totalKop;
     const change = Math.max(0, p.tenderedKop - (total - p.cardKop));
@@ -428,7 +434,7 @@ export function PosApp() {
         setBusy(null);
         if (err) toast.error(`Возврат записан, но ККТ ответила: ${err}. Повторите пробитие в списке чеков`);
       }
-      toast.success(`Возврат ${formatRub(res.receipt.totalKop)}${res.receipt.cashKop ? ` · выдайте наличными ${formatRub(res.receipt.cashKop)}` : ""}${res.receipt.cardKop ? ` · на карту ${formatRub(res.receipt.cardKop)}` : ""}`);
+      toast.success(`Возврат ${formatRub(res.receipt.totalKop)}${res.receipt.cashKop ? ` · выдайте наличными ${formatRub(res.receipt.cashKop)}` : ""}${res.receipt.cardKop - (res.receipt.sbpKop ?? 0) > 0 ? ` · на карту ${formatRub(res.receipt.cardKop - (res.receipt.sbpKop ?? 0))}` : ""}${res.receipt.sbpKop ? ` · по СБП ${formatRub(res.receipt.sbpKop)}` : ""}`);
       void refreshShift();
       return true;
     } catch (e) {
@@ -833,7 +839,7 @@ export function PosApp() {
         onOpenHere={openDisplayHere}
         onRotate={() => { setDisplayBusy(true); void ensureDisplay(true).catch((e) => toast.error(e instanceof Error ? e.message : "Не удалось обновить код")).finally(() => setDisplayBusy(false)); }}
       />
-      <PaymentDialog open={payOpen} totalKop={priced.totalKop} terminal={terminal} onClose={() => setPayOpen(false)} onPay={checkout} />
+      <PaymentDialog open={payOpen} totalKop={priced.totalKop} pay={payApi} onClose={() => setPayOpen(false)} onPay={checkout} />
       {outletId && <PreordersSheet open={ordersOpen} onOpenChange={setOrdersOpen} outletId={outletId} onChanged={() => { void refreshShift(); setReceiptsKey((k) => k + 1); }} />}
       <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
       <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />

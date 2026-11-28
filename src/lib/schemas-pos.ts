@@ -41,7 +41,12 @@ export const posSaleSchema = z.object({
   lines: z.array(posLineSchema).min(1, "Чек пустой").max(200),
   discountBp: z.number().int().min(0).max(10000).default(0),
   discountKop: kop.default(0),
+  /** Безналичные (карта и СБП вместе). */
   cardKop: kop.default(0),
+  /** Из безналичных: по СБП. */
+  sbpKop: kop.default(0),
+  /** Одобренные платежи терминала и СБП (id из /pos/payments), закрывающие безналичную часть. */
+  paymentIds: z.array(id).max(10).default([]),
   tenderedKop: kop.default(0),
   cardRrn: z.string().trim().max(40).nullish(),
   cardAuthCode: z.string().trim().max(20).nullish(),
@@ -69,7 +74,11 @@ export const posCancelSchema = z.object({ reason: z.string().trim().min(3, "Ук
 const payParts = {
   clientId: uuid,
   outletId: id,
+  /** Безналичные (карта и СБП вместе). */
   cardKop: kop.default(0),
+  /** Из безналичных: по СБП. */
+  sbpKop: kop.default(0),
+  paymentIds: z.array(id).max(10).default([]),
   tenderedKop: kop.default(0),
   cardRrn: z.string().trim().max(40).nullish(),
   cardAuthCode: z.string().trim().max(20).nullish(),
@@ -109,3 +118,29 @@ export const atolSettingsSchema = z.object({
 const terminalKey = z.string().regex(/^[\w-]{8,64}$/, "Некорректный ключ терминала");
 export const displaySessionSchema = z.object({ outletId: id, terminalKey, rotate: z.boolean().default(false) });
 export const displayPushSchema = z.object({ outletId: id, terminalKey, state: displayMsgSchema, at: z.number().int().positive().optional() });
+
+// ───────────────────────── Платежи: терминал и СБП ─────────────────────────
+
+const providerPatch = z.object({
+  config: z.record(z.string().max(60), z.string().max(400)).default({}),
+  /** Секрет: строка — задать, null — удалить, пусто или нет поля — оставить как есть. */
+  secrets: z.record(z.string().max(60), z.string().max(8000).nullable()).default({}),
+});
+export const paymentSettingsSchema = z.object({
+  outletId: id,
+  cardProvider: z.string().trim().min(1).max(40),
+  sbpProvider: z.string().trim().min(1).max(40),
+  allowManualCard: z.boolean(),
+  cardTimeoutSec: z.number().int().min(20).max(300),
+  sbpTimeoutSec: z.number().int().min(60).max(1800),
+  providers: z.record(z.string().max(40), providerPatch).default({}),
+});
+export const paymentTestSchema = z.object({ outletId: id, channel: z.enum(["CARD", "SBP"]) });
+const payAmount = z.number().int().min(1, "Укажите сумму").max(1_000_000_000_00);
+export const payStartSchema = z.object({ clientId: uuid, outletId: id, channel: z.enum(["CARD", "SBP"]), amountKop: payAmount, purpose: z.enum(["SALE", "PREPAYMENT", "SETTLEMENT"]).default("SALE") });
+export const payManualSchema = z.object({
+  clientId: uuid, outletId: id, amountKop: payAmount, purpose: z.enum(["SALE", "PREPAYMENT", "SETTLEMENT"]).default("SALE"),
+  rrn: z.string().trim().max(40).nullish(), authCode: z.string().trim().max(20).nullish(), approval: approvalSchema,
+});
+export const payEmulateSchema = z.object({ decision: z.enum(["paid", "declined"]) });
+export const payReverseSchema = z.object({ reason: z.string().trim().min(3, "Укажите причину").max(300), approval: approvalSchema });

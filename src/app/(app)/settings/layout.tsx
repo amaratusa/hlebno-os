@@ -6,7 +6,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
   const ctx = await getServerCtx();
   return (
     <>
-      <SettingsNav users={!!ctx && can(ctx, "users.manage")} company={!!ctx && can(ctx, "settings.manage")} />
+      <SettingsNav users={!!ctx && can(ctx, "users.manage")} company={!!ctx && can(ctx, "settings.manage")} payments={!!ctx && can(ctx, "integrations.manage")} />
       {children}
     </>
   );

@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Maximize } from "lucide-react";
+import { CheckCircle2, CreditCard, Maximize, XCircle } from "lucide-react";
 import { formatRub } from "@/lib/money";
-import { parseDisplayMsg, type DisplayMsg } from "@/lib/pos/display";
+import { parseDisplayMsg, type DisplayMsg, type DisplayPay } from "@/lib/pos/display";
+import { fmtCountdown, secondsLeft } from "@/lib/pos/payments";
 import { OUTLET_KEY, displayChannel, getTerminalKey, readCachedDisplay } from "../lib";
 
 const POLL_MS = 1500;
@@ -38,7 +39,8 @@ export function DisplayView({ token }: { token?: string | null }) {
   const apply = useCallback((next: DisplayMsg) => {
     setMsg(next);
     setError(null);
-    if (next.type === "paid" && next.qr) void QRCode.toDataURL(next.qr, { margin: 1, width: 360 }).then(setQr);
+    const code = next.type === "paid" ? next.qr : next.type === "paying" && next.pay?.state === "waiting" ? next.pay.qr : null;
+    if (code) void QRCode.toDataURL(code, { margin: 1, width: 480 }).then(setQr);
     else setQr(null);
   }, []);
 
@@ -88,7 +90,8 @@ export function DisplayView({ token }: { token?: string | null }) {
           <div className="text-lg text-muted-foreground sm:text-2xl">Добро пожаловать{msg.outlet ? ` · ${msg.outlet}` : ""}</div>
         </div>
       )}
-      {(msg.type === "cart" || msg.type === "paying") && (
+      {msg.type === "paying" && msg.pay && <PayScreen pay={msg.pay} totalKop={msg.totalKop} qr={qr} />}
+      {(msg.type === "cart" || (msg.type === "paying" && !msg.pay)) && (
         <div className="flex min-h-0 flex-1 flex-col p-6 sm:p-10">
           <div className="mb-4 text-sm font-medium text-muted-foreground sm:text-base">{msg.type === "paying" ? "Идёт оплата" : "Ваш заказ"}</div>
           <div className="min-h-0 flex-1 overflow-hidden">
@@ -119,6 +122,59 @@ export function DisplayView({ token }: { token?: string | null }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Электронная оплата: СБП — крупный QR на сумму, карта — подсказка у терминала, затем итог. */
+function PayScreen({ pay, totalKop, qr }: { pay: DisplayPay; totalKop: number; qr: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (pay.state !== "waiting" || !pay.expiresAt) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [pay.state, pay.expiresAt]);
+  const left = pay.state === "waiting" ? secondsLeft(pay.expiresAt, now) : null;
+  const sbp = pay.channel === "SBP";
+  if (pay.state === "approved") {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+        <CheckCircle2 className="size-24 text-olive sm:size-32" />
+        <div className="text-5xl font-semibold sm:text-7xl">Оплачено</div>
+        <div className="num text-3xl text-muted-foreground sm:text-5xl">{formatRub(pay.amountKop)}</div>
+      </div>
+    );
+  }
+  if (pay.state !== "waiting") {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+        <XCircle className="size-24 text-destructive sm:size-32" />
+        <div className="text-4xl font-semibold sm:text-6xl">{pay.state === "timeout" ? "Время вышло" : pay.state === "cancelled" ? "Оплата отменена" : "Оплата не прошла"}</div>
+        <div className="text-xl text-muted-foreground sm:text-3xl">Обратитесь к кассиру</div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-5 p-6 text-center">
+      <div className="text-xl font-medium text-muted-foreground sm:text-3xl">К оплате</div>
+      <div className="num text-6xl font-semibold tracking-tight sm:text-8xl">{formatRub(pay.amountKop || totalKop)}</div>
+      {sbp ? (
+        <div className="grid justify-items-center gap-3">
+          {qr ? (
+            // eslint-disable-next-line @next/next/no-img-element -- QR-код из data URL
+            <img src={qr} alt="QR-код для оплаты по СБП" className="size-64 rounded-2xl bg-white p-3 sm:size-96" />
+          ) : <div className="size-64 animate-pulse rounded-2xl bg-muted sm:size-96" />}
+          <div className="text-xl sm:text-3xl">Оплата по СБП: отсканируйте QR в приложении банка</div>
+          {left != null && <div className="num text-lg text-muted-foreground sm:text-2xl">QR действует ещё {fmtCountdown(left)}</div>}
+        </div>
+      ) : (
+        <div className="grid justify-items-center gap-3">
+          <CreditCard className="size-24 text-muted-foreground sm:size-32" />
+          <div className="text-xl sm:text-3xl">Приложите, вставьте карту или телефон к терминалу</div>
+          {left != null && <div className="num text-lg text-muted-foreground sm:text-2xl">Ожидаем оплату · {fmtCountdown(left)}</div>}
+        </div>
+      )}
+      {pay.emulated && <div className="rounded-full bg-warning-soft px-4 py-1 text-sm font-medium text-foreground sm:text-base">Демо: эмулятор, QR не настоящий</div>}
     </div>
   );
 }

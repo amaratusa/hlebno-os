@@ -3,6 +3,7 @@
 import { api } from "@/lib/api-client";
 import { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg } from "@/lib/pos/display";
 import type { PosNav } from "@/lib/pos/terminal";
+import type { PaymentView, PosPayments } from "@/lib/pos/payments";
 import { lineNameWith, selectedOptions, unitPriceWith, type ModGroup, type ModOption } from "@/lib/pos/modifiers";
 import { AtolWebServerAdapter, DEFAULT_ATOL_SETTINGS, FiscalError, type AtolSettings, type FiscalResult, type FiscalTask } from "@/lib/pos/fiscal";
 
@@ -15,10 +16,12 @@ export interface PosGroup { id: string; name: string }
 export interface Cashier { id: string; name: string; role: string; canApprove: boolean }
 export interface ShiftTotals {
   salesCount: number; salesKop: number; salesCashKop: number; salesCardKop: number; discountKop: number; refundsCount: number; refundsKop: number;
-  refundsCashKop: number; refundsCardKop: number; cashInKop: number; cashOutKop: number; netKop: number; expectedCashKop: number; pendingCount: number; cancelledCount: number; averageKop: number;
+  refundsCashKop: number; refundsCardKop: number;
+  /** Из безналичных (salesCardKop = карта + СБП): сколько по СБП. Нет в Z-отчётах до появления СБП. */
+  salesSbpKop?: number; refundsSbpKop?: number; cashInKop: number; cashOutKop: number; netKop: number; expectedCashKop: number; pendingCount: number; cancelledCount: number; averageKop: number;
   /** Предоплаты по заказам (аванс, не выручка). Нет в Z-отчётах, закрытых до появления предоплат. */
-  prepaymentsCount?: number; prepaymentsKop?: number; prepaymentsCashKop?: number; prepaymentsCardKop?: number;
-  prepayRefundsCount?: number; prepayRefundsKop?: number; prepayRefundsCashKop?: number; prepayRefundsCardKop?: number; settlementsCount?: number; prepaidOffsetKop?: number;
+  prepaymentsCount?: number; prepaymentsKop?: number; prepaymentsCashKop?: number; prepaymentsCardKop?: number; prepaymentsSbpKop?: number;
+  prepayRefundsCount?: number; prepayRefundsKop?: number; prepayRefundsCashKop?: number; prepayRefundsCardKop?: number; prepayRefundsSbpKop?: number; settlementsCount?: number; prepaidOffsetKop?: number;
 }
 export interface ConsumptionRow { itemId: string; name: string; unit: string; qtyMilli: number; costKop: number | null }
 export interface Shift {
@@ -32,7 +35,9 @@ export interface Shift {
 export interface ReceiptLine { id: string; productId: string | null; modifiers?: { id: string; name: string; groupName: string; priceDeltaKop: number }[]; name: string; isWeighted: boolean; unit: string; qtyMilli: number; priceKop: number; discountKop: number; amountKop: number; refundedQtyMilli: number }
 export interface Receipt {
   id: string; clientId: string; number: number; shiftId: string; shiftNumber?: number; type: "SALE" | "REFUND"; payKind?: "SALE" | "PREPAYMENT" | "SETTLEMENT" | "PREPAY_REFUND"; orderNumber?: number | null; prepaidOffsetKop?: number; prepayMethod?: string | null; status: "PENDING" | "FISCALIZED" | "FAILED" | "CANCELLED";
-  soldAt: string; subtotalKop: number; discountKop: number; totalKop: number; cashKop: number; cardKop: number; tenderedKop: number; changeKop: number;
+  soldAt: string; subtotalKop: number; discountKop: number; totalKop: number; cashKop: number; cardKop: number; sbpKop?: number; cardRrn?: string | null; tenderedKop: number; changeKop: number;
+  /** Платежи терминала и СБП этого чека (оплаты и возвраты). */
+  payments?: (PaymentView & { parentId?: string | null })[];
   customerContact: string | null; fiscalMode: string; fiscalDocNumber: number | null; fiscalSign: string | null; fiscalReceiptNumber: number | null; fnNumber: string | null;
   fiscalAt: string | null; fiscalError: string | null; cancelReason: string | null; offline: boolean; refundOfId: string | null;
   cashier: { name: string }; approvedBy: { name: string } | null; lines: ReceiptLine[]; refunds: { id: string; status: string; totalKop: number }[];
@@ -51,6 +56,8 @@ export interface Boot {
   /** Можно отмечать браузеры как кассы точек (settings.manage). */
   canTerminals: boolean;
   nav: PosNav;
+  /** Как на этой точке работают карта и СБП. Нет у старого кэша. */
+  payments?: PosPayments | null;
 }
 
 /** Чек кассы на время смены кассира на кассе точки (sessionStorage): следующий кассир продолжит. */

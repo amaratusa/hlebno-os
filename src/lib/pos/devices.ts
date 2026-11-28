@@ -1,6 +1,7 @@
 /**
- * Периферия кассы: весы и банковский терминал. Здесь — общие интерфейсы и простые реализации.
- * Настоящие драйверы (весы MERTECH по COM/USB, терминал банка) подключаются на этапе 2 без изменения экрана кассы.
+ * Периферия кассы: весы. Здесь — общие интерфейсы и простые реализации.
+ * Настоящий драйвер весов MERTECH по COM/USB подключается после проверки на весах без изменения экрана кассы.
+ * Банковский терминал и СБП — отдельно: src/server/payments (провайдеры) и src/lib/pos/payments.ts (каталог).
  */
 
 export interface ScaleReading { grams: number; stable: boolean }
@@ -41,44 +42,5 @@ export class SerialScaleStub implements ScaleAdapter {
   readonly title = "Весы MERTECH (USB/COM)";
   async read(): Promise<ScaleReading> {
     throw new Error("Драйвер весов MERTECH подключим после проверки на ваших весах. Пока введите вес вручную");
-  }
-}
-
-export interface CardPaymentResult { approved: boolean; rrn?: string | null; authCode?: string | null; message?: string }
-
-export interface CardTerminalAdapter {
-  readonly kind: "manual" | "emulator";
-  readonly title: string;
-  /** true — терминал не связан с кассой, кассир подтверждает оплату вручную. */
-  readonly manualConfirm: boolean;
-  pay(amountKop: number): Promise<CardPaymentResult>;
-  refund(amountKop: number, rrn?: string | null): Promise<CardPaymentResult>;
-}
-
-/** Отдельный терминал банка: сумма набирается на терминале, кассир подтверждает «Оплата прошла». */
-export class ManualCardTerminal implements CardTerminalAdapter {
-  readonly kind = "manual" as const;
-  readonly title = "Терминал банка (подтверждение вручную)";
-  readonly manualConfirm = true;
-  async pay(): Promise<CardPaymentResult> {
-    return { approved: true, message: "Подтверждено кассиром" };
-  }
-  async refund(): Promise<CardPaymentResult> {
-    return { approved: true, message: "Подтверждено кассиром" };
-  }
-}
-
-/** Эмулятор терминала: одобряет оплату и выдаёт фиктивный RRN. */
-export class EmulatorCardTerminal implements CardTerminalAdapter {
-  readonly kind = "emulator" as const;
-  readonly title = "Эмулятор терминала";
-  readonly manualConfirm = false;
-  async pay(): Promise<CardPaymentResult> {
-    await new Promise((r) => setTimeout(r, 600));
-    return { approved: true, rrn: String(Date.now()).slice(-12), authCode: String(Math.floor(100000 + Math.random() * 899999)) };
-  }
-  async refund(_amountKop: number, rrn?: string | null): Promise<CardPaymentResult> {
-    await new Promise((r) => setTimeout(r, 600));
-    return { approved: true, rrn: rrn ?? null };
   }
 }

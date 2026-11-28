@@ -22,6 +22,7 @@ import { badRequest } from "../errors";
 import { opsRoutes } from "./routes-ops";
 import { messengerRoutes } from "./routes-messenger";
 import { posRoutes } from "./routes-pos";
+import { paymentRoutes } from "./routes-payments";
 import { terminalRoutes } from "./routes-terminal";
 import { earningsRoutes } from "./routes-earnings";
 import * as recovery from "../services/recovery";
@@ -211,6 +212,7 @@ export const routes: RouteDef[] = [
   ...opsRoutes,
   ...messengerRoutes,
   ...posRoutes,
+  ...paymentRoutes,
   ...terminalRoutes,
   ...earningsRoutes,
 ];

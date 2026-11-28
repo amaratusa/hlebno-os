@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Ban, CheckCircle2, Loader2, PackageCheck, Search, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,8 @@ import { Pill, type Tone } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/dates";
 import { formatRub } from "@/lib/money";
-import { EmulatorCardTerminal, ManualCardTerminal } from "@/lib/pos/devices";
+import type { PosPayments } from "@/lib/pos/payments";
+import { makePayApi } from "../pay-api";
 import { newId, type FiscalTask } from "@/lib/pos/fiscal";
 import { calcOrderTotals, deliveryFee, parsePackedGrams, prepayRefundSplit, settlementPlan } from "@/lib/pos/preorder";
 import { ORDER_PAYMENT_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
@@ -39,7 +40,7 @@ export interface PosOrder {
 }
 export interface OrderCtx {
   outlet: { id: string; name: string }; emulated: boolean; canApprove: boolean; approvers: { id: string; name: string }[]; shift: { id: string; number: number } | null;
-  settings: PosSettings;
+  settings: PosSettings; payments?: PosPayments | null;
 }
 interface OrderReceiptDto { id: string; status: string; fiscalError: string | null; fiscalMode: string }
 interface OrderOpResult { receipts?: { receipt: OrderReceiptDto; task: FiscalTask | null }[]; order: PosOrder; duplicate: boolean }
@@ -91,7 +92,6 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
   const [reason, setReason] = useState("");
   const [approval, setApproval] = useState<{ reason: string; resolve: (a: Approval) => void } | null>(null);
 
-  const terminal = useMemo(() => (ctx?.emulated ? new EmulatorCardTerminal() : new ManualCardTerminal()), [ctx?.emulated]);
   const closed = order.status === "DONE" || order.status === "CANCELLED" || !!order.settledAt;
   const legacyPaid = order.payments.length === 0 && order.paymentStatus === "PAID";
   const pay = order.pay;
@@ -157,7 +157,8 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
     }
   }
 
-  const payBody = (p: PayInput) => ({ cardKop: p.cardKop, tenderedKop: p.tenderedKop, cardRrn: p.cardRrn, cardAuthCode: p.cardAuthCode, customerContact: p.customerContact, electronicOnly: p.electronicOnly });
+  const payApi = (purpose: "PREPAYMENT" | "SETTLEMENT") => makePayApi({ outletId, payments: ctx?.payments, online: typeof navigator === "undefined" || navigator.onLine, allowOfflineSale: false, purpose, withApproval });
+  const payBody = (p: PayInput) => ({ cardKop: p.cardKop, sbpKop: p.sbpKop, paymentIds: p.paymentIds, tenderedKop: p.tenderedKop, cardRrn: p.cardRrn, cardAuthCode: p.cardAuthCode, customerContact: p.customerContact, electronicOnly: p.electronicOnly });
 
   async function doPrepay(p: PayInput) {
     if (!payAmount) return;
@@ -245,7 +246,7 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
         </DialogContent>
       </Dialog>
       {payAmount !== null && (
-        <PaymentDialog open totalKop={payAmount} terminal={terminal} title={`Предоплата · заказ №${order.number}`} dueLabel="Принять" submitLabel="Принять предоплату" onClose={() => setPayAmount(null)} onPay={doPrepay} />
+        <PaymentDialog open totalKop={payAmount} pay={payApi("PREPAYMENT")} title={`Предоплата · заказ №${order.number}`} dueLabel="Принять" submitLabel="Принять предоплату" onClose={() => setPayAmount(null)} onPay={doPrepay} />
       )}
 
       {/* Сборка по факту */}
@@ -265,7 +266,7 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
             <div className="mt-1 flex justify-between border-t pt-2 text-base font-semibold"><span>{plan.refundKop > 0 ? "Вернуть клиенту" : "К доплате"}</span><span className="num">{formatRub(plan.refundKop > 0 ? plan.refundKop : plan.dueKop)}</span></div>
           </div>
           {!order.assembledAt && order.lines.some((l) => l.isWeighted) && <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">Весовые позиции ещё не собраны по факту — расчёт пойдёт по заказанному весу. Сначала нажмите «Собрать по факту», если вес отличается.</p>}
-          {plan.refundKop > 0 && <p className="text-xs text-muted-foreground">Переплата вернётся клиенту: {[refundSplit.cardKop > 0 && `на карту ${formatRub(Math.min(refundSplit.cardKop, plan.refundKop))}`, refundSplit.cashKop > 0 && `наличными ${formatRub(Math.max(0, plan.refundKop - Math.min(refundSplit.cardKop, plan.refundKop)))}`].filter(Boolean).join(", ")}. Нужно подтверждение управляющего.</p>}
+          {plan.refundKop > 0 && <p className="text-xs text-muted-foreground">Переплата вернётся клиенту: {[refundSplit.cardKop > 0 && `на карту / по СБП ${formatRub(Math.min(refundSplit.cardKop, plan.refundKop))}`, refundSplit.cashKop > 0 && `наличными ${formatRub(Math.max(0, plan.refundKop - Math.min(refundSplit.cardKop, plan.refundKop)))}`].filter(Boolean).join(", ")}. Нужно подтверждение управляющего.</p>}
           {plan.dueKop > 0 ? (
             <BigButton onClick={() => setSettlePay(true)}>Принять доплату {formatRub(plan.dueKop)}</BigButton>
           ) : (
@@ -274,7 +275,7 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
         </DialogContent>
       </Dialog>
       {dlg === "settle" && settlePay && plan.dueKop > 0 && (
-        <PaymentDialog open totalKop={plan.dueKop} terminal={terminal} title={`Расчёт · заказ №${order.number}`} dueLabel="Доплата" submitLabel="Принять и выдать" onClose={() => setSettlePay(false)} onPay={doSettle} />
+        <PaymentDialog open totalKop={plan.dueKop} pay={payApi("SETTLEMENT")} title={`Расчёт · заказ №${order.number}`} dueLabel="Доплата" submitLabel="Принять и выдать" onClose={() => setSettlePay(false)} onPay={doSettle} />
       )}
 
       {/* Отмена */}
@@ -282,7 +283,7 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Отменить заказ №{order.number}</DialogTitle>
-            <DialogDescription>{pay.prepaidKop > 0 ? `Предоплата ${formatRub(pay.prepaidKop)} вернётся клиенту чеком возврата: ${[refundSplit.cardKop > 0 && `на карту ${formatRub(refundSplit.cardKop)}`, refundSplit.cashKop > 0 && `наличными ${formatRub(refundSplit.cashKop)}`].filter(Boolean).join(", ")}. Нужно подтверждение управляющего.` : "Предоплаты нет — чек возврата не нужен."}</DialogDescription>
+            <DialogDescription>{pay.prepaidKop > 0 ? `Предоплата ${formatRub(pay.prepaidKop)} вернётся клиенту чеком возврата: ${[refundSplit.cardKop > 0 && `на карту / по СБП ${formatRub(refundSplit.cardKop)}`, refundSplit.cashKop > 0 && `наличными ${formatRub(refundSplit.cashKop)}`].filter(Boolean).join(", ")}. Нужно подтверждение управляющего.` : "Предоплаты нет — чек возврата не нужен."}</DialogDescription>
           </DialogHeader>
           <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Причина (например, клиент отказался)" className="h-11 rounded-xl" />
           <Button variant="destructive" className="h-12 rounded-xl text-base" disabled={!!busy || reason.trim().length < 3} onClick={() => void doCancel()}>

@@ -37,6 +37,7 @@ const GUEST_BLOCKED: [string, RegExp][] = [
   // POST /ai/ask и /ai/summary/refresh доступны гостю-собственнику (дневной лимит в самом ассистенте).
   ["POST", /^\/pos\/pin$/],
   ["PATCH", /^\/pos\/settings$/],
+  ["PATCH", /^\/pos\/payment-settings$/],
   // Гость может сделать кассой свой браузер и выключить этот режим, но не трогает чужие кассы.
   ["PATCH", /^\/pos\/terminals\//],
   ["DELETE", /^\/pos\/terminals\//],

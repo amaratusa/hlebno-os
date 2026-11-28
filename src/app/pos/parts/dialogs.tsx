@@ -236,20 +236,22 @@ export function MoneyDialog({ open, title, description, submitLabel, withReason,
 
 export function TotalsTable({ t, opening }: { t: ShiftTotals; opening: number }) {
   const rows: [string, number, string?][] = [
-    ["Продажи", t.salesKop, `${t.salesCount} чек.`], ["  наличными", t.salesCashKop], ["  картой", t.salesCardKop], ["Скидки", t.discountKop],
-    ["Возвраты", t.refundsKop, `${t.refundsCount} чек.`], ["Выручка", t.netKop], ["В кассе на начало", opening], ["Внесения", t.cashInKop], ["Изъятия", t.cashOutKop],
+    ["Продажи", t.salesKop, `${t.salesCount} чек.`], ["  наличными", t.salesCashKop], ["  картой", t.salesCardKop - (t.salesSbpKop ?? 0)], ["  по СБП", t.salesSbpKop ?? 0], ["Скидки", t.discountKop],
+    ["Возвраты", t.refundsKop, `${t.refundsCount} чек.`],
+    ...(t.refundsCardKop || t.refundsCashKop ? ([["  на карту", t.refundsCardKop - (t.refundsSbpKop ?? 0)], ["  по СБП", t.refundsSbpKop ?? 0], ["  наличными", t.refundsCashKop]] as [string, number][]) : []),
+    ["Выручка", t.netKop], ["В кассе на начало", opening], ["Внесения", t.cashInKop], ["Изъятия", t.cashOutKop],
   ];
   // Предоплаты по заказам — отдельно от выручки (в старых Z-отчётах полей нет).
   if (t.prepaymentsKop || t.prepayRefundsKop || t.prepaidOffsetKop) {
     rows.push(
-      ["Предоплаты (аванс, не выручка)", t.prepaymentsKop ?? 0, `${t.prepaymentsCount ?? 0} чек.`], ["  наличными", t.prepaymentsCashKop ?? 0], ["  картой", t.prepaymentsCardKop ?? 0],
+      ["Предоплаты (аванс, не выручка)", t.prepaymentsKop ?? 0, `${t.prepaymentsCount ?? 0} чек.`], ["  наличными", t.prepaymentsCashKop ?? 0], ["  картой", (t.prepaymentsCardKop ?? 0) - (t.prepaymentsSbpKop ?? 0)], ["  по СБП", t.prepaymentsSbpKop ?? 0],
       ["Возвраты предоплат", t.prepayRefundsKop ?? 0, `${t.prepayRefundsCount ?? 0} чек.`], ["Зачтено предоплат при выдаче", t.prepaidOffsetKop ?? 0, `${t.settlementsCount ?? 0} зак.`],
     );
   }
   return (
     <div className="rounded-xl border">
-      {rows.map(([l, v, h]) => (
-        <div key={l} className={cn("flex items-center justify-between gap-3 border-b px-3 py-1.5 text-sm last:border-b-0", l === "Выручка" && "font-semibold")}>
+      {rows.map(([l, v, h], i) => (
+        <div key={`${i}-${l}`} className={cn("flex items-center justify-between gap-3 border-b px-3 py-1.5 text-sm last:border-b-0", l === "Выручка" && "font-semibold")}>
           <span className={cn(l.startsWith("  ") && "pl-3 text-muted-foreground")}>{l.trim()}{h && <span className="ml-1.5 text-xs text-muted-foreground">{h}</span>}</span>
           <span className="num">{formatRub(v)}</span>
         </div>

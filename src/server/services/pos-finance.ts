@@ -245,7 +245,7 @@ export async function postClosedShiftFinance(shiftId: string, userId?: string | 
       });
       const card = await upsertIncome(tx, {
         legalEntityId: s.legalEntityId, outletId: s.outletId, accountId: settings.cardAccountId, categoryId: category.id,
-        amountKop: split.cardKop, date, description: `Выручка кассы, смена №${s.number}, карта (эквайринг)`,
+        amountKop: split.cardKop, date, description: `Выручка кассы, смена №${s.number}, безналичные: карта и СБП (эквайринг)`,
         importHash: revenueHash("SHIFT", s.id, "card"), source: POS_FIN_SOURCE.SHIFT, sourceId: s.id, userId,
       });
       if (cash.id && !cash.skipped) count++;
@@ -295,7 +295,7 @@ async function postDayRevenue(tx: TxClient, outletId: string, date: string, sett
   const card = await upsertIncome(tx, {
     legalEntityId, outletId, accountId: settings.cardAccountId, categoryId,
     amountKop: split.cardKop, date: when,
-    description: `Выручка кассы за ${formatDate(date)}, карта (смены ${numbers})`,
+    description: `Выручка кассы за ${formatDate(date)}, безналичные (смены ${numbers})`,
     importHash: revenueHash("DAY", key, "card"), source: POS_FIN_SOURCE.DAY, sourceId: key, userId,
   });
   let n = 0;

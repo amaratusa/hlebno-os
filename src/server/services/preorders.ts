@@ -3,14 +3,16 @@ import { audit } from "../audit";
 import { assertAnyPerm, assertEntity, assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest, conflict, notFound } from "../errors";
 import { todayMsk, parseDateOnly } from "@/lib/dates";
-import { normalizeContact, splitPayment } from "@/lib/pos/calc";
+import { normalizeContact, paymentMethodOf, refundChannels, splitPayment } from "@/lib/pos/calc";
 import {
-  calcOrderTotals, deliveryFee, orderReceiptLines, prepayMethodFor, prepaymentReceiptLines, prepayRefundSplit, settlementPlan,
+  calcOrderTotals, deliveryFee, orderReceiptLines, prepayMethodFor, prepaymentReceiptLines, settlementPlan,
   type FiscalLineDraft, type OrderLineCalc,
 } from "@/lib/pos/preorder";
 import { lineCostKop } from "./pos";
 import { modesOf, planLines, postConsumption } from "./sale-consumption";
 import { approver, atolSettings, fiscalizeReceipt, getReceiptFull, listCashiers, nextReceiptNumber, openShiftFor, operatorOf, outletOf, outletWarehouse, receiptDto, RECEIPT_INCLUDE, type PosActor } from "./pos";
+import { linkPayLegs, linkRefundTxs, preparePayLegs, refundThroughProviders } from "./payment-legs";
+import { paymentsForPos } from "./payment-core";
 import { orderPayInclude, orderView, payOf, recomputeOrderPay } from "./order-pay";
 import type { Prisma } from "@/generated/prisma/client";
 import type { z } from "zod";
@@ -100,6 +102,18 @@ async function finalize(actor: PosActor, receiptIds: string[]): Promise<ReceiptO
   return out;
 }
 
+/** Сколько предоплаты по заказу принято по СБП (за вычетом возвратов): безналичные в журнале хранятся вместе, СБП — отдельным полем. */
+const prepaidSbpOf = (payments: { kind: string; sbpKop: bigint }[]) => payments.reduce((a, p) => a + (p.kind === "PREPAYMENT" ? Number(p.sbpKop) : p.kind === "REFUND" ? -Number(p.sbpKop) : 0), 0);
+
+/** Возврат предоплаты по каналам: карта и СБП возвращаются тем же способом, остаток — наличными. */
+function prepayRefundChannels(order: { payments: { kind: string; sbpKop: bigint }[] }, state: { prepaidCardKop: number; prepaidCashKop: number }, refundKop: number) {
+  const sbp = Math.max(0, prepaidSbpOf(order.payments));
+  const ch = refundChannels(refundKop, { cardKop: state.prepaidCardKop, sbpKop: Math.min(sbp, state.prepaidCardKop), cashKop: state.prepaidCashKop });
+  return { ch, split: { cardKop: ch.cardKop + ch.sbpKop, sbpKop: ch.sbpKop, cashKop: ch.cashKop } };
+}
+
+const prepayReceiptIds = (order: { payments: { kind: string; receiptId: string }[] }) => order.payments.filter((p) => p.kind === "PREPAYMENT").map((p) => p.receiptId);
+
 const isUniqueError = (e: unknown) => (e as { code?: string }).code === "P2002";
 
 // ───────────────────────── Список и карточка ─────────────────────────
@@ -143,6 +157,7 @@ export async function orderPosContext(ctx: AuthCtx, outletId: string) {
     canApprove: ctx.permissions.has("pos.approve"),
     approvers: cashiers.filter((c) => c.canApprove).map((c) => ({ id: c.id, name: c.name })),
     shift: shift ? { id: shift.id, number: shift.number } : null,
+    payments: await paymentsForPos(outletId),
     settings: { mode: s.mode, baseUrl: s.mode === "browser" ? s.baseUrl : null, timeoutMs: s.timeoutMs, taxationType: s.taxationType, vat: s.vat, ffd: s.ffd, operatorInn: s.operatorInn, printPaper: s.printPaper },
   };
 }
@@ -166,10 +181,11 @@ export async function takePrepayment(actor: PosActor, orderId: string, input: z.
   if (input.amountKop > state.remainingKop) throw badRequest(`Предоплата не может быть больше остатка к оплате (${(state.remainingKop / 100).toFixed(2)} ₽)`);
   let pay;
   try {
-    pay = splitPayment(input.amountKop, { cardKop: input.cardKop, tenderedKop: input.tenderedKop });
+    pay = splitPayment(input.amountKop, { cardKop: input.cardKop, sbpKop: input.sbpKop, tenderedKop: input.tenderedKop });
   } catch (e) {
     throw badRequest((e as Error).message);
   }
+  const legs = await preparePayLegs({ outlet, cardKop: pay.cardKop, sbpKop: pay.sbpKop, paymentIds: input.paymentIds, offline: false, cardRrn: input.cardRrn, cardAuthCode: input.cardAuthCode });
   const contact = contactOf(input.customerContact);
   const shift = await openShiftFor(outlet.id);
   const s = await atolSettings();
@@ -184,14 +200,15 @@ export async function takePrepayment(actor: PosActor, orderId: string, input: z.
         data: {
           clientId: input.clientId, legalEntityId: outlet.legalEntityId, outletId: outlet.id, shiftId: shift.id, number, type: "SALE", status: "PENDING", payKind: "PREPAYMENT",
           orderId: order.id, prepayMethod: method, cashierId: ctx.user.id, soldAt: new Date(), subtotalKop: BigInt(input.amountKop), totalKop: BigInt(input.amountKop),
-          cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), tenderedKop: BigInt(pay.tenderedKop), changeKop: BigInt(pay.changeKop),
-          cardRrn: input.cardRrn ?? null, cardAuthCode: input.cardAuthCode ?? null, customerContact: contact, electronicOnly: input.electronicOnly && !!contact, fiscalMode: s.mode,
+          cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), sbpKop: BigInt(pay.sbpKop), tenderedKop: BigInt(pay.tenderedKop), changeKop: BigInt(pay.changeKop),
+          cardRrn: legs.rrn, cardAuthCode: legs.authCode, customerContact: contact, electronicOnly: input.electronicOnly && !!contact, fiscalMode: s.mode,
           lines: { create: lines.map((l, i) => ({ productId: l.productId, name: l.name, isWeighted: l.isWeighted, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), discountKop: BigInt(0), amountKop: BigInt(l.amountKop), sort: i })) },
         },
       });
       await tx.orderPayment.create({
-        data: { orderId: order.id, kind: "PREPAYMENT", amountKop: BigInt(input.amountKop), cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
+        data: { orderId: order.id, kind: "PREPAYMENT", amountKop: BigInt(input.amountKop), cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), sbpKop: BigInt(pay.sbpKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
       });
+      await linkPayLegs(tx, legs, { outlet, receiptId: rec.id, shiftId: shift.id, userId: ctx.user.id, purpose: "PREPAYMENT" });
       await recomputeOrderPay(tx, order.id);
       return rec;
     });
@@ -269,10 +286,10 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
   if (total <= 0) throw badRequest("Сумма заказа равна нулю — отмените заказ");
   const state = payOf(order);
   const plan = settlementPlan(total, state.prepaidKop);
-  let pay = { cashKop: 0, cardKop: 0, tenderedKop: 0, changeKop: 0, method: "CASH" as "CASH" | "CARD" | "MIXED" };
+  let pay: ReturnType<typeof splitPayment> = { cashKop: 0, cardKop: 0, sbpKop: 0, tenderedKop: 0, changeKop: 0, method: "CASH" };
   if (plan.dueKop > 0) {
     try {
-      pay = splitPayment(plan.dueKop, { cardKop: input.cardKop, tenderedKop: input.tenderedKop });
+      pay = splitPayment(plan.dueKop, { cardKop: input.cardKop, sbpKop: input.sbpKop, tenderedKop: input.tenderedKop });
     } catch (e) {
       throw badRequest((e as Error).message);
     }
@@ -281,9 +298,15 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
   const s = await atolSettings();
   // Переплата (заказ собран легче, чем оплачен): возврат разницы — отдельным чеком, по тем же правилам подтверждения, что и возврат.
   let approvedById: string | null = null;
-  const refundSplit = plan.refundKop > 0 ? prepayRefundSplit(plan.refundKop, state.prepaidCardKop) : null;
+  const refundCh = plan.refundKop > 0 ? prepayRefundChannels(order, state, plan.refundKop) : null;
+  const refundSplit = refundCh?.split ?? null;
   if (plan.refundKop > 0) approvedById = plan.refundKop <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, order.legalEntityId, input.approval, "возврат переплаты по заказу");
   const shift = await openShiftFor(outlet.id);
+  const legs = await preparePayLegs({ outlet, cardKop: pay.cardKop, sbpKop: pay.sbpKop, paymentIds: input.paymentIds, offline: false, cardRrn: input.cardRrn, cardAuthCode: input.cardAuthCode });
+  // Переплата возвращается у банка до записи чека возврата: отказ банка отменяет всю выдачу.
+  const refundTxIds = refundCh
+    ? await refundThroughProviders({ key: `${input.clientId}-refund`, outlet, shiftId: shift.id, userId: ctx.user.id, purpose: "REFUND", approvedById, sourceReceiptIds: prepayReceiptIds(order), cardKop: refundCh.ch.cardKop, sbpKop: refundCh.ch.sbpKop, legacyRrn: null })
+    : [];
   const rl = receiptLinesFor(order);
   const wh = await outletWarehouse(outlet.id);
   const productIds = [...new Set(order.lines.map((l) => l.productId).filter((v): v is string => !!v))];
@@ -296,7 +319,8 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
   // Способ оплаты для продаж: деньги по всему заказу — предоплата (за вычетом возвратов) плюс доплата.
   const cashAll = state.prepaidCashKop - (refundSplit?.cashKop ?? 0) + pay.cashKop;
   const cardAll = state.prepaidCardKop - (refundSplit?.cardKop ?? 0) + pay.cardKop;
-  const method = cardAll <= 0 ? "CASH" : cashAll <= 0 ? "CARD" : "MIXED";
+  const sbpAll = Math.max(0, prepaidSbpOf(order.payments)) - (refundSplit?.sbpKop ?? 0) + pay.sbpKop;
+  const method = paymentMethodOf({ cashKop: cashAll, cardKop: cardAll, sbpKop: sbpAll });
 
   let ids: string[];
   try {
@@ -321,11 +345,12 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
           clientId: input.clientId, legalEntityId: outlet.legalEntityId, outletId: outlet.id, shiftId: shift.id, number, type: "SALE", status: "PENDING", payKind: "SETTLEMENT",
           orderId: order.id, prepaidOffsetKop: BigInt(plan.offsetKop), cashierId: ctx.user.id, saleId: sale.id, soldAt: now,
           subtotalKop: BigInt(rl.subtotalKop), discountKop: BigInt(rl.discountKop), totalKop: BigInt(total),
-          cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), tenderedKop: BigInt(pay.tenderedKop), changeKop: BigInt(pay.changeKop),
-          cardRrn: input.cardRrn ?? null, cardAuthCode: input.cardAuthCode ?? null, customerContact: contact, electronicOnly: input.electronicOnly && !!contact, fiscalMode: s.mode,
+          cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), sbpKop: BigInt(pay.sbpKop), tenderedKop: BigInt(pay.tenderedKop), changeKop: BigInt(pay.changeKop),
+          cardRrn: legs.rrn, cardAuthCode: legs.authCode, customerContact: contact, electronicOnly: input.electronicOnly && !!contact, fiscalMode: s.mode,
           lines: { create: rl.lines.map((l, i) => ({ productId: l.productId, name: l.name, isWeighted: l.isWeighted, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), discountKop: BigInt(l.discountKop), amountKop: BigInt(l.amountKop), sort: i })) },
         },
       });
+      await linkPayLegs(tx, legs, { outlet, receiptId: rec.id, shiftId: shift.id, userId: ctx.user.id, purpose: "SETTLEMENT" });
       // Списание готовой продукции со склада точки по фактическому количеству (остаток может уйти в минус — выдачу не блокируем).
       if (wh) {
         const issue = new Map<string, number>();
@@ -340,7 +365,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
         await postConsumption(tx, { legalEntityId: outlet.legalEntityId, warehouseId: wh.id, date, receiptId: rec.id, receiptNo, userId: ctx.user.id, prefix: `Заказ №${order.number}`, names: rl.lines.map((l) => l.name), plans });
       }
       await tx.orderPayment.create({
-        data: { orderId: order.id, kind: "SETTLEMENT", amountKop: BigInt(plan.dueKop), cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), offsetKop: BigInt(plan.offsetKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
+        data: { orderId: order.id, kind: "SETTLEMENT", amountKop: BigInt(plan.dueKop), cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), sbpKop: BigInt(pay.sbpKop), offsetKop: BigInt(plan.offsetKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
       });
       const out = [rec.id];
       if (refundSplit) {
@@ -350,14 +375,15 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
           data: {
             clientId: `${input.clientId}-refund`.slice(0, 64), legalEntityId: outlet.legalEntityId, outletId: outlet.id, shiftId: shift.id, number: n2, type: "REFUND", status: "PENDING", payKind: "PREPAY_REFUND",
             orderId: order.id, prepayMethod: "prepayment", cashierId: ctx.user.id, approvedById, soldAt: now, subtotalKop: BigInt(plan.refundKop), totalKop: BigInt(plan.refundKop),
-            cashKop: BigInt(refundSplit.cashKop), cardKop: BigInt(refundSplit.cardKop), tenderedKop: BigInt(refundSplit.cashKop), customerContact: contact, fiscalMode: s.mode,
+            cashKop: BigInt(refundSplit.cashKop), cardKop: BigInt(refundSplit.cardKop), sbpKop: BigInt(refundSplit.sbpKop), tenderedKop: BigInt(refundSplit.cashKop), customerContact: contact, fiscalMode: s.mode,
             cancelReason: "Переплата: заказ собран на меньшую сумму",
             lines: { create: rlines.map((l, i) => ({ productId: l.productId, name: l.name, isWeighted: l.isWeighted, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), discountKop: BigInt(0), amountKop: BigInt(l.amountKop), sort: i })) },
           },
         });
         await tx.orderPayment.create({
-          data: { orderId: order.id, kind: "REFUND", amountKop: BigInt(plan.refundKop), cashKop: BigInt(refundSplit.cashKop), cardKop: BigInt(refundSplit.cardKop), receiptId: ref.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
+          data: { orderId: order.id, kind: "REFUND", amountKop: BigInt(plan.refundKop), cashKop: BigInt(refundSplit.cashKop), cardKop: BigInt(refundSplit.cardKop), sbpKop: BigInt(refundSplit.sbpKop), receiptId: ref.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
         });
+        await linkRefundTxs(tx, refundTxIds, ref.id, shift.id);
         out.push(ref.id);
       }
       await tx.order.update({ where: { id: order.id }, data: { status: "DONE", settledAt: now } });
@@ -405,7 +431,8 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
   const refund = state.prepaidKop;
   const approvedById = refund <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, order.legalEntityId, input.approval, "возврат предоплаты при отмене заказа");
   const shift = await openShiftFor(outlet.id);
-  const split = prepayRefundSplit(refund, state.prepaidCardKop);
+  const { ch, split } = prepayRefundChannels(order, state, refund);
+  const refundTxIds = await refundThroughProviders({ key: input.clientId, outlet, shiftId: shift.id, userId: ctx.user.id, purpose: "REFUND", approvedById, sourceReceiptIds: prepayReceiptIds(order), cardKop: ch.cardKop, sbpKop: ch.sbpKop, legacyRrn: null });
   const rl = receiptLinesFor(order);
   const lines = prepaymentReceiptLines(rl.lines, refund, `Возврат предоплаты по заказу №${order.number}`);
   let id: string;
@@ -416,13 +443,14 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
         data: {
           clientId: input.clientId, legalEntityId: outlet.legalEntityId, outletId: outlet.id, shiftId: shift.id, number, type: "REFUND", status: "PENDING", payKind: "PREPAY_REFUND",
           orderId: order.id, prepayMethod: "prepayment", cashierId: ctx.user.id, approvedById, soldAt: new Date(), subtotalKop: BigInt(refund), totalKop: BigInt(refund),
-          cashKop: BigInt(split.cashKop), cardKop: BigInt(split.cardKop), tenderedKop: BigInt(split.cashKop), fiscalMode: s.mode, cancelReason: input.reason,
+          cashKop: BigInt(split.cashKop), cardKop: BigInt(split.cardKop), sbpKop: BigInt(split.sbpKop), tenderedKop: BigInt(split.cashKop), fiscalMode: s.mode, cancelReason: input.reason,
           lines: { create: lines.map((l, i) => ({ productId: l.productId, name: l.name, isWeighted: l.isWeighted, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), discountKop: BigInt(0), amountKop: BigInt(l.amountKop), sort: i })) },
         },
       });
       await tx.orderPayment.create({
-        data: { orderId: order.id, kind: "REFUND", amountKop: BigInt(refund), cashKop: BigInt(split.cashKop), cardKop: BigInt(split.cardKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
+        data: { orderId: order.id, kind: "REFUND", amountKop: BigInt(refund), cashKop: BigInt(split.cashKop), cardKop: BigInt(split.cardKop), sbpKop: BigInt(split.sbpKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },
       });
+      await linkRefundTxs(tx, refundTxIds, rec.id, shift.id);
       await cancelData(tx);
       return rec.id;
     });

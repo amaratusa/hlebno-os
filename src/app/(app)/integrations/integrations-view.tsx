@@ -79,6 +79,13 @@ export function IntegrationsView({ items, logs, accounts, atol }: { items: Item[
             {!i.configured && <p className="mt-2 text-xs text-muted-foreground">Не подключено: задайте переменные в .env на сервере и перезапустите приложение.</p>}
           </Section>
         ))}
+        <Section padded title="Платежи: карта и СБП">
+          <p className="text-sm text-muted-foreground">Терминал банка и QR СБП на кассе: выбор банка, поля подключения, проверка связи. Пока банк не выбран, карту подтверждает кассир вручную, СБП не подключён.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" asChild><Link href="/settings/payments">Настройки платежей</Link></Button>
+            <Button size="sm" variant="ghost" asChild><Link href="/sales/payments">Сверка платежей с чеками</Link></Button>
+          </div>
+        </Section>
         <Section padded title="Без API: обмен файлами">
           <ul className="space-y-1.5 text-sm">
             <li><Link className="text-olive hover:underline" href="/finance/import">Импорт банковской выписки (CSV/XLSX)</Link> — любой банк, защита от дублей.</li>
