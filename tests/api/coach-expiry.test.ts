@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { ownerClient, terminalSeller, type Client } from "../support/api";
 import { db } from "@/server/db";
 import { addDays, todayMsk } from "@/lib/dates";
+import { syncOutletCoach } from "@/server/services/earnings";
 
 let entityId: string;
 let owner: Client;
@@ -172,5 +173,23 @@ describe("слабые места: цель добавляется в уже в�
     expect((await db.coachGoal.findFirstOrThrow({ where: { userId: t.user.id, kind: "AVG_CHECK" } })).status).toBe("DISABLED");
     await t.c.call("GET", "/pos/coach");
     expect(await db.coachGoal.count({ where: { userId: t.user.id, kind: "WEAK_SPOT" } })).toBe(1);
+  });
+});
+
+describe("цели по срокам: пересчёт при заходе в кассу", () => {
+  it("раздутая или устаревшая цель приводится к реальному объёму дня, цели ушедших кассиров не мешают", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const { outlet } = await setup(tag);
+    const t = await terminalSeller(outlet.id);
+    expect((await t.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 })).status).toBe(201);
+    const mine = await db.coachGoal.findFirstOrThrow({ where: { userId: t.user.id, kind: "EXPIRY_SELL" } });
+    const target = (mine.params as { target: number }).target;
+    await db.coachGoal.update({ where: { id: mine.id }, data: { params: { ...(mine.params as object), target: target + 7 } as never } });
+    // устаревшая цель кассира, которого в смене нет
+    const other = await terminalSeller(outlet.id);
+    await db.coachGoal.create({ data: { legalEntityId: entityId, outletId: outlet.id, userId: other.user.id, date: mine.date, kind: "EXPIRY_SELL", dedupeKey: mine.dedupeKey, title: "x", params: mine.params as never, rewardKop: BigInt(1000), status: "ACTIVE" } });
+    await syncOutletCoach(entityId, outlet.id, t.user.id, true);
+    const after = await db.coachGoal.findUniqueOrThrow({ where: { id: mine.id } });
+    expect((after.params as { target: number }).target).toBe(target);
   });
 });

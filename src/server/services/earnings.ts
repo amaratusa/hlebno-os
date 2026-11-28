@@ -672,8 +672,8 @@ async function weakSpotToday(a: { legalEntityId: string; outletId: string; userI
 }
 
 /** Сегодняшние цели по срокам годности других кассиров и всех кассиров смены, в виде для расчёта деления. */
-async function liveGoalRows(userIds: string[], outletId: string, date: string, soldBy: (u: string, product: string) => number): Promise<LiveGoalRow[]> {
-  const rows = await db.coachGoal.findMany({
+async function liveGoalRows(userIds: string[], outletId: string, date: string, soldBy: (u: string, product: string) => number, client: Pick<typeof db, "coachGoal"> = db): Promise<LiveGoalRow[]> {
+  const rows = await client.coachGoal.findMany({
     where: { date: parseDateOnly(date), status: { not: "DISABLED" }, OR: [{ userId: { in: userIds } }, { outletId, kind: "EXPIRY_SELL" }] },
     orderBy: { createdAt: "asc" },
   });
@@ -819,7 +819,8 @@ export async function syncOutletCoach(legalEntityId: string, outletId: string, r
   const status = s.autoActivateGoals ? "ACTIVE" as const : "PROPOSED" as const;
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"coach.expiry"}), hashtext(${`${outletId}:${today}`}))`;
-    const goals = await liveGoalRows(team, outletId, today, soldBy);
+    // Внутри транзакции читаем только через неё: на сервере пул из одного соединения, второе запрошенное под блокировкой зависло бы.
+    const goals = await liveGoalRows(team, outletId, today, soldBy, tx);
     const left = Math.max(0, budget.left(monthOf(today), outletId) - num((await tx.coachGoal.aggregate({ where: { outletId, date, status: { in: ["ACTIVE", "PROPOSED"] } }, _sum: { rewardKop: true } }))._sum.rewardKop));
     const plan = planExpirySync({ plan: ex.plan, cashiers: team, goals, soldBy, cap: clamp3(s.goalsPerShift), expiryCap: 2, reserveWeak, budgetLeftKop: left, minUnitKop: Number(s.expiryMinUnitKop) });
     if (plan.disable.length) await tx.coachGoal.updateMany({ where: { id: { in: plan.disable } }, data: { status: "DISABLED" } });
