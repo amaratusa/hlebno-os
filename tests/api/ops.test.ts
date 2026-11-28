@@ -416,6 +416,12 @@ describe("интеграции и AI: честные статусы", () => {
     expect(a.data.insights[0].period).toBeTruthy();
     const { c } = await userClient("SELLER", { entities: [entityId] });
     expect((await c.call("POST", "/ai/ask", { question: "прибыль" })).status).toBe(403);
+    expect((await c.call("GET", "/ai/summary")).status).toBe(403);
+    const sum = await owner.call("GET", "/ai/summary");
+    expect(sum.status).toBe(200);
+    expect(sum.data.usedModel).toBe(false);
+    expect(Array.isArray(sum.data.revenueForecast)).toBe(true);
+    expect(sum.data.text).toMatch(/Сводка дня/);
   });
 
   it("чек-лист первого запуска вычисляется из данных", async () => {

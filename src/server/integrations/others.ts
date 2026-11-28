@@ -105,7 +105,7 @@ export async function recordAiUsage(source: string, usage: AiUsage | null) {
 }
 
 /** Сводка расхода токенов за сегодня (МСК) и за 7 дней — для экрана настроек. */
-export async function summarizeAiUsage(): Promise<{ today: AiUsageTotals; week: AiUsageTotals; model: string | null }> {
+export async function summarizeAiUsage(): Promise<{ today: AiUsageTotals; week: AiUsageTotals; model: string | null; analyticsModel: string | null }> {
   const { db } = await import("../db");
   const { addDays, todayMsk } = await import("@/lib/dates");
   const today = todayMsk();
@@ -122,18 +122,35 @@ export async function summarizeAiUsage(): Promise<{ today: AiUsageTotals; week: 
     addUsage(week, d);
     if (r.createdAt >= fromToday) addUsage(day, d);
   }
-  return { today: day, week, model: process.env.AI_MODEL ?? null };
+  return { today: day, week, model: process.env.AI_MODEL ?? null, analyticsModel: process.env.AI_MODEL_ANALYTICS ?? null };
 }
 
-/** Запрос к OpenAI-совместимому Chat Completions (AI_API_KEY, AI_BASE_URL, AI_MODEL=gpt-6-luna). */
-export async function aiChat(messages: { role: "system" | "user"; content: string }[], opts?: { timeoutMs?: number; attempts?: number; maxTokens?: number; reasoningEffort?: "none" | "low" | "medium" | "high" }): Promise<{ text: string; usage: AiUsage | null }> {
+export function coachModelName() { return process.env.AI_MODEL ?? "gpt-6-luna"; }
+export function analyticsModelName() { return process.env.AI_MODEL_ANALYTICS ?? "gpt-6.2-sol"; }
+
+function usesMaxCompletionTokens(model: string) {
+  return /gpt-6/i.test(model);
+}
+
+function defaultReasoningEffort(base: string, model: string): "none" | "low" | undefined {
+  if (isGeminiEndpoint(base, model)) return "low";
+  // gpt-6.2-sol не принимает "none" (только low/medium/high/xhigh). Luna принимает "none".
+  if (/gpt-6\.2/i.test(model)) return "low";
+  if (/gpt-6/i.test(model)) return "none";
+  return undefined;
+}
+
+/** Запрос к OpenAI-совместимому Chat Completions (AI_API_KEY, AI_BASE_URL; коуч — AI_MODEL=gpt-6-luna, аналитика — AI_MODEL_ANALYTICS=gpt-6.2-sol). */
+export async function aiChat(messages: { role: "system" | "user"; content: string }[], opts?: { timeoutMs?: number; attempts?: number; maxTokens?: number; reasoningEffort?: "none" | "low" | "medium" | "high"; model?: string }): Promise<{ text: string; usage: AiUsage | null }> {
   if (!process.env.AI_API_KEY) throw new Error("AI-провайдер не настроен");
   const base = (process.env.AI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
-  const model = process.env.AI_MODEL ?? "gpt-6-luna";
-  const body: Record<string, unknown> = { model, messages, temperature: 0.2, max_tokens: opts?.maxTokens ?? 1500 };
-  // Thinking съедает max_tokens и замедляет ответ. Gemini Flash-Lite не принимает "none" (400) — ставим "low".
-  // GPT-6 Luna по умолчанию medium; "none" отключает рассуждение (короткие формулировки коуча).
-  const effort = opts?.reasoningEffort ?? (isGeminiEndpoint(base, model) ? "low" : /gpt-6/i.test(model) ? "none" : undefined);
+  const model = opts?.model ?? coachModelName();
+  const body: Record<string, unknown> = { model, messages, temperature: 0.2 };
+  const maxTok = opts?.maxTokens ?? 1500;
+  // GPT-6 (Luna, Sol) не принимают max_tokens — только max_completion_tokens.
+  if (usesMaxCompletionTokens(model)) body.max_completion_tokens = maxTok;
+  else body.max_tokens = maxTok;
+  const effort = opts?.reasoningEffort ?? defaultReasoningEffort(base, model);
   if (effort) body.reasoning_effort = effort;
   try {
     const res = await request(`${base}/chat/completions`, {
@@ -143,7 +160,7 @@ export async function aiChat(messages: { role: "system" | "user"; content: strin
     }, opts?.attempts ?? 2);
     const raw = await res.text();
     if (!res.ok) {
-      const msg = res.status === 429 || /insufficient_quota/i.test(raw) ? "Квота AI-провайдера исчерпана" : redactSecrets(`HTTP ${res.status}: ${raw.slice(0, 200)}`);
+      const msg = res.status === 429 || /insufficient_quota|credit_balance_exhausted/i.test(raw) ? "Квота AI-провайдера исчерпана" : redactSecrets(`HTTP ${res.status}: ${raw.slice(0, 200)}`);
       throw new Error(msg);
     }
     const r = JSON.parse(raw) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } };

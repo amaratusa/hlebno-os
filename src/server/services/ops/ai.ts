@@ -1,9 +1,8 @@
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertPerm, can, type AuthCtx } from "../../auth/context";
-import { forbidden } from "../../errors";
 import { loadTxInputs } from "../finance";
-import { aiChat, aiConfigured, recordAiUsage } from "../../integrations/others";
+import { aiChat, aiConfigured, analyticsModelName, recordAiUsage, summarizeAiUsage } from "../../integrations/others";
 import { isDemo } from "../../demo";
 import { getSetting } from "../settings";
 import { salesLite } from "./insights";
@@ -15,6 +14,8 @@ import { summarize } from "@/lib/calc/sales";
 import { marginBp } from "@/lib/calc/recipe";
 import { participantFigures } from "@/lib/calc/investments";
 import { addDays, parseDateOnly, todayMsk } from "@/lib/dates";
+import { collectAnalytics, entityKey, type AnalyticsBundle } from "./ai-aggregates";
+import { badRequest, forbidden } from "../../errors";
 import { formatRub, toKop } from "@/lib/money";
 
 export interface Fact { label: string; value: string }
@@ -186,20 +187,152 @@ export const AI_EXAMPLES = [
   "Сколько вложили собственники?",
   "Какой план выпуска на выходные?",
   "Какие продажи за неделю?",
+  "Какой прогноз выручки на неделю?",
+  "Сколько выпечь завтра?",
 ];
+
+const DEMO_CHAT_CAP = 20;
+const DEMO_SUMMARY_CAP = 2;
+const PROD_CHAT_CAP = 40;
+const PROD_SUMMARY_CAP = 5;
+
+async function countAiSource(source: string, from: Date) {
+  const rows = await db.integrationLog.findMany({
+    where: { integration: "ai", action: "usage", createdAt: { gte: from } },
+    select: { details: true },
+  });
+  return rows.filter((r) => (r.details as { source?: string } | null)?.source === source).length;
+}
+
+async function analyticsCaps(demo: boolean) {
+  const today = todayMsk();
+  const from = new Date(`${today}T00:00:00+03:00`);
+  const [chatUsed, summariesUsed] = await Promise.all([countAiSource("analytics-chat", from), countAiSource("analytics-summary", from)]);
+  return {
+    chatUsed,
+    chatLimit: demo ? DEMO_CHAT_CAP : PROD_CHAT_CAP,
+    summariesUsed,
+    summaryLimit: demo ? DEMO_SUMMARY_CAP : PROD_SUMMARY_CAP,
+  };
+}
 
 export async function aiStatus(ctx: AuthCtx) {
   assertPerm(ctx, "ai.use");
-  // На демо общий ассистент всегда локальный: модель разрешена только для текстов персонального коуча.
-  if (isDemo()) return { providerConfigured: false, externalAllowed: false, mode: "local" as const, examples: AI_EXAMPLES };
+  const caps = await analyticsCaps(isDemo());
+  const usage = await summarizeAiUsage();
+  const model = analyticsModelName();
+  // На демо гость-собственник может пользоваться аналитикой (с дневным лимитом); продавец без ai.use сюда не попадает.
+  if (isDemo()) {
+    const ready = aiConfigured();
+    return {
+      providerConfigured: ready, externalAllowed: ready,
+      mode: ready ? "model" as const : "local" as const,
+      examples: AI_EXAMPLES, model: ready ? model : null, caps, usage,
+    };
+  }
   const allow = (await getSetting<boolean>("ai.allowExternal")) ?? false;
-  return { providerConfigured: aiConfigured(), externalAllowed: allow, mode: aiConfigured() && allow ? "model" as const : "local" as const, examples: AI_EXAMPLES };
+  const ready = aiConfigured() && allow;
+  return {
+    providerConfigured: aiConfigured(), externalAllowed: allow,
+    mode: ready ? "model" as const : "local" as const,
+    examples: AI_EXAMPLES, model: ready ? model : null, caps, usage,
+  };
 }
 
-/**
- * Ответ ассистента. Всегда считает факты на сервере по разрешённым данным; модель (если подключена
- * и разрешена передача данных) только формулирует ответ по этим фактам.
- */
+function deferJob(job: () => Promise<void>) {
+  const run = () => { void job().catch((e) => { console.error("[ai.summary] фоновая сводка не удалась", e instanceof Error ? e.message : e); }); };
+  void import("next/server").then((m) => { try { m.after(run); } catch { run(); } }).catch(run);
+}
+
+type StoredSummary = {
+  text: string; usedModel: boolean; model: string | null;
+  usage: { promptTokens: number; completionTokens: number; totalTokens: number } | null;
+  revenueForecast: AnalyticsBundle["revenueForecast"];
+  bake: AnalyticsBundle["bake"];
+  at: string;
+};
+
+function summaryKey(ctx: AuthCtx, day: string) {
+  return `ai-day-summary:${entityKey(ctx)}:${day}`;
+}
+
+async function readSummary(ctx: AuthCtx, day: string): Promise<StoredSummary | null> {
+  const row = await db.integrationLog.findUnique({ where: { dedupeKey: summaryKey(ctx, day) } });
+  if (!row?.details || typeof row.details !== "object") return null;
+  return row.details as unknown as StoredSummary;
+}
+
+async function writeSummary(ctx: AuthCtx, day: string, data: StoredSummary) {
+  const key = summaryKey(ctx, day);
+  await db.integrationLog.upsert({
+    where: { dedupeKey: key },
+    create: { integration: "ai", action: "day-summary", status: data.usedModel ? "OK" : "PENDING", message: data.text.slice(0, 4000), dedupeKey: key, details: data as never },
+    update: { status: data.usedModel ? "OK" : "PENDING", message: data.text.slice(0, 4000), details: data as never },
+  });
+}
+
+async function generateSummaryWording(bundle: AnalyticsBundle): Promise<{ text: string; usedModel: boolean; model: string | null; usage: StoredSummary["usage"] }> {
+  if (!aiConfigured()) return { text: bundle.templateText, usedModel: false, model: null, usage: null };
+  const model = analyticsModelName();
+  const chat = await aiChat([
+    { role: "system", content: "Ты аналитик пекарни ХЛЕБНО. Пиши по-русски, 2–4 коротких абзаца для собственника. Используй ТОЛЬКО числа из фактов и уже посчитанного прогноза, ничего не придумывай и не меняй суммы. Дай практические советы по выпечке и закупке на основе рекомендаций системы. Не упоминай сотрудников поимённо и не проси секреты." },
+    { role: "user", content: `Составь сводку дня.\n\n${bundle.factsText}\n\nЧерновик:\n${bundle.templateText}` },
+  ], { timeoutMs: 25_000, attempts: 1, maxTokens: 1500, model });
+  const text = chat.text.trim();
+  if (!text) return { text: bundle.templateText, usedModel: false, model, usage: chat.usage };
+  await recordAiUsage("analytics-summary", chat.usage);
+  return { text: text.slice(0, 4000), usedModel: true, model, usage: chat.usage };
+}
+
+/** Сводка дня: сразу расчёт системы, формулировка модели — в фоне. */
+export async function daySummary(ctx: AuthCtx): Promise<StoredSummary & { caps: Awaited<ReturnType<typeof analyticsCaps>> }> {
+  assertPerm(ctx, "ai.use");
+  const today = todayMsk();
+  const caps = await analyticsCaps(isDemo());
+  const cached = await readSummary(ctx, today);
+  if (cached?.usedModel) return { ...cached, caps };
+  const bundle = await collectAnalytics(ctx);
+  const draft: StoredSummary = cached ?? { text: bundle.templateText, usedModel: false, model: aiConfigured() ? analyticsModelName() : null, usage: null, revenueForecast: bundle.revenueForecast, bake: bundle.bake, at: today };
+  if (!cached) await writeSummary(ctx, today, draft);
+  const status = await aiStatus(ctx);
+  if (status.mode === "model" && !draft.usedModel && caps.summariesUsed < caps.summaryLimit) {
+    deferJob(async () => {
+      const again = await readSummary(ctx, today);
+      if (again?.usedModel) return;
+      const cap = await analyticsCaps(isDemo());
+      if (cap.summariesUsed >= cap.summaryLimit) return;
+      try {
+        const w = await generateSummaryWording(bundle);
+        await writeSummary(ctx, today, { ...draft, ...w, revenueForecast: bundle.revenueForecast, bake: bundle.bake, at: today });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "";
+        console.error("[ai.summary]", msg);
+      }
+    });
+  }
+  return { ...draft, caps };
+}
+
+export async function refreshDaySummary(ctx: AuthCtx) {
+  assertPerm(ctx, "ai.use");
+  const status = await aiStatus(ctx);
+  const caps = await analyticsCaps(isDemo());
+  if (status.mode !== "model") throw badRequest("Модель аналитики не подключена");
+  if (caps.summariesUsed >= caps.summaryLimit) throw badRequest(`Лимит сводок на сегодня исчерпан (${caps.summaryLimit}).`);
+  const today = todayMsk();
+  const bundle = await collectAnalytics(ctx);
+  const draft: StoredSummary = { text: bundle.templateText, usedModel: false, model: analyticsModelName(), usage: null, revenueForecast: bundle.revenueForecast, bake: bundle.bake, at: today };
+  await writeSummary(ctx, today, draft);
+  try {
+    const w = await generateSummaryWording(bundle);
+    const stored = { ...draft, ...w, revenueForecast: bundle.revenueForecast, bake: bundle.bake, at: today };
+    await writeSummary(ctx, today, stored);
+    return { ...stored, caps: await analyticsCaps(isDemo()) };
+  } catch (e) {
+    return { ...draft, caps: await analyticsCaps(isDemo()), error: e instanceof Error ? e.message : "модель недоступна" };
+  }
+}
+
 export async function askAi(ctx: AuthCtx, question: string) {
   assertPerm(ctx, "ai.use");
   const matched = INTENTS.filter((i) => i.match.test(question));
@@ -213,32 +346,46 @@ export async function askAi(ctx: AuthCtx, question: string) {
     }
   }
   const status = await aiStatus(ctx);
+  let bundle: AnalyticsBundle | null = null;
+  try { bundle = await collectAnalytics(ctx); } catch { bundle = null; }
   let answer: string;
   let usedModel = false;
-  if (status.mode === "model" && insights.length) {
-    const facts = insights.map((s) => `${s.title} (${s.period ?? "—"}; источник: ${s.source}; методика: ${s.method}${s.forecast ? "; это прогноз/рекомендация" : ""}):\n${s.facts.map((f) => `- ${f.label}: ${f.value}`).join("\n") || "- данных нет"}`).join("\n\n");
+  let model: string | null = null;
+  let usage: { promptTokens: number; completionTokens: number; totalTokens: number } | null = null;
+  const insightFacts = insights.map((s) => `${s.title} (${s.period ?? "—"}; источник: ${s.source}; методика: ${s.method}${s.forecast ? "; это прогноз/рекомендация" : ""}):\n${s.facts.map((f) => `- ${f.label}: ${f.value}`).join("\n") || "- данных нет"}`).join("\n\n");
+  const facts = [insightFacts, bundle ? `Сводка и прогноз системы:\n${bundle.factsText}` : ""].filter(Boolean).join("\n\n");
+  const overCap = status.mode === "model" && !!status.caps && status.caps.chatUsed >= status.caps.chatLimit;
+  if (status.mode === "model" && facts && !overCap) {
+    model = analyticsModelName();
     try {
       const chat = await aiChat([
-        { role: "system", content: "Ты помощник управляющего пекарней ХЛЕБНО. Отвечай по-русски, кратко. Используй ТОЛЬКО факты из сообщения, не придумывай чисел. Указывай период и источник. Прогнозы явно отделяй от фактов. Если данных нет — так и скажи. Не предлагай выполнять платежи или отправку заявок без подтверждения ответственного." },
+        { role: "system", content: "Ты помощник управляющего пекарней ХЛЕБНО. Отвечай по-русски, кратко. Используй ТОЛЬКО факты и уже посчитанный прогноз из сообщения, не придумывай чисел. Указывай период и источник. Прогнозы явно отделяй от фактов. Если данных нет — так и скажи. Не предлагай выполнять платежи или отправку заявок без подтверждения ответственного. Не упоминай сотрудников поимённо." },
         { role: "user", content: `Вопрос: ${question}\n\nФакты из ХЛЕБНО OS:\n${facts}` },
-      ], { timeoutMs: 15_000, attempts: 1, maxTokens: 600 });
+      ], { timeoutMs: 20_000, attempts: 1, maxTokens: 1200, model });
       answer = chat.text;
       usedModel = true;
-      await recordAiUsage("assistant", chat.usage);
+      usage = chat.usage;
+      await recordAiUsage("analytics-chat", chat.usage);
     } catch (e) {
       answer = `Модель недоступна (${e instanceof Error ? e.message : "ошибка"}). Ниже — расчёт системы.`;
     }
+  } else if (overCap) {
+    answer = `Лимит вопросов к модели на сегодня исчерпан (${status.caps.chatLimit}). Ниже — расчёт системы без новой генерации.`;
+    if (insights.length) answer += " " + insights.map((s) => (s.empty ? `${s.title}: данных пока нет.` : `${s.title} (${s.period ?? ""}).`)).join(" ");
+    else if (bundle) answer += " " + bundle.templateText;
   } else if (insights.length) {
     answer = insights.map((s) => (s.empty ? `${s.title}: данных пока нет.` : `${s.title} (${s.period ?? ""}).`)).join(" ");
+  } else if (bundle) {
+    answer = bundle.templateText;
   } else if (denied.length) {
     answer = `Недостаточно прав: ${denied.join("; ")}.`;
   } else {
-    answer = "Пока я отвечаю на вопросы о прибыли, продажах, маржинальности, себестоимости, закупках, бюджете, вложениях собственников и плане выпуска. Попробуйте один из примеров ниже.";
+    answer = "Пока я отвечаю на вопросы о прибыли, продажах, маржинальности, себестоимости, закупках, бюджете, вложениях собственников, плане выпуска и прогнозе выручки. Попробуйте один из примеров ниже.";
   }
-  if (denied.length && insights.length) answer += ` Часть данных скрыта: ${denied.join("; ")}.`;
+  if (denied.length && (insights.length || bundle)) answer += ` Часть данных скрыта: ${denied.join("; ")}.`;
   await db.aiQuery.create({ data: { userId: ctx.user.id, question: question.slice(0, 1000), intent: insights.map((i) => i.intent).join(",") || null, answer: answer.slice(0, 4000), usedModel } });
   await audit(ctx, "ai.ask", "ai", null, { summary: `${usedModel ? "Модель" : "Локально"}: ${question.slice(0, 120)}` });
-  return { answer, insights, usedModel, mode: status.mode };
+  return { answer, insights, usedModel, mode: status.mode, model, usage, caps: status.caps, forecast: bundle ? { revenue: bundle.revenueForecast, bake: bundle.bake } : null };
 }
 
 export async function aiHistory(ctx: AuthCtx) {
