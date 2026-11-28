@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GoalDraft } from "@/lib/calc/earnings";
+import { uniqueLiveGoals, type GoalDraft } from "@/lib/calc/earnings";
 import {
   allocateUnits, composeGoals, deriveLayers, expiryGoalDraft, fefoAllocate, markdownSuggestions, planExpiry, planExpirySync, riskOf, ruDate, savedSummary, unitBonus,
   type BatchMovement, type ExpiryItem, type ExpiryPlanItem, type LiveGoalRow, type PlanOptions,
@@ -229,5 +229,14 @@ describe("уценка и отчёт «Спасено от списания»", 
     expect(s.netKop).toBe(52_500);
     expect(s.goals).toBe(2);
     expect(s.achieved).toBe(1);
+  });
+});
+
+describe("уникальность живых целей", () => {
+  it("цели по срокам на разные товары не схлопываются, на один товар — остаётся одна", () => {
+    const g = (id: string, dedupeKey: string | null, kind = "EXPIRY_SELL") => ({ id, kind, status: "ACTIVE", dedupeKey, userId: "u", date: "2026-11-28", createdAt: `2026-11-28T08:0${id}:00Z` });
+    expect(uniqueLiveGoals([g("1", "exp:a"), g("2", "exp:b")]).map((x) => x.id)).toEqual(["1", "2"]);
+    expect(uniqueLiveGoals([g("1", "exp:a"), g("2", "exp:a")]).map((x) => x.id)).toEqual(["1"]);
+    expect(uniqueLiveGoals([g("1", null, "AVG_CHECK"), g("2", null, "AVG_CHECK")]).map((x) => x.id)).toEqual(["1"]);
   });
 });

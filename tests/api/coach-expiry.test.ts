@@ -152,3 +152,25 @@ describe("слабые места: цель из чеков, прогресс п
     expect(after.data.weakSpots.focus?.key).not.toBe("ATTACH:morning");
   });
 });
+
+describe("слабые места: цель добавляется в уже выданный набор дня", () => {
+  it("если набор на день есть без слабого места, оно встаёт вместо самой дешёвой обычной цели; лимит три сохраняется", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `Добор-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+    const t = await terminalSeller(outlet.id);
+    const today = todayMsk();
+    for (let i = 0; i < 12; i++) {
+      const date = addDays(today, -60 + i);
+      await stat(outlet.id, t.user.id, date, 0.2);
+      await stat(outlet.id, `peer-a-${tag}`, date, 0.6);
+      await stat(outlet.id, `peer-b-${tag}`, date, 0.62);
+    }
+    const mk = (kind: "PRODUCT_QTY" | "AVG_CHECK" | "RECEIPTS", reward: number) => db.coachGoal.create({ data: { legalEntityId: entityId, outletId: outlet.id, userId: t.user.id, date: new Date(`${today}T00:00:00Z`), kind, title: `Цель ${kind}`, params: { target: 5, window: null }, rewardKop: BigInt(reward), status: "ACTIVE" } });
+    await mk("PRODUCT_QTY", 15_000); await mk("AVG_CHECK", 6_000); await mk("RECEIPTS", 11_000);
+    const goals = (await t.c.call("GET", "/pos/coach")).data.today.goals as { kind: string }[];
+    expect(goals.map((g) => g.kind).sort()).toEqual(["PRODUCT_QTY", "RECEIPTS", "WEAK_SPOT"]);
+    expect((await db.coachGoal.findFirstOrThrow({ where: { userId: t.user.id, kind: "AVG_CHECK" } })).status).toBe("DISABLED");
+    await t.c.call("GET", "/pos/coach");
+    expect(await db.coachGoal.count({ where: { userId: t.user.id, kind: "WEAK_SPOT" } })).toBe(1);
+  });
+});

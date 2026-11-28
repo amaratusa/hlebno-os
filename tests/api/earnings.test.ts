@@ -6,12 +6,15 @@ import { todayMsk } from "@/lib/dates";
 
 const monthOf = (d: string) => d.slice(0, 7);
 
+const TEST_BUDGET_KOP = 500_000_000;
 let entityId: string;
 let owner: Client;
 
 beforeAll(async () => {
   entityId = (await db.legalEntity.findFirstOrThrow({ orderBy: { createdAt: "asc" } })).id;
   owner = await ownerClient();
+  // Тестовая база не очищается между запусками: бюджет месяца накапливает начисления прошлых прогонов, поэтому даём запас.
+  await owner.call("PATCH", "/earnings/settings", { monthlyBudgetKop: TEST_BUDGET_KOP });
 });
 
 describe("Мой заработок: доступ", () => {
@@ -79,7 +82,7 @@ describe("Мой заработок: задачи с наградой и рас�
       expect(r.data.capped).toBe(true);
       expect(r.data.amountKop).toBe(0);
     } finally {
-      await owner.call("PATCH", "/earnings/settings", { monthlyBudgetKop: 3_000_000 });
+      await owner.call("PATCH", "/earnings/settings", { monthlyBudgetKop: TEST_BUDGET_KOP });
     }
   });
 

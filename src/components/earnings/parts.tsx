@@ -22,6 +22,8 @@ export interface GoalView {
   rewardKop: number;
   status: string;
   reason?: string | null;
+  /** Ключ для отличия целей одного вида (срок годности — по товару). */
+  dedupeKey?: string | null;
   /** Цель по сроку годности: срок партии. */
   untilLabel?: string | null;
   progress: { current: number; target: number; pct: number; done: boolean; label: string } | null;

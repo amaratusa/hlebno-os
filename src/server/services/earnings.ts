@@ -693,8 +693,9 @@ async function ensureTodayGoals(legalEntityId: string, userId: string, outletId:
     if (existing.length) {
       const extra = rows.filter((g) => (g.status === "ACTIVE" || g.status === "PROPOSED") && !existing.some((e) => e.id === g.id));
       if (extra.length) await db.coachGoal.updateMany({ where: { id: { in: extra.map((g) => g.id) } }, data: { status: "DISABLED" } });
+      const added = await addWeakGoalIfMissing(legalEntityId, userId, outletId, today, rows, own, peers, s, prof);
       if (!skipSync) await background(async () => { await syncOutletCoach(legalEntityId, outletId, userId); });
-      return existing;
+      return added ? uniqueLiveGoals(await db.coachGoal.findMany({ where: { userId, date }, orderBy: { createdAt: "asc" } })) : existing;
     }
   }
   if (!s.coachEnabled || !prof.coachEnabled || !prof.active) return uniqueLiveGoals(await db.coachGoal.findMany({ where: { userId, date } }));
@@ -745,6 +746,39 @@ async function ensureTodayGoals(legalEntityId: string, userId: string, outletId:
   });
   if (!skipSync) await background(async () => { await syncOutletCoach(legalEntityId, outletId, userId, true); });
   return goals;
+}
+
+/**
+ * Набор целей на день уже есть, а цели по слабому месту в нём нет (фичу включили посреди дня, слабое место нашлось позже):
+ * добавляем её на свободное место или вместо самой дешёвой обычной цели. Если руководитель отключил цель, не возвращаем.
+ */
+async function addWeakGoalIfMissing(legalEntityId: string, userId: string, outletId: string, today: string, rows: GoalRow[], own: ShiftStat[], peers: ShiftStat[], s: SettingsRow, prof: ProfileRow): Promise<boolean> {
+  if (!s.coachEnabled || !s.goalsWeakSpot || !prof.coachEnabled || !prof.active || rows.some((g) => g.kind === "WEAK_SPOT")) return false;
+  const spot = await weakSpotToday({ legalEntityId, outletId, userId, today, own, peers, s, write: true });
+  if (!spot.candidate) return false;
+  const draft = spotGoalDraft(spot.candidate, weekday(today));
+  const live = rows.filter((g) => g.status === "ACTIVE" || g.status === "PROPOSED");
+  const total = clamp3(s.goalsPerShift);
+  const kept = rows.filter((g) => g.status !== "DISABLED");
+  let displace: GoalRow | null = null;
+  if (kept.length >= total) {
+    displace = live.filter((g) => ["PRODUCT_QTY", "AVG_CHECK", "RECEIPTS", "CATEGORY_REVENUE"].includes(g.kind)).sort((a, b) => Number(a.rewardKop) - Number(b.rewardKop))[0] ?? null;
+    if (!displace) return false;
+  }
+  const budget = await Budget.load(s, [monthOf(today)]);
+  if (draft.rewardKop > (await uncommittedBudget(s, outletId, today, budget)) + (displace ? Number(displace.rewardKop) : 0)) return false;
+  const status = s.autoActivateGoals ? "ACTIVE" as const : "PROPOSED" as const;
+  try {
+    await db.$transaction(async (tx) => {
+      await lockCashierDay(tx, userId, today);
+      if (await tx.coachGoal.count({ where: { userId, date: parseDateOnly(today), kind: "WEAK_SPOT" } })) return;
+      if (displace) await tx.coachGoal.update({ where: { id: displace.id }, data: { status: "DISABLED" } });
+      await tx.coachGoal.create({ data: { legalEntityId, outletId, userId, date: parseDateOnly(today), kind: draft.kind, title: draft.title, params: draft.params as never, rewardKop: BigInt(draft.rewardKop), status, reason: draft.reason } });
+    });
+  } catch (e) {
+    if ((e as { code?: string }).code !== "P2002") throw e;
+  }
+  return true;
 }
 
 const clamp3 = (n: number) => Math.min(3, Math.max(1, n));
@@ -889,7 +923,7 @@ function goalDto(g: GoalRow & { reason?: string | null; progress?: unknown }, li
   const prog = liveProg ? (g.status === "ACHIEVED" ? { ...liveProg, done: true, pct: 100 } : liveProg) : (g.progress as ReturnType<typeof goalProgress> | null);
   const p = g.params as unknown as GoalParams;
   const until = g.kind === "EXPIRY_SELL" ? p.until ?? null : null;
-  return { id: g.id, kind: g.kind, title: g.title, rewardKop: Number(g.rewardKop), status: g.status, date: toDateOnly(g.date), reason: g.reason ?? null, params: g.params, progress: prog, until, untilLabel: until ? ruDate(until) : null };
+  return { id: g.id, kind: g.kind, title: g.title, rewardKop: Number(g.rewardKop), status: g.status, date: toDateOnly(g.date), reason: g.reason ?? null, dedupeKey: (g as { dedupeKey?: string | null }).dedupeKey ?? null, params: g.params, progress: prog, until, untilLabel: until ? ruDate(until) : null };
 }
 
 /** Общие расчёты для страницы сотрудника и виджета кассы. */
