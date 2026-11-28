@@ -42,7 +42,7 @@ export interface OrderCtx {
   settings: PosSettings;
 }
 interface OrderReceiptDto { id: string; status: string; fiscalError: string | null; fiscalMode: string }
-interface OrderOpResult { receipts: { receipt: OrderReceiptDto; task: FiscalTask | null }[]; order: PosOrder; duplicate: boolean }
+interface OrderOpResult { receipts?: { receipt: OrderReceiptDto; task: FiscalTask | null }[]; order: PosOrder; duplicate: boolean }
 type Approval = { userId: string; pin: string } | null;
 
 export const PAY_TONE: Record<string, Tone> = { UNPAID: "neutral", PARTIAL: "warning", PAID: "olive", REFUNDED: "info" };
@@ -126,7 +126,7 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
   /** Выполнить пробитие по заданиям ответа (режим «ККТ на этом ПК»); вернуть тексты ошибок ККТ. */
   async function fiscalize(res: OrderOpResult): Promise<string[]> {
     const errs: string[] = [];
-    for (const { receipt, task } of res.receipts) {
+    for (const { receipt, task } of res.receipts ?? []) {
       if (task && ctx) {
         setBusy("Печать чека на кассе…");
         const e = await runAndAck(task, ctx.settings, "receipt", receipt.id);
@@ -149,6 +149,8 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
       return true;
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Не удалось выполнить операцию");
+      // Сумма или статус заказа могли измениться (другая касса, правка в карточке) — обновляем данные, чтобы диалог показал актуальное.
+      if (e instanceof ApiError && e.status < 500) void onChanged();
       return false;
     } finally {
       setBusy(null);

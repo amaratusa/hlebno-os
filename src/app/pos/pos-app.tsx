@@ -673,7 +673,7 @@ export function PosApp() {
           </div>
           <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="hidden sm:flex" />
           <Button variant="outline" className="h-9 px-2.5" disabled={!outletId} onClick={() => setOrdersOpen(true)} aria-label="Предзаказы"><ClipboardList /><span className="hidden lg:inline">Заказы</span></Button>
-          <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)}><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
+          <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)} aria-label="Чеки"><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-9 px-2.5" aria-label="Меню кассы"><Menu /><ChevronDown className="hidden sm:block" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60">
