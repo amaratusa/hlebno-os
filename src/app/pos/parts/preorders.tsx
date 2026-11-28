@@ -197,9 +197,9 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
 
       {!closed && (
         <div className="grid grid-cols-2 gap-2">
-          {!legacyPaid && remaining > 0 && <Button className="h-11 rounded-xl" disabled={!hasShift || !!busy} onClick={() => { setAmount(kopToStr(remaining)); setDlg("prepay"); }}><Wallet /> Принять предоплату</Button>}
+          {!legacyPaid && remaining > 0 && <Button className="h-11 rounded-xl" disabled={!hasShift || !!busy} onClick={() => { setAmount(kopToStr(remaining)); setDlg("prepay"); }}><Wallet /> Предоплата</Button>}
           <Button variant="outline" className="h-11 rounded-xl" disabled={!!busy} onClick={() => setDlg("assemble")}><PackageCheck /> {order.assembledAt ? "Пересобрать" : "Собрать по факту"}</Button>
-          <Button className="h-11 rounded-xl" disabled={!hasShift || !!busy} onClick={() => setDlg("settle")}><CheckCircle2 /> Выдать и рассчитать</Button>
+          <Button className="h-11 rounded-xl" disabled={!hasShift || !!busy} onClick={() => setDlg("settle")}><CheckCircle2 /> Выдать заказ</Button>
           <Button variant="outline" className="h-11 rounded-xl text-destructive" disabled={!hasShift || !!busy} onClick={() => setDlg("cancel")}><Ban /> Отменить</Button>
         </div>
       )}

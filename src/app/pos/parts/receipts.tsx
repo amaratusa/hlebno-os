@@ -92,7 +92,7 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
               ) : list.map((r) => (
                 <button key={r.id} type="button" onClick={() => openReceipt(r)} className="flex w-full items-center justify-between gap-3 border-b px-4 py-3 text-left hover:bg-muted/60">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-sm font-medium">{receiptKind(r)} №{r.shiftNumber}-{r.number} <ReceiptStatus r={r} /></div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium">{receiptKind(r)} №{r.shiftNumber}-{r.number} <ReceiptStatus r={r} /></div>
                     <div className="truncate text-xs text-muted-foreground">{formatDateTime(r.soldAt)} · {r.cashier.name}{r.orderNumber ? ` · заказ №${r.orderNumber}` : ` · ${r.lines.length} поз.`}</div>
                   </div>
                   <span className={cn("num shrink-0 font-semibold", r.type === "REFUND" && "text-destructive", r.status === "CANCELLED" && "text-muted-foreground line-through")}>{r.type === "REFUND" ? "−" : ""}{formatRub(r.totalKop)}</span>
