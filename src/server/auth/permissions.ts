@@ -57,6 +57,7 @@ export const PERMISSIONS = {
   "messenger.moderate": "Мессенджер: модерация сообщений, управление группами и каналами",
   "pos.use": "Касса: продажи, смена, внесение и изъятие",
   "pos.approve": "Касса: подтверждение возвратов, аннулирования и больших скидок",
+  "pos.outletStats": "Касса: общие итоги точки в помощнике продавца (выручка за день и неделю, план дня)",
   "earnings.own": "Мой заработок: свои начисления, норма и цели коуча",
   "earnings.manage": "Мотивация: условия оплаты, нормы, цели коуча, подтверждение бонусов",
 } as const;
@@ -77,7 +78,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   CEO: ALL_PERMISSIONS.filter((p) => p !== "users.manage" && p !== "delivery.own" && p !== "earnings.own"),
   ADMIN: [
     "dashboard.view", "users.manage", "settings.manage", "integrations.manage", "audit.view", "opening.view", "suppliers.view",
-    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS, ...CHAT, "messenger.moderate", ...EARN,
+    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS, ...CHAT, "messenger.moderate", "pos.outletStats", ...EARN,
   ],
   FINANCE_MANAGER: [
     "dashboard.view", ...FINANCE_FULL, "opening.view", "opening.edit", "opening.payments.confirm",
@@ -94,7 +95,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
     "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "warehouse.writeoff.approve", "purchasing.view", "purchasing.edit", "production.view",
-    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", ...EARN, "earnings.manage",
+    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", "pos.outletStats", ...EARN, "earnings.manage",
   ],
   TECHNOLOGIST: [
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
@@ -129,7 +130,7 @@ export function resolvePermissions(role: RoleCode, overrides: { permission: stri
  * Финансы, пользователи, настройки и интеграции — только через вход руководителя по паролю.
  */
 export const PIN_SESSION_ALLOWED: Permission[] = [
-  "dashboard.view", "pos.use", "pos.approve", "tasks.view", "tasks.edit", "messenger.use",
+  "dashboard.view", "pos.use", "pos.approve", "pos.outletStats", "tasks.view", "tasks.edit", "messenger.use",
   "sales.view", "sales.edit", "orders.view", "orders.edit", "customers.view", "customers.edit",
   "assortment.view", "warehouse.view", "warehouse.writeoff", "production.view", "documents.view", "delivery.own", "earnings.own",
 ];

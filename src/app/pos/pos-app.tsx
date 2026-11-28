@@ -158,11 +158,13 @@ export function PosApp() {
     if (!outletId) return;
     try { setInsights(await api<Insights>("GET", `/pos/insights?outletId=${outletId}`)); } catch { /* подсказки необязательны */ }
   }, [outletId]);
+  const cashierId = boot?.cashier?.id;
+  const shiftKey = `${boot?.shift?.id ?? ""}:${boot?.shift?.status ?? ""}`;
   useEffect(() => {
     const first = setTimeout(() => void loadInsights(), 0);
     const t = setInterval(() => void loadInsights(), 5 * 60_000);
     return () => { clearTimeout(first); clearInterval(t); };
-  }, [loadInsights]);
+  }, [loadInsights, cashierId, shiftKey]);
 
   // ── Офлайн-очередь ──
   const syncQueue = useCallback(async () => {

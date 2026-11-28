@@ -8,8 +8,38 @@ import { crossSell, upsell, type CoStats, type Hint, type ProductLite } from "@/
 import { cn } from "@/lib/utils";
 import type { PosGroup, PosProduct, Shift } from "../lib";
 
+export interface PersonalRevenue {
+  shiftId: string | null;
+  shiftNumber: number | null;
+  shiftKop: number;
+  shiftReceipts: number;
+  shiftAverageKop: number;
+  shiftRefundsKop: number;
+  todayKop: number;
+  todayReceipts: number;
+  todayAverageKop: number;
+  weekKop: number;
+  lastWeekKop: number;
+  targetKop: number;
+  targetExplain: string | null;
+  coldStart: boolean;
+}
+
+export interface OutletRevenue {
+  todayKop: number;
+  weekKop: number;
+  lastWeekKop: number;
+  receiptsToday: number;
+  averageKop: number;
+  targetKop: number;
+  targetAuto: boolean;
+}
+
 export interface Insights {
-  revenue: { todayKop: number; weekKop: number; lastWeekKop: number; receiptsToday: number; averageKop: number; targetKop: number; targetAuto: boolean };
+  scope: "personal" | "outlet";
+  mine: PersonalRevenue;
+  /** Общие итоги точки. Есть только у ролей с правом pos.outletStats — у продавца поля нет. */
+  outlet?: OutletRevenue;
   coStats: CoStats; popular: Hint[]; push: Hint[]; low: Hint[]; closeHour: number; generatedAt: string;
 }
 
@@ -34,7 +64,64 @@ function Kpi({ label, value, hint, children }: { label: string; value: string; h
   );
 }
 
-/** Помощник продавца: показатели дня и ненавязчивые подсказки. Любую можно скрыть, «+» добавляет товар в чек. */
+function receiptsHint(count: number, averageKop: number, refundsKop = 0) {
+  const base = `${count} чек. · средний ${formatRub(averageKop)}`;
+  return refundsKop > 0 ? `${base} · возвраты ${formatRub(refundsKop)}` : base;
+}
+
+function weekHint(weekKop: number, lastWeekKop: number) {
+  if (lastWeekKop <= 0) return "Нет данных за прошлую";
+  const diff = Math.round(((weekKop - lastWeekKop) / lastWeekKop) * 100);
+  return <span className={cn(diff >= 0 ? "text-olive" : "text-destructive")}>{diff >= 0 ? "+" : "−"}{Math.abs(diff)}% к прошлой неделе</span>;
+}
+
+function PersonalCards({ mine }: { mine: PersonalRevenue }) {
+  const plan = mine.targetKop > 0 ? Math.round((mine.todayKop / mine.targetKop) * 100) : null;
+  return (
+    <>
+      <Kpi
+        label={mine.shiftNumber != null ? `Моя смена №${mine.shiftNumber}` : "Моя смена"}
+        value={formatRub(mine.shiftKop)}
+        hint={mine.shiftId ? receiptsHint(mine.shiftReceipts, mine.shiftAverageKop, mine.shiftRefundsKop) : "Откройте смену — счёт начнётся с нуля"}
+      />
+      <Kpi
+        label="Моя цель на день"
+        value={plan === null ? "Не задана" : `${plan}%`}
+        hint={plan === null ? (mine.targetExplain ?? "Норма ещё не задана") : `${formatRub(mine.todayKop)} из ${formatRub(mine.targetKop)} за сегодня`}
+      >
+        {plan !== null && <div className="mt-1"><Progress value={Math.min(plan, 100)} tone={plan >= 100 ? "olive" : plan >= 60 ? "warning" : "danger"} /></div>}
+      </Kpi>
+      <Kpi label="Моя неделя" value={formatRub(mine.weekKop)} hint={weekHint(mine.weekKop, mine.lastWeekKop)} />
+    </>
+  );
+}
+
+function OutletCards({ outlet, mine, shift }: { outlet: OutletRevenue; mine: PersonalRevenue; shift: Shift | null }) {
+  const plan = outlet.targetKop > 0 ? Math.round((outlet.todayKop / outlet.targetKop) * 100) : null;
+  return (
+    <>
+      <Kpi label="Сегодня" value={formatRub(outlet.todayKop)} hint={`${outlet.receiptsToday} чек. · средний ${formatRub(outlet.averageKop)}`} />
+      <Kpi label="Эта неделя" value={formatRub(outlet.weekKop)} hint={weekHint(outlet.weekKop, outlet.lastWeekKop)} />
+      <Kpi label={`План дня${outlet.targetAuto ? " (авто)" : ""}`} value={plan === null ? "Не задан" : `${plan}%`} hint={plan === null ? "Задайте в настройках ККТ" : `${formatRub(outlet.todayKop)} из ${formatRub(outlet.targetKop)}`}>
+        {plan !== null && <div className="mt-1"><Progress value={Math.min(plan, 100)} tone={plan >= 100 ? "olive" : plan >= 60 ? "warning" : "danger"} /></div>}
+      </Kpi>
+      <Kpi
+        label={mine.shiftNumber != null ? `Моя смена №${mine.shiftNumber}` : "Моя смена"}
+        value={formatRub(mine.shiftKop)}
+        hint={mine.shiftId ? receiptsHint(mine.shiftReceipts, mine.shiftAverageKop, mine.shiftRefundsKop) : "Смена не открыта"}
+      />
+      {shift && (
+        <Kpi
+          label={`Касса, смена №${shift.number}`}
+          value={formatRub(shift.totals.netKop)}
+          hint={`${shift.totals.salesCount} чек. · средний ${formatRub(shift.totals.averageKop)}`}
+        />
+      )}
+    </>
+  );
+}
+
+/** Помощник продавца: личные показатели смены у кассира, итоги точки — только у руководителя. Любую подсказку можно скрыть, «+» добавляет товар в чек. */
 export function SmartPanel({ insights, products, groups, cartIds, shift, onAdd }: { insights: Insights | null; products: PosProduct[]; groups: PosGroup[]; cartIds: string[]; shift: Shift | null; onAdd: (p: PosProduct) => void }) {
   // На телефоне по умолчанию свёрнут в одну строку (иначе товары уходят за экран), на ПК — развёрнут; выбор запоминается.
   const [open, setOpen] = useState(() => {
@@ -42,6 +129,8 @@ export function SmartPanel({ insights, products, groups, cartIds, shift, onAdd }
     const saved = window.localStorage.getItem("hos_pos_smart");
     return saved ? saved !== "0" : window.innerWidth >= 640;
   });
+  // Руководитель может переключить карточки с итогов точки на свои. У продавца переключателя нет.
+  const [view, setView] = useState<"outlet" | "mine">("outlet");
   const [dismissed, setDismissed] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set();
     try { return new Set(JSON.parse(window.sessionStorage.getItem(DISMISS_KEY()) ?? "[]") as string[]); } catch { return new Set(); }
@@ -75,29 +164,35 @@ export function SmartPanel({ insights, products, groups, cartIds, shift, onAdd }
     window.localStorage.setItem("hos_pos_smart", open ? "0" : "1");
   }
 
-  const r = insights?.revenue;
-  const weekDiff = r && r.lastWeekKop > 0 ? Math.round(((r.weekKop - r.lastWeekKop) / r.lastWeekKop) * 100) : null;
-  const plan = r && r.targetKop > 0 ? Math.round((r.todayKop / r.targetKop) * 100) : null;
+  const showOutlet = insights?.scope === "outlet" && !!insights.outlet && view === "outlet";
+  const mine = insights?.mine;
+  const outlet = insights?.outlet;
+  const personalPlan = mine && mine.targetKop > 0 ? Math.round((mine.todayKop / mine.targetKop) * 100) : null;
+  const outletPlan = outlet && outlet.targetKop > 0 ? Math.round((outlet.todayKop / outlet.targetKop) * 100) : null;
+  const collapsed = !mine ? "" : showOutlet && outlet
+    ? `· сегодня ${formatRub(outlet.todayKop)}${outletPlan !== null ? ` · план ${outletPlan}%` : ""}`
+    : `· смена ${formatRub(mine.shiftKop)}${personalPlan !== null ? ` · цель ${personalPlan}%` : ""}`;
 
   return (
-    <div className="shrink-0 border-b bg-muted/30">
+    <div className="shrink-0 border-b bg-muted/30" data-testid="pos-smart">
       <button type="button" onClick={toggle} className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs font-medium text-muted-foreground sm:px-3">
         <Lightbulb className="size-3.5 shrink-0" /> <span className="shrink-0">Помощник продавца</span>
-        {!open && r && <span className="num truncate font-normal">· сегодня {formatRub(r.todayKop)}{plan !== null ? ` · план ${plan}%` : ""}{hints.length ? ` · подсказок: ${hints.length}` : ""}</span>}
+        {!open && insights && <span className="num truncate font-normal">{collapsed}{hints.length ? ` · подсказок: ${hints.length}` : ""}</span>}
         <span className="ml-auto">{open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}</span>
       </button>
       {open && (
         <div className="grid gap-2 px-2 pb-2 sm:px-3">
-          <div className="-mx-2 flex gap-2 overflow-x-auto px-2 sm:-mx-3 sm:px-3">
-            {!r ? <div className="h-[60px] flex-1 animate-pulse rounded-xl bg-muted" /> : (
-              <>
-                <Kpi label="Сегодня" value={formatRub(r.todayKop)} hint={`${r.receiptsToday} чек. · средний ${formatRub(r.averageKop)}`} />
-                <Kpi label="Эта неделя" value={formatRub(r.weekKop)} hint={weekDiff === null ? "Нет данных за прошлую" : <span className={cn(weekDiff >= 0 ? "text-olive" : "text-destructive")}>{weekDiff >= 0 ? "+" : "−"}{Math.abs(weekDiff)}% к прошлой неделе</span>} />
-                <Kpi label={`План дня${r.targetAuto ? " (авто)" : ""}`} value={plan === null ? "Не задан" : `${plan}%`} hint={plan === null ? "Задайте в настройках ККТ" : `${formatRub(r.todayKop)} из ${formatRub(r.targetKop)}`}>
-                  {plan !== null && <div className="mt-1"><Progress value={plan} tone={plan >= 100 ? "olive" : plan >= 60 ? "warning" : "danger"} /></div>}
-                </Kpi>
-                {shift && <Kpi label={`Смена №${shift.number}`} value={formatRub(shift.totals.netKop)} hint={`${shift.totals.salesCount} чек. · средний ${formatRub(shift.totals.averageKop)}`} />}
-              </>
+          {insights?.scope === "outlet" && insights.outlet && (
+            <div className="flex gap-1" role="tablist" aria-label="Какие итоги показать">
+              <button type="button" role="tab" aria-selected={view === "outlet"} onClick={() => setView("outlet")} className={cn("rounded-lg px-2 py-1 text-[11px] font-medium", view === "outlet" ? "bg-foreground text-background" : "bg-muted text-muted-foreground")}>Точка</button>
+              <button type="button" role="tab" aria-selected={view === "mine"} onClick={() => setView("mine")} className={cn("rounded-lg px-2 py-1 text-[11px] font-medium", view === "mine" ? "bg-foreground text-background" : "bg-muted text-muted-foreground")}>Моя смена</button>
+            </div>
+          )}
+          <div className="-mx-2 flex gap-2 overflow-x-auto px-2 sm:-mx-3 sm:px-3" data-testid="pos-smart-kpis">
+            {!insights || !mine ? <div className="h-[60px] flex-1 animate-pulse rounded-xl bg-muted" /> : showOutlet && outlet ? (
+              <OutletCards outlet={outlet} mine={mine} shift={shift} />
+            ) : (
+              <PersonalCards mine={mine} />
             )}
           </div>
           {hints.length > 0 && (

@@ -241,7 +241,7 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     expect((await other.c.call("GET", `/pos/catalog?outletId=${s.outlet.id}`)).status).toBe(403);
   });
 
-  it("умная касса: выручка точки, план дня и подсказки; чужая точка недоступна", async () => {
+  it("умная касса: у продавца только личные итоги смены, без цифр точки; чужая точка недоступна", async () => {
     const s = await setup();
     await db.integrationState.deleteMany({ where: { key: "atol" } });
     const seller = await terminalSeller(s.outlet.id);
@@ -252,17 +252,94 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     }
     const r = await seller.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
     expect(r.status).toBe(200);
-    expect(r.data.revenue.todayKop).toBe(48_000);
-    expect(r.data.revenue.receiptsToday).toBe(3);
-    expect(r.data.revenue.averageKop).toBe(16_000);
-    expect(r.data.revenue.weekKop).toBeGreaterThanOrEqual(48_000);
-    expect(r.data.revenue.targetAuto).toBe(true);
+    expect(r.data.scope).toBe("personal");
+    expect(r.data.outlet).toBeUndefined();
+    expect(r.data.revenue).toBeUndefined();
+    expect(r.data.mine.shiftKop).toBe(48_000);
+    expect(r.data.mine.shiftReceipts).toBe(3);
+    expect(r.data.mine.shiftAverageKop).toBe(16_000);
+    expect(r.data.mine.todayKop).toBe(48_000);
+    expect(r.data.mine.weekKop).toBeGreaterThanOrEqual(48_000);
+    expect(r.data.mine.targetKop).toBeGreaterThan(0);
     expect(Array.isArray(r.data.popular)).toBe(true);
     expect(Array.isArray(r.data.low)).toBe(true);
     const other = await userClient("SELLER", { entities: [] });
     expect((await other.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`)).status).toBe(403);
     const baker = await userClient("BAKER", { entities: [entityId] });
     expect((await baker.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`)).status).toBe(403);
+  });
+
+  it("умная касса: после закрытия и новой смены личный счёт обнуляется, цель на день сохраняет продажи за день", async () => {
+    const s = await setup();
+    const seller = await terminalSeller(s.outlet.id);
+    const first = await openShift(seller.c, s.outlet.id);
+    const sale = await seller.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] });
+    expect(sale.status).toBe(201);
+    const before = await seller.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(before.data.mine.shiftKop).toBe(16_000);
+    expect(before.data.mine.todayKop).toBe(16_000);
+    expect((await seller.c.call("POST", `/pos/shifts/${first.id}/close`, { countedCashKop: 516_000 })).status).toBe(200);
+    // После Z-отчёта сессия кассира сбрасывается — входим снова на ту же кассу.
+    expect((await seller.c.call("POST", "/terminal/login", { userId: seller.user.id, pin: "4826" })).status).toBe(200);
+    const second = await openShift(seller.c, s.outlet.id);
+    const after = await seller.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(after.data.scope).toBe("personal");
+    expect(after.data.outlet).toBeUndefined();
+    expect(after.data.mine.shiftId).toBe(second.id);
+    expect(after.data.mine.shiftKop).toBe(0);
+    expect(after.data.mine.shiftReceipts).toBe(0);
+    expect(after.data.mine.todayKop).toBe(16_000);
+    const again = await seller.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 32_000, lines: [{ productId: s.bread.id, qtyMilli: 2000, priceKop: 16000 }] });
+    expect(again.status).toBe(201);
+    const live = await seller.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(live.data.mine.shiftKop).toBe(32_000);
+    expect(live.data.mine.shiftReceipts).toBe(1);
+    expect(live.data.mine.todayKop).toBe(48_000);
+    expect((await seller.c.call("POST", `/pos/shifts/${second.id}/close`, { countedCashKop: 548_000 })).status).toBe(200);
+  });
+
+  it("умная касса: продавец видит только свои чеки смены, руководитель — итоги точки и свои", async () => {
+    const s = await setup();
+    const a = await terminalSeller(s.outlet.id);
+    const b = await terminalSeller(s.outlet.id);
+    const sh = await openShift(a.c, s.outlet.id);
+    expect((await a.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 32_000, lines: [{ productId: s.bread.id, qtyMilli: 2000, priceKop: 16000 }] })).status).toBe(201);
+    expect((await b.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, cardKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] })).status).toBe(201);
+    const ia = await a.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    const ib = await b.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(ia.data.scope).toBe("personal");
+    expect(ia.data.outlet).toBeUndefined();
+    expect(ia.data.mine.shiftKop).toBe(32_000);
+    expect(ia.data.mine.shiftReceipts).toBe(1);
+    expect(ib.data.outlet).toBeUndefined();
+    expect(ib.data.mine.shiftKop).toBe(16_000);
+    expect(ib.data.mine.shiftReceipts).toBe(1);
+    const mgr = await manager();
+    const im = await mgr.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(im.status).toBe(200);
+    expect(im.data.scope).toBe("outlet");
+    expect(im.data.outlet.todayKop).toBe(48_000);
+    expect(im.data.outlet.receiptsToday).toBe(2);
+    expect(im.data.outlet.averageKop).toBe(24_000);
+    expect(im.data.outlet.weekKop).toBeGreaterThanOrEqual(48_000);
+    expect(im.data.outlet.targetAuto).toBe(true);
+    expect(im.data.mine.shiftKop).toBe(0);
+    expect(im.data.mine.shiftReceipts).toBe(0);
+    const own = await owner.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(own.data.scope).toBe("outlet");
+    expect(own.data.outlet.todayKop).toBe(48_000);
+    expect(own.data.mine.shiftKop).toBe(0);
+    // Смена через полночь: чек вчерашнего soldAt всё равно в итогах этой смены, не «сегодня».
+    const old = await a.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] });
+    expect(old.status).toBe(201);
+    const yesterday = new Date(Date.now() - 24 * 3600_000);
+    await db.posReceipt.update({ where: { id: old.data.receipt.id }, data: { soldAt: yesterday } });
+    if (old.data.receipt.saleId) await db.sale.update({ where: { id: old.data.receipt.saleId }, data: { soldAt: yesterday } });
+    const cross = await a.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(cross.data.mine.shiftKop).toBe(32_000 + 16_000);
+    expect(cross.data.mine.shiftReceipts).toBe(2);
+    expect(cross.data.mine.todayKop).toBe(32_000);
+    expect((await a.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 580_000 })).status).toBe(200);
   });
 
   it("быстрая смена кассира по PIN: чек записывается на вошедшего кассира", async () => {
