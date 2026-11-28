@@ -34,6 +34,8 @@ export interface ProviderField {
   placeholder?: string;
   hint?: string;
   type?: "text" | "number" | "url";
+  /** Поле относится только к одному каналу (у провайдера для карты и СБП сразу, например у эмулятора). */
+  channel?: PaymentChannel;
   /** Название поля сверено с документацией банка. false — по описаниям третьих лиц, уточнить у банка. */
   verified: boolean;
 }
@@ -67,8 +69,8 @@ export const PROVIDERS: ProviderInfo[] = [
     summary: "Имитация банка для обучения кассиров и проверки кассы. Деньги не списываются, QR не оплачивается в приложении банка. Копейки управляют исходом: …13 — отказ, …14 — терминал не отвечает.",
     needs: "Ничего. Не использовать на живой точке.",
     fields: [
-      { key: "cardDelaySec", label: "Карта: через сколько секунд терминал «одобряет» (0–30)", type: "number", placeholder: "3", verified: true },
-      { key: "sbpAutoPaySec", label: "СБП: автоматически «оплатить» через N секунд (0 — ждать кнопку «Клиент оплатил»)", type: "number", placeholder: "0", verified: true },
+      { key: "cardDelaySec", label: "Карта: через сколько секунд терминал «одобряет» (0–30)", type: "number", placeholder: "3", channel: "CARD", verified: true },
+      { key: "sbpAutoPaySec", label: "СБП: автоматически «оплатить» через N секунд (0 — ждать кнопку «Клиент оплатил»)", type: "number", placeholder: "0", channel: "SBP", verified: true },
     ],
   },
   {

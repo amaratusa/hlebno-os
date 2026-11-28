@@ -630,6 +630,20 @@ describe("платежи: сверка с чеками и модификатор
     expect(rep.orphans).toHaveLength(1);
   });
 
+  it("чеки, пробитые до подключения платежей (без операций), в сверку не входят и показаны отдельно", async () => {
+    const s = await setup();
+    const seller = await terminalSeller(s.outlet.id);
+    await openShift(seller.c, s.outlet.id);
+    const r = await sale(seller.c, s, { cardKop: 16_000 });
+    expect(r.status).toBe(201);
+    await db.paymentTransaction.deleteMany({ where: { outletId: s.outlet.id } });
+    const day = new Date().toISOString().slice(0, 10);
+    const rep = (await owner.call("GET", `/payments-reconciliation?from=${day}&to=${day}&outletId=${s.outlet.id}`)).data;
+    expect(rep.legacy).toEqual({ count: 1, kop: 16_000 });
+    expect(rep.receipts.cardKop).toBe(0);
+    expect(rep.ok).toBe(true);
+  });
+
   it("сверка доступна только с правами на продажи или финансы", async () => {
     const s = await setup();
     const seller = await terminalSeller(s.outlet.id);

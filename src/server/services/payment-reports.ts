@@ -19,7 +19,7 @@ export async function paymentsReconciliation(ctx: AuthCtx, q: { from: string; to
   const r = mskRange(q.from, q.to);
   const scope = { legalEntityId: { in: ctx.legalEntityIds }, ...(q.outletId ? { outletId: q.outletId } : {}) };
   const [receipts, txs, others, outlets] = await Promise.all([
-    db.posReceipt.findMany({ where: { ...scope, soldAt: { gte: r.gte, lt: r.lt }, status: { not: "CANCELLED" } }, select: { type: true, cashKop: true, cardKop: true, sbpKop: true, soldAt: true } }),
+    db.posReceipt.findMany({ where: { ...scope, soldAt: { gte: r.gte, lt: r.lt }, status: { not: "CANCELLED" } }, select: { type: true, cashKop: true, cardKop: true, sbpKop: true, soldAt: true, payments: { select: { id: true }, take: 1 } } }),
     db.paymentTransaction.findMany({
       where: { ...scope, status: "APPROVED", OR: [{ receipt: { soldAt: { gte: r.gte, lt: r.lt } } }, { receiptId: null, createdAt: { gte: r.gte, lt: r.lt } }] },
       include: { receipt: { select: { soldAt: true, number: true } }, refunds: { select: { amountKop: true, status: true } }, outlet: { select: { name: true } } },
@@ -31,8 +31,11 @@ export async function paymentsReconciliation(ctx: AuthCtx, q: { from: string; to
   const days = new Map<string, DayRow>();
   const day = (d: string) => days.get(d) ?? days.set(d, { date: d, receiptCardKop: 0, receiptSbpKop: 0, txCardKop: 0, txSbpKop: 0 }).get(d)!;
   let receiptCash = 0, receiptCard = 0, receiptSbp = 0;
+  // Чеки с безналичной оплатой, у которых нет ни одной платёжной операции, пробиты до подключения платежей: в сверку не входят.
+  const legacy = { count: 0, kop: 0 };
   for (const x of receipts) {
     const sign = x.type === "SALE" ? 1 : -1;
+    if (Number(x.cardKop) > 0 && x.payments.length === 0) { legacy.count++; legacy.kop += sign * Number(x.cardKop); continue; }
     const sbp = Number(x.sbpKop), card = Number(x.cardKop) - sbp;
     receiptCash += sign * Number(x.cashKop); receiptCard += sign * card; receiptSbp += sign * sbp;
     const d = day(dayMsk(x.soldAt));
@@ -71,6 +74,7 @@ export async function paymentsReconciliation(ctx: AuthCtx, q: { from: string; to
   return {
     period: { from: q.from, to: q.to }, outletId: q.outletId ?? null, outlets,
     receipts: { cashKop: receiptCash, cardKop: receiptCard, sbpKop: receiptSbp, totalKop: receiptCash + receiptCard + receiptSbp, count: receipts.length },
+    legacy,
     transactions: { cardKop: txCard, sbpKop: txSbp },
     diff: { cardKop: diffCard, sbpKop: diffSbp },
     providers: [...groups.values()].sort((a, b) => a.providerTitle.localeCompare(b.providerTitle, "ru") || a.channel.localeCompare(b.channel)).map((g) => ({ ...g, netKop: g.paymentsKop - g.refundsKop })),

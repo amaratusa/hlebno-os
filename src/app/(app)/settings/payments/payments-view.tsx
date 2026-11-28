@@ -84,12 +84,12 @@ export function PaymentsView({ outlets, initial, demo }: { outlets: Opt[]; initi
   const card = stateOf(data.effective.card, "CARD");
   const sbp = stateOf(data.effective.sbp, "SBP");
 
-  function renderFields(providerId: string) {
+  function renderFields(providerId: string, channel: PaymentChannel) {
     const info = PROVIDER_BY_ID.get(providerId);
-    if (!info?.fields.length) return null;
+    if (!info?.fields.some((f) => !f.channel || f.channel === channel)) return null;
     return (
       <div className="grid gap-3">
-        {info.fields.map((f: ProviderField) => {
+        {info.fields.filter((f: ProviderField) => !f.channel || f.channel === channel).map((f: ProviderField) => {
           const isSet = !!data!.providers[providerId]?.secrets[f.key];
           const pending = secrets[providerId]?.[f.key];
           return (
@@ -141,7 +141,7 @@ export function PaymentsView({ outlets, initial, demo }: { outlets: Opt[]; initi
             {info.docsUrl && <a href={info.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-olive underline-offset-4 hover:underline">Документация <ExternalLink className="size-3.5" /></a>}
           </div>
         )}
-        {renderFields(id)}
+        {renderFields(id, channel)}
         {channel === "CARD" ? (
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-sm sm:col-span-2">

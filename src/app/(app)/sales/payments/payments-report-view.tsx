@@ -15,6 +15,7 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 interface Data {
   period: { from: string; to: string };
   receipts: { cashKop: number; cardKop: number; sbpKop: number; totalKop: number; count: number };
+  legacy: { count: number; kop: number };
   transactions: { cardKop: number; sbpKop: number };
   diff: { cardKop: number; sbpKop: number };
   providers: { provider: string; providerTitle: string; emulated: boolean; channel: "CARD" | "SBP"; paymentsCount: number; paymentsKop: number; refundsCount: number; refundsKop: number; netKop: number; manualCount: number; manualKop: number; declined: number; cancelled: number; expired: number; errors: number }[];
@@ -52,6 +53,7 @@ export function PaymentsReportView({ data, outletScoped }: { data: Data; outletS
         {data.ok ? <Pill tone="olive"><CheckCircle2 className="size-3" /> Платежи и чеки сходятся</Pill> : <Pill tone="danger"><TriangleAlert className="size-3" /> Есть расхождения</Pill>}
         {data.providers.some((p) => p.emulated) && <Pill tone="warning">Есть операции эмулятора: деньги не двигались</Pill>}
       </div>
+      {data.legacy.count > 0 && <p className="mb-4 rounded-xl bg-muted px-4 py-3 text-sm text-muted-foreground">Безналичные чеки без платёжной операции ({data.legacy.count} шт. на {formatRub(data.legacy.kop)}) пробиты до подключения платежей. В сверку они не входят: сравнивайте их с реестром банка по выписке.</p>}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric label="Чеки: наличные" value={formatRub(data.receipts.cashKop)} hint={`${data.receipts.count} чек.`} />
         <Metric label="Чеки: карта" value={formatRub(data.receipts.cardKop)} hint={`платежи ${formatRub(data.transactions.cardKop)}`} tone={data.diff.cardKop ? "danger" : "default"} />
@@ -87,7 +89,7 @@ export function PaymentsReportView({ data, outletScoped }: { data: Data; outletS
           </Section>
           <Section padded title="По дням" description="Дата — день чека (МСК). Расхождение: платежи минус чеки.">
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-[13px] whitespace-nowrap">
                 <thead><tr className="border-b text-left text-xs text-muted-foreground">
                   <th className="py-1.5 pr-3 font-medium">День</th><th className="py-1.5 pr-3 text-right font-medium">Карта: чеки</th><th className="py-1.5 pr-3 text-right font-medium">Карта: платежи</th><th className="py-1.5 pr-3 text-right font-medium">Δ</th>
                   <th className="py-1.5 pr-3 text-right font-medium">СБП: чеки</th><th className="py-1.5 pr-3 text-right font-medium">СБП: платежи</th><th className="py-1.5 text-right font-medium">Δ</th>
