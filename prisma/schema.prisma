@@ -2057,6 +2057,19 @@ model EarningSettings {
   /// Цели коуча сразу активны (иначе ждут одобрения руководителя).
   autoActivateGoals Boolean  @default(true)
   coachEnabled      Boolean  @default(true)
+  /// Виды целей, которые руководитель может отключить: слабые места по чекам, сроки годности, обычные цели.
+  goalsWeakSpot     Boolean  @default(true)
+  goalsExpiry       Boolean  @default(true)
+  goalsGeneric      Boolean  @default(true)
+  /// Сроки годности: за сколько дней искать истекающие партии (по умолчанию) и отдельные сроки по категориям: { "Категория": дней }.
+  expiryHorizonDays Int      @default(5)
+  expiryCategoryDays Json?
+  /// Бонус за штуку = доля себестоимости, которая иначе ушла бы в списание (б.п.), в границах «от» и «до» за штуку.
+  expiryBonusShareBp Int     @default(2500)
+  expiryMinUnitKop  BigInt   @default(500)
+  expiryMaxUnitKop  BigInt   @default(10000)
+  /// Сколько смен подряд слабое место должно быть подтянуто, чтобы коуч перешёл к следующему.
+  weakSpotStreak    Int      @default(3)
   /// Награды за показатели ролей: [{ key, rewardKop, enabled }].
   metricRewards     Json?
   updatedById       String?
@@ -2159,13 +2172,51 @@ model CoachGoal {
   reason        String?
   progress      Json?
   editedById    String?
+  /// Ключ внутри вида цели: у целей по срокам годности — товар (`exp:<itemId>`), иначе пусто.
+  dedupeKey     String?
   demo          Boolean         @default(false)
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 
   @@index([userId, date])
   @@index([legalEntityId, date])
-  /// Живая цель каждого вида — одна на кассира и рабочий день (частичный уникальный индекс в миграции).
+  /// Живая цель каждого вида и ключа — одна на кассира и рабочий день (частичный уникальный индекс в миграции).
+}
+
+enum WeakSpotStatus {
+  ACTIVE
+  MASTERED
+  SKIPPED
+}
+
+/// Слабое место кассира, над которым коуч работает сейчас, и уже подтянутые. Одно активное на кассира.
+model CoachWeakSpot {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  userId        String
+  /// Показатель и окно дня, например ATTACH:morning.
+  metric        String
+  window        String
+  status        WeakSpotStatus @default(ACTIVE)
+  /// Значение кассира на старте, ориентир (коллеги или лучший свой уровень) и порог «подтянуто».
+  baseline      Float
+  reference     Float
+  threshold     Float
+  startedOn     DateTime       @db.Date
+  masteredOn    DateTime?      @db.Date
+  /// Смены подряд на уровне порога и всего смен под наблюдением.
+  streak        Int            @default(0)
+  tracked       Int            @default(0)
+  best          Float?
+  /// Последние значения по сменам: [{ date, value }].
+  history       Json?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([userId, status])
+  @@index([legalEntityId])
+  /// Не больше одного активного слабого места на кассира (частичный уникальный индекс в миграции).
 }
 
 /// Расчётный лист за месяц. Утверждение создаёт начисление ФОТ в финансах.

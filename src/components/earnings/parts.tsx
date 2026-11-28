@@ -6,6 +6,7 @@ import { formatRub } from "@/lib/money";
 import { uniqueLiveGoals } from "@/lib/calc/earnings";
 import { cn } from "@/lib/utils";
 
+export const GOAL_KIND_LABELS: Record<string, string> = { EXPIRY_SELL: "Срок годности", WEAK_SPOT: "Слабое место", PRODUCT_QTY: "Товар", AVG_CHECK: "Средний чек", RECEIPTS: "Чеки", CATEGORY_REVENUE: "Категория" };
 export const EARNING_KIND_LABELS: Record<string, string> = {
   NORM: "Норма смены", NORM_TIER: "Перевыполнение нормы", GOAL: "Цель коуча", TASK: "Задача", METRIC: "Показатель роли", PENALTY: "Штраф", ADJUST: "Корректировка",
 };
@@ -21,6 +22,8 @@ export interface GoalView {
   rewardKop: number;
   status: string;
   reason?: string | null;
+  /** Цель по сроку годности: срок партии. */
+  untilLabel?: string | null;
   progress: { current: number; target: number; pct: number; done: boolean; label: string } | null;
 }
 
@@ -37,6 +40,11 @@ export function GoalList({ goals, compact, empty }: { goals: GoalView[]; compact
             <div className="flex items-start gap-2">
               {done ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-olive" aria-hidden /> : g.status === "MISSED" ? <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden /> : <Target className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
               <div className="min-w-0 flex-1">
+                {(g.kind === "EXPIRY_SELL" || g.kind === "WEAK_SPOT") && (
+                  <div className="mb-0.5 flex flex-wrap gap-1" data-testid={g.kind === "EXPIRY_SELL" ? "goal-expiry" : "goal-weak"}>
+                    {g.kind === "EXPIRY_SELL" ? <Pill tone="warning">срок{g.untilLabel ? ` до ${g.untilLabel}` : ""}</Pill> : <Pill tone="info">слабое место</Pill>}
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-2">
                   <span className={cn("min-w-0 break-words text-sm leading-snug", compact && "text-[13px]", done && "font-medium")}>{g.title}</span>
                   <Pill tone={done ? "olive" : "neutral"} className="shrink-0">+{rub0(g.rewardKop)}</Pill>

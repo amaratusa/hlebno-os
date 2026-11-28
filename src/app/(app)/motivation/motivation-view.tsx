@@ -116,6 +116,9 @@ export function MotivationView({ data, canPayroll, me }: { data: Data; canPayrol
         />
       </Section>
 
+      <ExpirySection data={data} />
+      <WeakTeamSection data={data} />
+
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Section title="Цели коуча на сегодня" description={data.settings.autoActivateGoals ? "Цели сразу активны — отключите или поправьте лишнее." : "Цели ждут вашего одобрения."}>
           {data.goals.length ? (
@@ -314,6 +317,87 @@ function GoalDialog({ goal, onClose, onSaved }: { goal: Goal; onClose: () => voi
   );
 }
 
+type Expiry = Data["expiry"];
+
+/** «Спасено от списания» и что истекает сейчас: цели по срокам годности, уценка, итоги за месяц. */
+function ExpirySection({ data }: { data: Data }) {
+  const x: Expiry = data.expiry;
+  const sv = x.saved;
+  const items = x.outlets.flatMap((o) => o.items.map((i) => ({ ...i, outlet: o.outlet })));
+  const markdown = x.outlets.flatMap((o) => o.markdown.map((m) => ({ ...m, outlet: o.outlet })));
+  if (!data.settings.goalsExpiry && !sv.goals && !items.length) return null;
+  return (
+    <Section className="mt-4" title="Спасено от списания" description={`Цели коуча «продайте до срока» · ${formatMonth(data.month)}. Бонус за штуку платится из того, что иначе ушло бы в списание.`} padded>
+      <div data-testid="expiry-report">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-lg bg-muted/50 px-3 py-2"><div className="text-xs text-muted-foreground">Продано до срока</div><div className="num text-lg font-semibold">{sv.units} шт</div><div className="text-[11px] text-muted-foreground">целей: {sv.goals}, выполнено: {sv.achieved}</div></div>
+          <div className="rounded-lg bg-muted/50 px-3 py-2"><div className="text-xs text-muted-foreground">Спасено, себестоимость</div><div className="num text-lg font-semibold">{rub0(sv.costKop)}</div></div>
+          <div className="rounded-lg bg-muted/50 px-3 py-2"><div className="text-xs text-muted-foreground">Бонусов выплачено</div><div className="num text-lg font-semibold">{rub0(sv.bonusesKop)}</div><div className="text-[11px] text-muted-foreground">{sv.pendingKop ? `ещё ${rub0(sv.pendingKop)} за сегодня` : "за сегодня ничего не ждёт"}</div></div>
+          <div className="rounded-lg bg-olive-soft px-3 py-2"><div className="text-xs text-accent-foreground">Итого в плюсе</div><div className="num text-lg font-semibold">{rub0(sv.netKop)}</div><div className="text-[11px] text-muted-foreground">{sv.pendingKop ? `после бонусов за сегодня ${rub0(sv.netAfterPendingKop)}` : "спасено минус бонусы"}</div></div>
+        </div>
+        {items.length > 0 && (
+          <div className="mt-4">
+            <div className="mb-1.5 text-xs font-medium text-muted-foreground">Истекает сейчас</div>
+            <ul className="divide-y rounded-lg border">
+              {items.map((i) => (
+                <li key={`${i.outlet}${i.itemId}`} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-3 py-2" data-testid="expiry-item">
+                  <div className="min-w-0"><div className="break-words text-sm font-medium">{i.product}</div><div className="text-xs text-muted-foreground">{i.outlet} · на складе {i.onHand} {i.unit} · не успеет разойтись ~{Math.ceil(i.riskUnits)} {i.unit}</div></div>
+                  <div className="shrink-0 text-right text-xs"><Pill tone={i.daysLeft <= 1 ? "danger" : "warning"}>до {i.untilLabel}</Pill><div className="mt-1 text-muted-foreground">выдано {i.assignedUnits} шт, продано {i.soldUnits} · +{rub0(i.unitBonusKop)}/шт</div></div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {markdown.length > 0 && (
+          <div className="mt-4">
+            <div className="mb-1.5 text-xs font-medium text-muted-foreground">Предлагаем уценить</div>
+            <ul className="flex flex-col gap-1.5" data-testid="expiry-markdown">
+              {markdown.map((m) => (
+                <li key={`${m.outlet}${m.itemId}`} className="rounded-lg border border-dashed px-3 py-2 text-xs"><span className="font-medium">{m.product}</span> — {m.units} {m.unit}, срок до {m.untilLabel}: скидка {m.discountPct}%{m.newPriceKop != null ? `, ${formatRub(m.newPriceKop)} вместо ${formatRub(m.priceKop ?? 0)}` : ""}. Вернём ~{rub0(m.recoverKop)} вместо списания на {rub0(m.lossKop)}.</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {x.byItem.length > 0 && (
+          <div className="mt-4">
+            <div className="mb-1.5 text-xs font-medium text-muted-foreground">По товарам за месяц</div>
+            <ul className="flex flex-col gap-1">{x.byItem.map((b) => <li key={b.product} className="flex items-baseline justify-between gap-3 text-xs"><span className="min-w-0 break-words">{b.product} · {b.units} шт</span><span className="num shrink-0 text-muted-foreground">спасено {rub0(b.costKop)} · бонусы {rub0(b.bonusesKop)}</span></li>)}</ul>
+          </div>
+        )}
+        {!items.length && !sv.goals && <p className="text-sm text-muted-foreground">Сейчас на точках нет партий, которые не успеют разойтись до срока. Срок годности указывается при приходе товара в «Склад → Движения».</p>}
+      </div>
+    </Section>
+  );
+}
+
+/** Слабые места команды: показатель в работе у каждого кассира, значения коллег с именами (кассирам имена не видны). */
+function WeakTeamSection({ data }: { data: Data }) {
+  const list = data.rows.filter((r) => r.weak);
+  if (!list.length && !data.weakMastered.length) return null;
+  return (
+    <Section className="mt-4" title="Слабые места по чекам" description="Один показатель в работе на кассира: сравнение с коллегами точки по частям дня. Кассиры видят только общий уровень без имён." padded>
+      <ul className="flex flex-col gap-2" data-testid="weak-team">
+        {list.map((r) => {
+          const w = r.weak as { label: string; windowLabel: string; mine: string | null; baseline: string; threshold: string; streak: number; streakNeeded: number; tracked: number; peers: { name: string; value: string }[] };
+          return (
+            <li key={r.userId} className="rounded-lg border px-3 py-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2"><span className="text-sm font-medium">{r.name}</span><span className="text-xs text-muted-foreground">{w.windowLabel}: {w.label.toLowerCase()}</span></div>
+              <div className="mt-1 text-xs text-muted-foreground">Сейчас {w.mine ?? "—"} (на старте {w.baseline}, цель-порог {w.threshold}) · серия {w.streak} из {w.streakNeeded}, смен под наблюдением {w.tracked}</div>
+              {w.peers.length > 0 && <div className="mt-0.5 text-xs text-muted-foreground">Коллеги: {w.peers.map((p) => `${p.name} — ${p.value}`).join(", ")}</div>}
+            </li>
+          );
+        })}
+      </ul>
+      {data.weakMastered.length > 0 && (
+        <div className="mt-3">
+          <div className="mb-1 text-xs font-medium text-muted-foreground">Подтянули за последние 60 дней</div>
+          <ul className="flex flex-col gap-1">{data.weakMastered.map((m, i) => <li key={i} className="flex gap-1.5 text-xs"><Check className="mt-px size-3.5 shrink-0 text-olive" aria-hidden /><span>{m.userName}: {m.windowLabel.toLowerCase()}, {m.label.toLowerCase()} — было {m.from}, цель-порог {m.to}</span></li>)}</ul>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function SettingsDialog({ data, onClose, onSaved }: { data: Data; onClose: () => void; onSaved: () => void }) {
   const s = data.settings;
   const [budget, setBudget] = useState(rubIn(s.monthlyBudgetKop));
@@ -325,17 +409,34 @@ function SettingsDialog({ data, onClose, onSaved }: { data: Data; onClose: () =>
   const [goalReward, setGoalReward] = useState(rubIn(s.goalRewardKop));
   const [auto, setAuto] = useState(s.autoActivateGoals);
   const [coach, setCoach] = useState(s.coachEnabled);
+  const [gWeak, setGWeak] = useState(s.goalsWeakSpot);
+  const [gExpiry, setGExpiry] = useState(s.goalsExpiry);
+  const [gGeneric, setGGeneric] = useState(s.goalsGeneric);
+  const [horizon, setHorizon] = useState(String(s.expiryHorizonDays));
+  const [catDays, setCatDays] = useState(Object.entries((s.expiryCategoryDays as Record<string, number> | null) ?? {}).map(([k, v]) => `${k}: ${v}`).join("\n"));
+  const [share, setShare] = useState(String(s.expiryBonusShareBp / 100));
+  const [minUnit, setMinUnit] = useState(rubIn(s.expiryMinUnitKop));
+  const [maxUnit, setMaxUnit] = useState(rubIn(s.expiryMaxUnitKop));
+  const [streak, setStreak] = useState(String(s.weakSpotStreak));
   const saved = (s.metricRewards as { key: string; rewardKop: number; enabled: boolean }[] | null) ?? [];
   const [metrics, setMetrics] = useState(data.metrics.map((m) => { const x = saved.find((y) => y.key === m.key); return { key: m.key, label: m.label, unit: m.unit, auto: m.auto, rewardKop: x ? x.rewardKop : m.defaultRewardKop, enabled: x ? x.enabled : m.auto }; }));
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const v = [budget, minB, maxB, defNorm, goalReward].map((x) => parseRubles(x || "0"));
+    const v = [budget, minB, maxB, defNorm, goalReward, minUnit, maxUnit].map((x) => parseRubles(x || "0"));
     if (v.some((x) => x === null)) return toast.error("Проверьте суммы");
+    const cats: Record<string, number> = {};
+    for (const line of catDays.split("\n")) {
+      const m = line.match(/^\s*(.+?)\s*[:=]\s*(\d{1,2})\s*$/);
+      if (line.trim() && !m) return toast.error(`Срок по категории: «${line.trim()}» — формат «Категория: дней»`);
+      if (m) cats[m[1]] = Number(m[2]);
+    }
     try {
       await api("PATCH", "/earnings/settings", {
         monthlyBudgetKop: v[0], minBonusKop: v[1], maxBonusKop: v[2], defaultNormKop: v[3], goalRewardKop: v[4],
         normUpliftBp: Math.round(Number(uplift.replace(",", ".")) * 100) || 0, goalsPerShift: Math.min(3, Math.max(1, Number(goals) || 3)), autoActivateGoals: auto, coachEnabled: coach,
         metricRewards: metrics.map((m) => ({ key: m.key, rewardKop: m.rewardKop, enabled: m.enabled })),
+        goalsWeakSpot: gWeak, goalsExpiry: gExpiry, goalsGeneric: gGeneric, expiryHorizonDays: Math.min(60, Math.max(0, Number(horizon) || 0)), expiryCategoryDays: Object.keys(cats).length ? cats : null,
+        expiryBonusShareBp: Math.round(Math.min(60, Math.max(0, Number(share.replace(",", ".")) || 0)) * 100), expiryMinUnitKop: v[5], expiryMaxUnitKop: v[6], weakSpotStreak: Math.min(10, Math.max(1, Number(streak) || 3)),
       });
       toast.success("Правила сохранены"); onSaved(); onClose();
     } catch (e2) { err(e2); }
@@ -356,6 +457,22 @@ function SettingsDialog({ data, onClose, onSaved }: { data: Data; onClose: () =>
           </div>
           <Toggle label="Персональный коуч включён" checked={coach} onChange={setCoach} />
           <Toggle label="Цели коуча активны сразу" checked={auto} onChange={setAuto} hint="Выключите, чтобы одобрять каждую цель вручную" />
+          <div className="rounded-lg border p-3">
+            <div className="mb-2 text-xs font-medium text-muted-foreground">Виды целей (не больше трёх на кассира за смену, сроки годности — первыми)</div>
+            <div className="grid gap-2">
+              <Toggle label="Сроки годности" checked={gExpiry} onChange={setGExpiry} hint="«Продайте до срока»: бонус за штуку из сэкономленного списания" />
+              <Toggle label="Слабые места по чекам" checked={gWeak} onChange={setGWeak} hint="Одна задача за раз по самому дорогому разрыву с коллегами" />
+              <Toggle label="Обычные цели" checked={gGeneric} onChange={setGGeneric} hint="Средний чек, товар дня, число чеков" />
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Field label="Горизонт срока, дней" hint="искать партии, срок которых в этих днях"><Input inputMode="numeric" value={horizon} onChange={(e) => setHorizon(e.target.value)} /></Field>
+              <Field label="Бонус, % от себестоимости" hint="платим из спасённого"><Input inputMode="decimal" value={share} onChange={(e) => setShare(e.target.value)} /></Field>
+              <Field label="Смен подряд до следующего слабого места"><Input inputMode="numeric" value={streak} onChange={(e) => setStreak(e.target.value)} /></Field>
+              <Field label="Бонус за штуку от, ₽"><Input inputMode="decimal" value={minUnit} onChange={(e) => setMinUnit(e.target.value)} /></Field>
+              <Field label="Бонус за штуку до, ₽"><Input inputMode="decimal" value={maxUnit} onChange={(e) => setMaxUnit(e.target.value)} /></Field>
+            </div>
+            <Field label="Свои сроки по категориям" hint="по строке: «Категория: дней», например «Рыба: 3»"><textarea className="min-h-16 w-full rounded-lg border bg-transparent px-3 py-2 text-sm" value={catDays} onChange={(e) => setCatDays(e.target.value)} /></Field>
+          </div>
           <div>
             <div className="mb-1.5 text-xs font-medium text-muted-foreground">Показатели ролей</div>
             <div className="flex flex-col gap-1.5">

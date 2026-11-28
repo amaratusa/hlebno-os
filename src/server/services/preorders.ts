@@ -14,6 +14,7 @@ import { approver, atolSettings, fiscalizeReceipt, getReceiptFull, listCashiers,
 import { linkPayLegs, linkRefundTxs, preparePayLegs, refundThroughProviders } from "./payment-legs";
 import { paymentsForPos } from "./payment-core";
 import { orderPayInclude, orderView, payOf, recomputeOrderPay } from "./order-pay";
+import { createFefoMovements } from "./stock-batches";
 import type { Prisma } from "@/generated/prisma/client";
 import type { z } from "zod";
 import type { orderAssembleSchema, orderCancelRefundSchema, orderPrepaySchema, orderSettleSchema } from "@/lib/schemas-pos";
@@ -360,7 +361,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
           if (st && !st.isArchived) issue.set(st.id, (issue.get(st.id) ?? 0) + l.qtyMilli);
         }
         for (const [itemId, qtyMilli] of issue) {
-          await tx.stockMovement.create({ data: { legalEntityId: outlet.legalEntityId, warehouseId: wh.id, itemId, type: "ISSUE", qtyMilli, date, reason: `Заказ №${order.number}, чек ${receiptNo}`, posReceiptId: rec.id, createdById: ctx.user.id } });
+          await createFefoMovements(tx, { legalEntityId: outlet.legalEntityId, warehouseId: wh.id, itemId, type: "ISSUE", date, reason: `Заказ №${order.number}, чек ${receiptNo}`, posReceiptId: rec.id, createdById: ctx.user.id }, qtyMilli);
         }
         await postConsumption(tx, { legalEntityId: outlet.legalEntityId, warehouseId: wh.id, date, receiptId: rec.id, receiptNo, userId: ctx.user.id, prefix: `Заказ №${order.number}`, names: rl.lines.map((l) => l.name), plans });
       }

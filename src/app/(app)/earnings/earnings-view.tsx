@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, CheckCircle2, ListTodo, Sparkles, TrendingUp, TriangleAlert } from "lucide-react";
+import { CalendarDays, CheckCircle2, ListTodo, Sparkles, Target, TrendingUp, TriangleAlert } from "lucide-react";
 import { EmptyState, PageHeader, Pill, Progress, Section } from "@/components/kit/page";
 import { EARNING_KIND_LABELS, GoalList, NormBar, rub0, type GoalView, type TodayView } from "@/components/earnings/parts";
 import { formatDate, formatMonth } from "@/lib/dates";
@@ -22,6 +22,58 @@ function Row({ label, value, tone, hint }: { label: string; value: number; tone?
       <div className="min-w-0"><div className="text-sm">{label}</div>{hint && <div className="text-xs text-muted-foreground">{hint}</div>}</div>
       <div className={cn("num shrink-0 text-sm font-medium", tone === "olive" && "text-olive", tone === "danger" && "text-destructive", tone === "muted" && "text-muted-foreground")}>{value > 0 && tone === "olive" ? "+" : ""}{formatRub(value)}</div>
     </div>
+  );
+}
+
+type Weak = Data["weakSpots"];
+type Focus = { label: string; windowLabel: string; mine: string; peer: string; target: string; effectKop: number; rewardKop: number; why: string | null; baseline: string; threshold: string; streak: number; streakNeeded: number; tracked: number; startedOn: string; history: { date: string; value: string; hit: boolean }[]; down: boolean };
+
+/** «Мои слабые места / рост»: один показатель в работе, серия смен, что уже подтянуто. Тон поддерживающий, у коллег только общий уровень. */
+function WeakSpotsSection({ w }: { w: Weak }) {
+  if (!w.enabled && !w.focus && !w.mastered.length) return null;
+  const f = w.focus as Focus | null;
+  const row = (r: { label: string; windowLabel: string; mine: string; peer: string; effectKop: number }) => `${r.windowLabel.toLowerCase()}: ${r.label.toLowerCase()} ${r.mine} при ${r.peer} у коллег · ~${rub0(r.effectKop)} за смену`;
+  return (
+    <Section className="mt-4" title="Мои слабые места и рост" description={w.tip} padded>
+      <div data-testid="weak-spots">
+        {f ? (
+          <div className="rounded-lg border bg-muted/30 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone="info">в работе</Pill>
+              <span className="text-sm font-medium">{f.windowLabel}: {f.label.toLowerCase()}</span>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-md bg-card px-2 py-1.5"><div className="text-[11px] text-muted-foreground">У вас</div><div className="num text-base font-semibold">{f.mine}</div></div>
+              <div className="rounded-md bg-card px-2 py-1.5"><div className="text-[11px] text-muted-foreground">У коллег</div><div className="num text-base font-semibold">{f.peer}</div></div>
+              <div className="rounded-md bg-olive-soft px-2 py-1.5"><div className="text-[11px] text-accent-foreground">Цель</div><div className="num text-base font-semibold">{f.target}</div></div>
+            </div>
+            {f.why && <p className="mt-2 break-words text-xs text-muted-foreground">{f.why}</p>}
+            <div className="mt-3">
+              <div className="mb-1 flex items-center justify-between gap-2 text-xs"><span className="font-medium">Серия: {f.streak} из {f.streakNeeded} смен подряд на уровне {f.threshold}</span><span className="text-muted-foreground">смен под наблюдением: {f.tracked}</span></div>
+              <Progress value={Math.min(100, Math.round((f.streak / Math.max(1, f.streakNeeded)) * 100))} tone={f.streak > 0 ? "olive" : "warning"} />
+              {f.history.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Значения по сменам">
+                  {f.history.map((h) => <span key={h.date} className={cn("num rounded-md px-1.5 py-0.5 text-[11px]", h.hit ? "bg-olive-soft text-accent-foreground" : "bg-muted text-muted-foreground")} title={formatDate(h.date)}>{formatDate(h.date).slice(0, 5)} · {h.value}</span>)}
+                </div>
+              )}
+              {f.history.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Старт был {formatDate(f.startedOn)} со значением {f.baseline}. После закрытия смены здесь появится первое значение.</p>}
+            </div>
+          </div>
+        ) : <p className="text-sm text-muted-foreground">{w.ready ? "Сейчас задач по слабым местам нет." : `Смен с данными по чекам: ${w.shiftsWithData} из 5.`}</p>}
+        {w.next.length > 0 && (
+          <div className="mt-3">
+            <div className="mb-1 text-xs font-medium text-muted-foreground">Дальше по очереди</div>
+            <ul className="flex flex-col gap-1">{w.next.map((n) => <li key={n.key} className="flex gap-1.5 text-xs"><Target className="mt-px size-3.5 shrink-0 text-muted-foreground" aria-hidden /><span className="break-words">{row(n)}</span></li>)}</ul>
+          </div>
+        )}
+        {w.mastered.length > 0 && (
+          <div className="mt-3">
+            <div className="mb-1 text-xs font-medium text-muted-foreground">Уже подтянуто</div>
+            <ul className="flex flex-col gap-1">{(w.mastered as { key: string; label: string; windowLabel: string; from: string; to: string; masteredOn: string | null }[]).map((m) => <li key={m.key} className="flex gap-1.5 text-xs"><CheckCircle2 className="mt-px size-3.5 shrink-0 text-olive" aria-hidden /><span className="break-words">{m.windowLabel}: {m.label.toLowerCase()} — было {m.from}, стало {m.to}{m.masteredOn ? ` (${formatDate(m.masteredOn)})` : ""}</span></li>)}</ul>
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }
 
@@ -94,6 +146,8 @@ export function EarningsView({ data }: { data: Data }) {
           </div>
         </Section>
       )}
+
+      <WeakSpotsSection w={data.weakSpots} />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Section title="Персональный коуч" description={c.coldStart ? `Общие правила: ${c.shifts} из ~15–20 смен для личного разбора` : `По ${c.shifts} сменам вашей истории`} actions={<Pill tone={c.usedModel ? "info" : "neutral"}>{c.usedModel ? "Текст: ИИ" : "Текст: шаблон"}</Pill>} padded>

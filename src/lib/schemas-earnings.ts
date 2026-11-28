@@ -12,6 +12,15 @@ export const earningSettingsSchema = z.object({
   goalRewardKop: kop,
   autoActivateGoals: z.boolean(),
   coachEnabled: z.boolean(),
+  goalsWeakSpot: z.boolean(),
+  goalsExpiry: z.boolean(),
+  goalsGeneric: z.boolean(),
+  expiryHorizonDays: z.number().int().min(0).max(60),
+  expiryCategoryDays: z.record(z.string().max(80), z.number().int().min(0).max(60)).nullish(),
+  expiryBonusShareBp: z.number().int().min(0).max(6000),
+  expiryMinUnitKop: kop,
+  expiryMaxUnitKop: kop,
+  weakSpotStreak: z.number().int().min(1).max(10),
   metricRewards: z.array(z.object({ key: z.string().max(60), rewardKop: kop, enabled: z.boolean() })).max(50).nullish(),
 }).partial().refine((v) => v.minBonusKop === undefined || v.maxBonusKop === undefined || v.minBonusKop <= v.maxBonusKop, { message: "Минимальный бонус больше максимального", path: ["minBonusKop"] });
 

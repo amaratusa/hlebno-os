@@ -2,6 +2,7 @@
  * «Мой заработок» и персональный коуч: детерминированные расчёты (норма, бонусы, лимиты, прогноз, цели смены).
  * Все суммы — целые копейки. ИИ здесь не участвует: модель (если подключена) только формулирует текст по этим числам.
  */
+import { spotGoalProgress } from "./weakspots";
 
 export type WindowKey = "morning" | "day" | "evening";
 export const WINDOWS: Record<WindowKey, { from: number; to: number; label: string; short: string }> = {
@@ -28,6 +29,31 @@ export interface ShiftData {
   categories: Record<string, number>;
   /** Товары: штуки (или кг) всего и по окнам смены, категория. */
   products: Record<string, { q: number; r: number; w: Partial<Record<WindowKey, number>>; c?: string | null }>;
+  /** Качество чеков по окнам смены (позиции, допродажи, возвраты, скидки). У старых смен нет — досчитывается по чекам. */
+  q?: Partial<Record<WindowKey, WindowQuality>>;
+}
+
+/** Качество чеков кассира в одном окне дня, суммы по смене. Из этого считаются слабые места. */
+export interface WindowQuality {
+  /** Чеки продажи. */
+  n: number;
+  /** Штук в чеках (весовой товар — одна позиция). */
+  items: number;
+  /** Выручка чеков продажи. */
+  rev: number;
+  /** Сумма строк до скидки и скидки. */
+  gross: number;
+  disc: number;
+  /** Чеки возврата и аннулированные чеки. */
+  ret: number;
+  canc: number;
+  /** Часы окна, в которые были продажи. */
+  hrs: number;
+  /** Чеки с напитком, из них с выпечкой в том же чеке. */
+  drinkN: number;
+  attN: number;
+  /** Выручка целевых категорий (выпечка и кондитерские). */
+  tcRev: number;
 }
 
 export interface ShiftStat {
@@ -47,8 +73,16 @@ export interface ReceiptForStat {
   soldAt: Date;
   totalKop: number;
   refund: boolean;
-  lines: { name: string; qtyMilli: number; amountKop: number; category: string | null }[];
+  /** Аннулированный до пробития чек: в выручку не идёт, считается только в доле отмен. */
+  cancelled?: boolean;
+  lines: { name: string; qtyMilli: number; amountKop: number; category: string | null; weighted?: boolean; discountKop?: number }[];
 }
+
+const DRINK_RE = /напит|кофе|чай/i;
+const PASTRY_RE = /выпеч|кондитер|десерт|круассан|булоч|пирож/i;
+export const isDrinkCategory = (c: string | null | undefined) => !!c && DRINK_RE.test(c);
+export const isPastryCategory = (c: string | null | undefined) => !!c && PASTRY_RE.test(c);
+const emptyQuality = (): WindowQuality => ({ n: 0, items: 0, rev: 0, gross: 0, disc: 0, ret: 0, canc: 0, hrs: 0, drinkN: 0, attN: 0, tcRev: 0 });
 
 export function mskHour(d: Date): number {
   return Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Moscow", hour: "2-digit", hour12: false }).format(d)) % 24;
@@ -57,25 +91,45 @@ export function mskHour(d: Date): number {
 /** Агрегирует чеки кассира за смену. Возвраты уменьшают выручку и количество, но не число чеков. */
 export function aggregateReceipts(receipts: ReceiptForStat[]): { revenueKop: number; receipts: number; data: ShiftData } {
   const data = emptyShiftData();
+  const q: Partial<Record<WindowKey, WindowQuality>> = {};
+  const hoursSeen: Record<WindowKey, Set<number>> = { morning: new Set(), day: new Set(), evening: new Set() };
   let revenue = 0, count = 0;
   for (const r of receipts) {
     const sign = r.refund ? -1 : 1;
-    const h = String(mskHour(r.soldAt));
-    const w = windowOf(Number(h));
+    const hour = mskHour(r.soldAt);
+    const h = String(hour);
+    const w = windowOf(hour);
+    const wq = (q[w] ??= emptyQuality());
+    if (r.cancelled) { wq.canc += 1; continue; }
     revenue += sign * r.totalKop;
     const slot = (data.hours[h] ??= { r: 0, n: 0 });
     slot.r += sign * r.totalKop;
-    if (!r.refund) { slot.n += 1; count += 1; }
+    if (r.refund) wq.ret += 1;
+    else {
+      slot.n += 1; count += 1;
+      wq.n += 1; wq.rev += r.totalKop; hoursSeen[w].add(hour);
+      let drink = false, pastry = false;
+      for (const l of r.lines) {
+        wq.items += l.weighted ? 1 : l.qtyMilli / 1000;
+        wq.gross += l.amountKop + (l.discountKop ?? 0);
+        wq.disc += l.discountKop ?? 0;
+        if (isDrinkCategory(l.category)) drink = true;
+        if (isPastryCategory(l.category)) { pastry = true; wq.tcRev += l.amountKop; }
+      }
+      if (drink) { wq.drinkN += 1; if (pastry) wq.attN += 1; }
+    }
     for (const l of r.lines) {
       const cat = l.category ?? "Без категории";
       data.categories[cat] = (data.categories[cat] ?? 0) + sign * l.amountKop;
       const p = (data.products[l.name] ??= { q: 0, r: 0, w: {}, c: l.category });
-      const q = (sign * l.qtyMilli) / 1000;
-      p.q = round3(p.q + q);
+      const qty = (sign * l.qtyMilli) / 1000;
+      p.q = round3(p.q + qty);
       p.r += sign * l.amountKop;
-      p.w[w] = round3((p.w[w] ?? 0) + q);
+      p.w[w] = round3((p.w[w] ?? 0) + qty);
     }
   }
+  for (const k of WINDOW_KEYS) if (q[k]) { q[k]!.hrs = hoursSeen[k].size; q[k]!.items = round3(q[k]!.items); }
+  if (Object.keys(q).length) data.q = q;
   return { revenueKop: revenue, receipts: count, data };
 }
 
@@ -359,7 +413,7 @@ export function buildProfile(own: ShiftStat[], peers: ShiftStat[]): Profile {
 
 // ───────────── Цели смены ─────────────
 
-export type GoalKind = "PRODUCT_QTY" | "AVG_CHECK" | "RECEIPTS" | "CATEGORY_REVENUE";
+export type GoalKind = "PRODUCT_QTY" | "AVG_CHECK" | "RECEIPTS" | "CATEGORY_REVENUE" | "WEAK_SPOT" | "EXPIRY_SELL";
 export interface GoalParams {
   window?: WindowKey | null;
   product?: string;
@@ -368,21 +422,31 @@ export interface GoalParams {
   target: number;
   /** Минимум чеков в окне, чтобы средний чек засчитался. */
   minReceipts?: number;
+  /** Слабое место: показатель (ITEMS, ATTACH, …); цель в его единицах (сотые, б.п. или копейки), направление «меньше — лучше». */
+  metric?: string;
+  down?: boolean;
+  /** Сроки годности: товар, срок, бонус и себестоимость штуки, копейки. */
+  itemId?: string;
+  until?: string;
+  unitBonusKop?: number;
+  unitCostKop?: number;
+  /** Минимум для засчитывания (чеков или чеков с напитком). */
+  minBase?: number;
 }
-export interface GoalDraft { kind: GoalKind; title: string; params: GoalParams; rewardKop: number; reason: string }
+export interface GoalDraft { kind: GoalKind; title: string; params: GoalParams; rewardKop: number; reason: string; dedupeKey?: string | null }
 
 /**
  * Одна живая цель каждого вида на кассира и день. При гонке создания оставляем самую раннюю.
  * Дополнительный ключ — userId и дата, чтобы в списке команды не схлопнуть цели разных людей.
  */
-export function uniqueLiveGoals<T extends { id: string; kind: string; status: string; createdAt?: Date | string; userId?: string; date?: string | Date | null }>(goals: T[]): T[] {
+export function uniqueLiveGoals<T extends { id: string; kind: string; status: string; createdAt?: Date | string; userId?: string; date?: string | Date | null; dedupeKey?: string | null }>(goals: T[]): T[] {
   const rank = (g: T) => `${g.createdAt instanceof Date ? g.createdAt.toISOString() : g.createdAt ?? ""}|${g.id}`;
   const dateOf = (d: T["date"]) => (d instanceof Date ? d.toISOString().slice(0, 10) : d ?? "");
   const statusRank: Record<string, number> = { ACHIEVED: 0, ACTIVE: 1, PROPOSED: 2, MISSED: 3 };
   const keep = new Map<string, T>();
   for (const g of goals) {
     if (g.status === "DISABLED" || statusRank[g.status] == null) continue;
-    const key = `${g.userId ?? ""}|${dateOf(g.date)}|${g.kind}`;
+    const key = `${g.userId ?? ""}|${dateOf(g.date)}|${g.kind}|${g.dedupeKey ?? ""}`;
     const prev = keep.get(key);
     const better = prev && ((statusRank[g.status] - statusRank[prev.status]) < 0 || (g.status === prev.status && rank(g) < rank(prev)));
     if (!prev || better) keep.set(key, g);
@@ -516,10 +580,11 @@ export interface GoalProgress { current: number; target: number; pct: number; do
 export function goalProgress(kind: GoalKind, p: GoalParams, d: { revenueKop: number; receipts: number; data: ShiftData }): GoalProgress {
   let current = 0;
   let label = "";
-  if (kind === "PRODUCT_QTY") {
+  if (kind === "WEAK_SPOT") return spotGoalProgress(p, d.data);
+  if (kind === "PRODUCT_QTY" || kind === "EXPIRY_SELL") {
     const pr = d.data.products[p.product ?? ""];
     current = pr ? (p.window ? pr.w[p.window] ?? 0 : pr.q) : 0;
-    current = Math.floor(current);
+    current = Math.max(0, Math.floor(current));
     label = `${current} из ${p.target} шт`;
   } else if (kind === "AVG_CHECK") {
     let r = 0, n = 0;
@@ -538,6 +603,15 @@ export function goalProgress(kind: GoalKind, p: GoalParams, d: { revenueKop: num
   }
   const pct = p.target ? Math.min(100, Math.round((current / p.target) * 100)) : 0;
   return { current, target: p.target, pct, done: current >= p.target, label };
+}
+
+/**
+ * Сколько платим по цели. Обычные цели — всё или ничего. Цель по сроку годности — за каждую проданную штуку (до цели),
+ * поэтому частично проданное тоже оплачивается: деньги берутся из того, что иначе ушло бы в списание.
+ */
+export function goalPayout(kind: GoalKind, p: GoalParams, rewardKop: number, prog: GoalProgress): number {
+  if (kind === "EXPIRY_SELL") return Math.max(0, Math.min(prog.current, p.target)) * (p.unitBonusKop ?? Math.round(rewardKop / Math.max(1, p.target)));
+  return prog.done ? rewardKop : 0;
 }
 
 export interface RecapFacts {

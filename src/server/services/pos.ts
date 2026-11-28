@@ -23,7 +23,9 @@ import type { atolSettingsSchema, posCancelSchema, posRefundSchema, posSaleSchem
 import type { Prisma, PosPayKind } from "@/generated/prisma/client";
 import { DELIVERY_LINE_NAME } from "@/lib/pos/preorder";
 import { recomputeOrderPay } from "./order-pay";
-import { recapAfterClose, type ShiftRecap } from "./earnings";
+import { earningSettings, recapAfterClose, syncOutletCoach, type ShiftRecap } from "./earnings";
+import { outletExpiry } from "./coach-expiry";
+import { createFefoMovements } from "./stock-batches";
 import { loadOptionsById, loadProductModifiers, groupsForPos } from "./modifiers";
 import { effectsOf, lineNameWith, selectedOptions, unitPriceWith, validateSelection, type ModOption } from "@/lib/pos/modifiers";
 import { linkPayLegs, linkRefundTxs, preparePayLegs, refundThroughProviders } from "./payment-legs";
@@ -241,6 +243,13 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
   const img = new Map<string, string>();
   for (const a of images) if (!img.has(a.entityId)) img.set(a.entityId, a.id);
   const mods = await loadProductModifiers(db, products.map((p) => p.id));
+  // Подсказка «срок» на плитке: товары точки, которые не успеют разойтись до срока годности (по правилам коуча).
+  const expiry = new Map<string, { until: string; daysLeft: number; units: number }>();
+  try {
+    const o = await outletOf(ctx, outletId);
+    const ex = await outletExpiry(await earningSettings(o.legalEntityId), outletId, todayMsk());
+    for (const it of ex.plan) if (it.productId) expiry.set(it.productId, { until: it.until, daysLeft: it.daysAvail - 1, units: Math.ceil(it.riskUnits - 1e-9) });
+  } catch { /* подсказка о сроках не должна мешать продаже */ }
   const groups = new Map<string, { id: string; name: string; sortOrder: number }>();
   for (const p of products) if (p.category) groups.set(p.category.id, { id: p.category.id, name: p.category.name, sortOrder: p.category.sortOrder });
   return {
@@ -248,7 +257,7 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
     products: products.map((p) => ({
       id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
       isWeighted: p.isWeighted || p.unit === "кг", color: p.posColor, imageId: img.get(p.id) ?? null,
-      modifierGroups: groupsForPos(mods, p.id),
+      modifierGroups: groupsForPos(mods, p.id), expiry: expiry.get(p.id) ?? null,
     })),
     loadedAt: new Date().toISOString(),
   };
@@ -325,6 +334,8 @@ export async function openShift(actor: PosActor, outletId: string, openingCashKo
     throw e;
   });
   await audit(actor.cashier, "pos.shift.opened", "posShift", shift.id, { summary: `${o.name}: смена №${number}, в кассе ${openingCashKop / 100} ₽` });
+  // Цели коуча по срокам годности выдаются при открытии смены тем, кто на смене. Сбой не должен мешать открытию.
+  try { await syncOutletCoach(o.legalEntityId, outletId, actor.cashier.user.id, true); } catch (e) { console.error("[coach] цели при открытии смены не выданы", e instanceof Error ? e.message : e); }
   return { shift: shiftDto(shift), task: f.status === "PENDING" ? f.task : null };
 }
 
@@ -589,7 +600,7 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
       const issue = new Map<string, number>();
       for (const c of cartLines) if (c.p.writeOffMode !== "TECH_CARD" && c.p.stockItem && !c.p.stockItem.isArchived) issue.set(c.p.stockItem.id, (issue.get(c.p.stockItem.id) ?? 0) + c.qtyMilli);
       for (const [itemId, qtyMilli] of issue) {
-        await tx.stockMovement.create({ data: { legalEntityId: o.legalEntityId, warehouseId: wh.id, itemId, type: "ISSUE", qtyMilli, date, reason: `Продажа, чек ${receiptNo}`, posReceiptId: receipt.id, createdById: ctx.user.id } });
+        await createFefoMovements(tx, { legalEntityId: o.legalEntityId, warehouseId: wh.id, itemId, type: "ISSUE", date, reason: `Продажа, чек ${receiptNo}`, posReceiptId: receipt.id, createdById: ctx.user.id }, qtyMilli);
       }
       // Изделия «по техкарте при продаже»: расход сырья, упаковки и заготовок.
       await postConsumption(tx, { legalEntityId: o.legalEntityId, warehouseId: wh.id, date, receiptId: receipt.id, receiptNo, userId: ctx.user.id, names: t.lines.map((l) => l.name), plans });

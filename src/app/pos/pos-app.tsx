@@ -927,6 +927,14 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
           {!!p.modifierGroups?.length && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">+ добавки</span>}
         </span>
       </span>
+      {p.expiry && (
+        <span
+          className="absolute top-1.5 left-1.5 rounded-md bg-warning px-1.5 py-0.5 text-[11px] font-semibold text-black shadow-sm"
+          data-testid="tile-expiry" title={`Срок годности до ${p.expiry.until.split("-").reverse().join(".")}: не успеет разойтись ~${p.expiry.units} шт. Продайте — получите бонус`}
+        >
+          срок{p.expiry.daysLeft <= 0 ? " сегодня" : p.expiry.daysLeft === 1 ? " завтра" : ""}
+        </span>
+      )}
       {inCart > 0 && <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">{inCart}</span>}
     </button>
   );

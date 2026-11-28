@@ -4,6 +4,7 @@ import { assertAnyPerm, assertEntity, can, type AuthCtx } from "../../auth/conte
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import { computeBalances } from "./stock";
+import { createFefoMovements } from "../stock-batches";
 import { parseDateOnly, todayMsk } from "@/lib/dates";
 import { movementSign } from "@/lib/calc/stock";
 import { actTotalKop, insufficientStock, lineAmountKop, resolveUnitCostKop } from "@/lib/calc/writeoff";
@@ -272,20 +273,18 @@ export async function postWriteOffAct(ctx: AuthCtx, id: string) {
       if (l.qtyMilli > have) throw badRequest(`Недостаточно остатка по позиции`);
     }
     for (const l of fresh.lines) {
-      await tx.stockMovement.create({
-        data: {
-          legalEntityId: act.legalEntityId,
-          warehouseId: act.warehouseId,
-          itemId: l.itemId,
-          type: "WRITE_OFF",
-          qtyMilli: l.qtyMilli,
-          unitCostKop: l.unitCostKop,
-          date: act.date,
-          reason: `Акт списания №${act.number}: ${WRITE_OFF_REASON_LABELS[act.reason]}`,
-          writeOffActId: act.id,
-          createdById: ctx.user.id,
-        },
-      });
+      // Списание идёт по FEFO: сначала партии с ближайшим сроком годности.
+      await createFefoMovements(tx, {
+        legalEntityId: act.legalEntityId,
+        warehouseId: act.warehouseId,
+        itemId: l.itemId,
+        type: "WRITE_OFF",
+        unitCostKop: l.unitCostKop,
+        date: act.date,
+        reason: `Акт списания №${act.number}: ${WRITE_OFF_REASON_LABELS[act.reason]}`,
+        writeOffActId: act.id,
+        createdById: ctx.user.id,
+      }, l.qtyMilli);
     }
     const fin = await postFinance(tx, { ...fresh, reason: act.reason }, ctx.user.id, account.id, category.id);
     if (fin) await tx.writeOffAct.update({ where: { id }, data: { financeTxId: fin.id } });
