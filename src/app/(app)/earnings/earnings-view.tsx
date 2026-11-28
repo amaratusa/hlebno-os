@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, CheckCircle2, ListTodo, Sparkles, Target, TrendingUp, TriangleAlert } from "lucide-react";
+import { RatingsSection } from "@/components/earnings/ratings-section";
 import { EmptyState, PageHeader, Pill, Progress, Section } from "@/components/kit/page";
 import { EARNING_KIND_LABELS, GoalList, NormBar, rub0, type GoalView, type TodayView } from "@/components/earnings/parts";
 import { formatDate, formatMonth } from "@/lib/dates";
@@ -148,6 +149,7 @@ export function EarningsView({ data }: { data: Data }) {
       )}
 
       <WeakSpotsSection w={data.weakSpots} />
+      <RatingsSection personal className="mt-4" />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Section title="Персональный коуч" description={c.coldStart ? `Общие правила: ${c.shifts} из ~15–20 смен для личного разбора` : `По ${c.shifts} сменам вашей истории`} actions={<Pill tone={c.usedModel ? "info" : "neutral"}>{c.usedModel ? "Текст: ИИ" : "Текст: шаблон"}</Pill>} padded>

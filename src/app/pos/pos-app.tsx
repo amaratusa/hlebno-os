@@ -35,6 +35,7 @@ import { PaymentDialog, type PayInput } from "./parts/payment";
 import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
 import { PreordersSheet } from "./parts/preorders";
 import { SmartPanel, type Insights } from "./parts/smart";
+import { displaySuggestion } from "@/lib/pos/display-content";
 import { CoachStrip } from "./parts/coach";
 import { ShiftRecapCard, type ShiftRecap } from "./parts/recap";
 import { MakeTerminalDialog, SidePanel, TerminalLock, useUnreadMessages } from "./parts/terminal";
@@ -254,13 +255,20 @@ export function PosApp() {
     else postTimer.current = window.setTimeout(send, 250);
   }, [outletId]);
   useEffect(() => () => window.clearTimeout(postTimer.current), []);
+  /** Подсказка покупателю на экране: тот же подбор «к чеку», что в помощнике продавца. */
+  const displayHint = useMemo(() => {
+    if (!boot || !insights || !cart.length) return null;
+    const gn = new Map(boot.catalog.groups.map((g) => [g.id, g.name]));
+    const lite = boot.catalog.products.map((p) => ({ id: p.id, name: p.name, groupId: p.groupId, groupName: p.groupId ? gn.get(p.groupId) ?? null : null, priceKop: p.priceKop, isWeighted: p.isWeighted }));
+    return displaySuggestion(cart.map((l) => l.product.id), insights.coStats, lite);
+  }, [boot, insights, cart]);
   useEffect(() => {
     if (result) return;
     const lines = priced.lines.map((l, i) => ({ name: l.name, qty: qtyLabel(l.qtyMilli, !!cart[i]?.product.isWeighted, cart[i]?.product.unit), amountKop: l.amountKop }));
     if (payOpen && cart.length) post({ type: "paying", lines, totalKop: priced.totalKop, pay: displayPay }, true);
     else if (!cart.length) post({ type: "idle", outlet: outletName || null }, true);
-    else post({ type: "cart", lines, subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop });
-  }, [cart, priced, post, outletName, result, payOpen, displayPay]);
+    else post({ type: "cart", lines, subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop, hint: displayHint });
+  }, [cart, priced, post, outletName, result, payOpen, displayPay, displayHint]);
 
   /** Добавить строку: тот же товар с тем же набором модификаторов складывается, другой набор — отдельная строка. */
   const addLine = useCallback((p: PosProduct, qtyMilli: number, modIds: string[] = []) => {
@@ -418,7 +426,7 @@ export function PosApp() {
     setResult(r);
     const rc = r.receipt;
     const qr = rc && rc.status === "FISCALIZED" && rc.fnNumber && rc.fiscalDocNumber && rc.fiscalSign ? receiptQrString({ at: rc.fiscalAt ?? rc.soldAt, totalKop: rc.totalKop, fnNumber: rc.fnNumber, docNumber: rc.fiscalDocNumber, sign: rc.fiscalSign }) : null;
-    post({ type: "paid", totalKop: r.totalKop, changeKop: r.changeKop, qr, emulated: r.emulated }, true);
+    post({ type: "paid", totalKop: r.totalKop, changeKop: r.changeKop, qr, emulated: r.emulated, receiptId: rc?.id ?? null }, true);
     void refreshShift();
     void loadInsights();
     setReceiptsKey((k) => k + 1);

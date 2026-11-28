@@ -11,6 +11,7 @@ export function SettingsNav({ users, company, payments }: { users: boolean; comp
     { href: "/settings/users", label: "Пользователи и роли", show: users },
     { href: "/settings/company", label: "Компания и точки", show: company },
     { href: "/settings/terminals", label: "Кассы точек", show: company },
+    { href: "/settings/display", label: "Экран покупателя", show: company },
     { href: "/settings/payments", label: "Платежи: карта и СБП", show: payments },
     { href: "/settings/system", label: "Система", show: company },
   ].filter((t) => t.show);

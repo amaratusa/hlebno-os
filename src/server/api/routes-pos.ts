@@ -5,6 +5,7 @@ import * as pos from "../services/pos";
 import * as pre from "../services/preorders";
 import { posInsights } from "../services/pos-insights";
 import * as display from "../services/pos-display";
+import * as displayX from "../services/pos-display-extras";
 import * as writeoffs from "../services/ops/writeoffs";
 import * as O from "@/lib/schemas-ops";
 import { cookieOptions, readCookie, SESSION_COOKIE, type AuthCtx } from "../auth/context";
@@ -96,6 +97,32 @@ export const posRoutes: RouteDef[] = [
       return display.redeemPosDisplayCode(code);
     },
   }),
+
+  // ── Экран покупателя: слайды, фото, оценка (публично, по секрету ссылки или ключу терминала) ──
+  r({
+    method: "GET", path: "/pos/display/content", tag: "POS", summary: "Контент экрана покупателя: слайды новинок и хитов, QR-ссылки, настройки подсказок и оценки (без входа, по ссылке экрана)", auth: false,
+    limit: "displayView",
+    handler: async ({ query }) => displayX.displayContent(await displayX.resolveDisplay({ token: query.get("token"), terminalKey: query.get("terminalKey") })),
+  }),
+  r({
+    method: "GET", path: "/pos/display/photo", tag: "POS", summary: "Фото товара для слайда экрана покупателя (без входа, по ссылке экрана)", auth: false,
+    limit: "displayView",
+    handler: async ({ query }) => {
+      const id = query.get("id");
+      if (!id) throw badRequest("Укажите фото");
+      const row = await displayX.resolveDisplay({ token: query.get("token"), terminalKey: query.get("terminalKey") });
+      const { mimeType, data } = await displayX.displayPhoto(row, id);
+      return new Response(new Uint8Array(data), { headers: { "Content-Type": mimeType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" } });
+    },
+  }),
+  r({
+    method: "POST", path: "/pos/display/rate", tag: "POS", summary: "Оценка покупки на экране покупателя (без входа, по ссылке экрана): один чек — одна оценка", auth: false,
+    limit: "displayRate", body: P.displayRateSchema,
+    handler: async ({ body }) => displayX.rateReceipt(await displayX.resolveDisplay({ token: body.token, terminalKey: body.terminalKey }), body.receiptId, body.score),
+  }),
+  r({ method: "GET", path: "/pos/display/settings", tag: "POS", summary: "Настройки экрана покупателя точки: слайды, подсказки, QR-ссылки, оценка", handler: ({ ctx, query }) => displayX.getDisplaySettings(ctx, outletParam(query)) }),
+  r({ method: "PATCH", path: "/pos/display/settings", tag: "POS", summary: "Сохранить настройки экрана покупателя точки", body: P.displaySettingsPatchSchema, handler: ({ ctx, body }) => displayX.saveDisplaySettings(ctx, body.outletId, body.settings) }),
+  r({ method: "GET", path: "/pos/ratings", tag: "POS", summary: "Оценки покупателей: руководителю по точке, кассирам и дням; продавцу только свои", handler: ({ ctx, query }) => displayX.ratingsReport(ctx, { outletId: query.get("outletId"), from: query.get("from"), to: query.get("to"), mine: query.get("mine") === "1" }) }),
 
   r({ method: "GET", path: "/pos/write-off-showcase", tag: "POS", summary: "Остаток витрины для списания в конце смены", handler: ({ ctx, query }) => writeoffs.showcaseStock(ctx, undefined, outletParam(query)) }),
   r({ method: "POST", path: "/pos/write-off-showcase", tag: "POS", summary: "Черновик акта списания по остатку витрины", created: true, body: O.writeOffShowcaseSchema, handler: ({ ctx, body }) => writeoffs.createFromShowcase(ctx, body) }),

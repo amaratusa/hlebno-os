@@ -72,6 +72,8 @@ model Outlet {
   posShifts           PosShift[]
   posReceipts         PosReceipt[]
   posDisplays         PosDisplay[]
+  posDisplaySettings  PosDisplaySettings?
+  posRatings          PosRating[]
   posTerminals        PosTerminal[]
   writeOffActs        WriteOffAct[]
   posFinanceSettings  PosFinanceSettings?
@@ -145,6 +147,7 @@ model User {
   posReceipts      PosReceipt[]         @relation("PosReceiptCashier")
   posApprovals     PosReceipt[]         @relation("PosReceiptApprover")
   posDisplays      PosDisplay[]         @relation("PosDisplayCreatedBy")
+  posRatings       PosRating[]          @relation("PosRatingCashier")
   posTerminals     PosTerminal[]        @relation("PosTerminalCreatedBy")
   writeOffsCreated    WriteOffAct[]        @relation("WriteOffCreatedBy")
   writeOffsPosted     WriteOffAct[]        @relation("WriteOffPostedBy")
@@ -1779,6 +1782,7 @@ model PosReceipt {
   refunds             PosReceipt[]     @relation("PosRefunds")
   saleId              String?          @unique
   sale                Sale?            @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  rating              PosRating?
   soldAt              DateTime         @default(now())
   subtotalKop         BigInt
   discountKop         BigInt           @default(0)
@@ -1979,6 +1983,52 @@ model PosDisplay {
 
   @@index([outletId, updatedAt])
   @@index([legalEntityId])
+}
+
+/// Настройки экрана покупателя точки: слайды, подсказки к чеку, QR-ссылки, оценка покупки. Нет строки — действуют значения по умолчанию.
+model PosDisplaySettings {
+  id               String   @id @default(cuid())
+  legalEntityId    String
+  outletId         String   @unique
+  outlet           Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  slideshowEnabled Boolean  @default(true)
+  /// Сколько секунд показывается один слайд.
+  slideSeconds     Int      @default(8)
+  /// Товар считается новинкой, если создан не позже стольких дней назад.
+  newDays          Int      @default(14)
+  /// Сколько товарных слайдов (хиты и новинки) в показе.
+  maxProducts      Int      @default(8)
+  upsellEnabled    Boolean  @default(true)
+  ratingEnabled    Boolean  @default(true)
+  /// 3 или 5 смайликов.
+  ratingScale      Int      @default(5)
+  ratingSeconds    Int      @default(15)
+  /// QR-ссылки: [{ id, kind: preorder|social|other, label, caption, url, corner }].
+  qrLinks          Json     @default("[]")
+  updatedById      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Оценка покупки, которую покупатель поставил на экране покупателя после оплаты. Один чек — одна оценка.
+model PosRating {
+  id            String     @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  outlet        Outlet     @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  receiptId     String     @unique
+  receipt       PosReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  saleId        String?
+  cashierId     String
+  cashier       User       @relation("PosRatingCashier", fields: [cashierId], references: [id])
+  shiftId       String?
+  /// Оценка от 1 до scale.
+  score         Int
+  scale         Int        @default(5)
+  createdAt     DateTime   @default(now())
+
+  @@index([outletId, createdAt])
+  @@index([cashierId, createdAt])
 }
 
 /// Кассовый компьютер точки: браузер, отмеченный как «Касса точки». В браузере — секрет в httpOnly-cookie, в БД — только его хэш.

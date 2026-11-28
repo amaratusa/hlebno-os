@@ -23,6 +23,8 @@ export const LIMITS = {
   displayView: { limit: 180, windowMs: 60_000 },
   /** Подбор короткого кода экрана. */
   displayCode: { limit: 20, windowMs: 5 * 60_000 },
+  /** Оценка покупки с экрана покупателя. */
+  displayRate: { limit: 30, windowMs: 5 * 60_000 },
 } satisfies Record<string, Limit>;
 
 export function rateLimitEnabled() {

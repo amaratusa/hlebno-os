@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { displayHintSchema } from "./display-content";
 
 const kop = z.number().int().min(0).max(1_000_000_000_00);
 
@@ -32,6 +33,8 @@ export const displayMsgSchema = z.discriminatedUnion("type", [
     subtotalKop: kop,
     discountKop: kop,
     totalKop: kop,
+    /** Подсказка «к чеку» для покупателя (показывается, если включена в настройках экрана). */
+    hint: displayHintSchema.nullish(),
   }),
   z.object({
     type: z.literal("paying"),
@@ -47,6 +50,8 @@ export const displayMsgSchema = z.discriminatedUnion("type", [
     changeKop: kop,
     qr: z.string().max(500).nullable(),
     emulated: z.boolean(),
+    /** Чек, который покупатель может оценить на экране. Нет у офлайн-продаж. */
+    receiptId: z.string().max(40).nullish(),
   }),
 ]);
 

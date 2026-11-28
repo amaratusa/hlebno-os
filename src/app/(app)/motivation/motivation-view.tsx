@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DataTable } from "@/components/kit/data-table";
 import { EmptyState, Metric, PageHeader, Pill, Progress, Section } from "@/components/kit/page";
 import { useConfirm } from "@/components/kit/confirm";
+import { RatingsSection } from "@/components/earnings/ratings-section";
 import { EARNING_KIND_LABELS, GOAL_STATUS_LABELS, rub0 } from "@/components/earnings/parts";
 import { api, ApiError } from "@/lib/api-client";
 import { addMonths, formatDate, formatMonth, todayMsk } from "@/lib/dates";
@@ -118,6 +119,7 @@ export function MotivationView({ data, canPayroll, me }: { data: Data; canPayrol
 
       <ExpirySection data={data} />
       <WeakTeamSection data={data} />
+      <RatingsSection className="mt-4" />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Section title="Цели коуча на сегодня" description={data.settings.autoActivateGoals ? "Цели сразу активны — отключите или поправьте лишнее." : "Цели ждут вашего одобрения."}>

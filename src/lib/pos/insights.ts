@@ -47,6 +47,8 @@ export interface Hint {
   id: string;
   kind: "cross" | "upsell" | "popular" | "push" | "low";
   productId: string | null;
+  /** Для «К чеку»: товар из чека, к которому предлагается этот. */
+  fromId?: string;
   title: string;
   reason: string;
   /** Предлагаемая скидка, % (для «продать до закрытия»). */
@@ -71,7 +73,7 @@ export function crossSell(cartIds: string[], stats: CoStats, products: ProductLi
     }
   }
   const hints: Hint[] = [...score.entries()].sort((x, y) => y[1].s - x[1].s).slice(0, limit).map(([id, v]) => ({
-    id: `cross:${id}`, kind: "cross", productId: id, title: byId.get(id)!.name,
+    id: `cross:${id}`, kind: "cross", productId: id, fromId: v.from, title: byId.get(id)!.name,
     reason: `К «${byId.get(v.from)?.name}» берут в ${Math.round(v.share * 100)}% чеков`,
   }));
   if (hints.length < limit) {

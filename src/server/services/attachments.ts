@@ -31,7 +31,7 @@ const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
   purchaseOrder: { view: "purchasing.view", edit: "purchasing.edit" },
 };
 
-function uploadDir() {
+export function uploadDir() {
   return path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR ?? "./storage/uploads");
 }
 

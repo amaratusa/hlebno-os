@@ -117,6 +117,8 @@ export const atolSettingsSchema = z.object({
 
 const terminalKey = z.string().regex(/^[\w-]{8,64}$/, "Некорректный ключ терминала");
 export const displaySessionSchema = z.object({ outletId: id, terminalKey, rotate: z.boolean().default(false) });
+export const displayRateSchema = z.object({ token: z.string().max(80).nullish(), terminalKey: z.string().max(80).nullish(), receiptId: z.string().min(1).max(40), score: z.number().int().min(1).max(5) });
+export const displaySettingsPatchSchema = z.object({ outletId: id, settings: z.unknown() });
 export const displayPushSchema = z.object({ outletId: id, terminalKey, state: displayMsgSchema, at: z.number().int().positive().optional() });
 
 // ───────────────────────── Платежи: терминал и СБП ─────────────────────────
