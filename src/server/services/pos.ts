@@ -21,6 +21,7 @@ import {
 import type { z } from "zod";
 import type { atolSettingsSchema, posCancelSchema, posRefundSchema, posSaleSchema, fiscalAckSchema } from "@/lib/schemas-pos";
 import type { Prisma } from "@/generated/prisma/client";
+import { recapAfterClose, type ShiftRecap } from "./earnings";
 
 export const POS_CASHIER_COOKIE = "hos_pos_cashier";
 const CASHIER_TTL_MS = 12 * 3600 * 1000;
@@ -353,7 +354,13 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
     console.error("[pos.finance] не удалось перенести выручку закрытой смены", done.id, err);
     finance = { ok: false, skipped: ["не удалось перенести выручку в финансы — повторите перенос в настройках"] };
   }
-  return { shift: shiftDto(done), task: f.status === "PENDING" ? f.task : null, finance };
+  let recap: ShiftRecap | null = null;
+  try {
+    recap = await recapAfterClose(sh.legalEntityId, actor.cashier.user.id, done.id);
+  } catch {
+    console.error("[pos.recap] не удалось подвести итоги смены", done.id);
+  }
+  return { shift: shiftDto(done), task: f.status === "PENDING" ? f.task : null, finance, recap };
 }
 
 export async function cashOperation(actor: PosActor, shiftId: string, type: "CASH_IN" | "CASH_OUT", amountKop: number, reason?: string | null) {

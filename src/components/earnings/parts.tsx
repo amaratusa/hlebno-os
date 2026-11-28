@@ -3,6 +3,7 @@
 import { CheckCircle2, Circle, Target } from "lucide-react";
 import { Pill, Progress } from "@/components/kit/page";
 import { formatRub } from "@/lib/money";
+import { uniqueLiveGoals } from "@/lib/calc/earnings";
 import { cn } from "@/lib/utils";
 
 export const EARNING_KIND_LABELS: Record<string, string> = {
@@ -15,6 +16,7 @@ export const rub0 = (kop: number) => formatRub(Math.round(kop / 100) * 100);
 
 export interface GoalView {
   id: string;
+  kind?: string;
   title: string;
   rewardKop: number;
   status: string;
@@ -24,10 +26,11 @@ export interface GoalView {
 
 /** Цели смены с прогрессом: в кабинете и в кассе. */
 export function GoalList({ goals, compact, empty }: { goals: GoalView[]; compact?: boolean; empty?: string }) {
-  if (!goals.length) return <div className="px-1 py-2 text-xs text-muted-foreground">{empty ?? "Целей на смену нет"}</div>;
+  const list = uniqueLiveGoals(goals.map((g) => ({ ...g, kind: g.kind ?? g.title })));
+  if (!list.length) return <div className="px-1 py-2 text-xs text-muted-foreground">{empty ?? "Целей на смену нет"}</div>;
   return (
     <ul className={cn("flex flex-col", compact ? "gap-2" : "gap-3")}>
-      {goals.map((g) => {
+      {list.map((g) => {
         const done = g.status === "ACHIEVED" || (g.status === "ACTIVE" && g.progress?.done);
         return (
           <li key={g.id} className="min-w-0">

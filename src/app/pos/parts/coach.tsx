@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { GoalList, NormBar, rub0, type TodayView } from "@/components/earnings/parts";
+import { uniqueLiveGoals } from "@/lib/calc/earnings";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,8 @@ export function CoachStrip({ cashierId, refreshKey, onOpen }: { cashierId: strin
       </div>
     );
   }
-  const doneGoals = today.goals.filter((g) => g.status === "ACHIEVED" || (g.status === "ACTIVE" && g.progress?.done)).length;
+  const goals = uniqueLiveGoals(today.goals.map((g) => ({ ...g, kind: g.kind ?? g.title })));
+  const doneGoals = goals.filter((g) => g.status === "ACHIEVED" || (g.status === "ACTIVE" && g.progress?.done)).length;
   const toggle = () => { const v = !open; setOpen(v); try { window.localStorage.setItem("hos_pos_coach", v ? "1" : "0"); } catch { /* приватный режим */ } };
   const pct = today.normKop ? Math.min(100, Math.round((today.revenueKop / today.normKop) * 100)) : 0;
   return (
@@ -47,15 +49,15 @@ export function CoachStrip({ cashierId, refreshKey, onOpen }: { cashierId: strin
         <Sparkles className="size-4 shrink-0 text-olive" aria-hidden />
         <button type="button" onClick={toggle} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={open}>
           <span className="truncate text-[13px] font-medium">Моя норма и цели</span>
-          <span className="num shrink-0 text-xs text-muted-foreground">{pct}% · цели {doneGoals}/{today.goals.length}{today.onCloseKop ? ` · +${rub0(today.onCloseKop)}` : ""}</span>
+          <span className="num shrink-0 text-xs text-muted-foreground">{pct}% · цели {doneGoals}/{goals.length}{today.onCloseKop ? ` · +${rub0(today.onCloseKop)}` : ""}</span>
           {open ? <ChevronUp className="ml-auto size-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground" />}
         </button>
         {onOpen && <button type="button" onClick={onOpen} className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline">Подробнее</button>}
       </div>
       {open && (
-        <div className={cn("mt-2 grid gap-3", today.goals.length && "md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]")}>
+        <div className={cn("mt-2 grid gap-3", goals.length && "md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]")}>
           <NormBar t={today} compact />
-          {today.goals.length > 0 && <GoalList goals={today.goals} compact />}
+          {goals.length > 0 && <GoalList goals={today.goals} compact />}
         </div>
       )}
     </div>

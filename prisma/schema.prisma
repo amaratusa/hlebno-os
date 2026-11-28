@@ -1936,7 +1936,7 @@ model EarningProfile {
 /// Итоги смены одного кассира (только его чеки). Из чеков кассы считаются автоматически; демо-история помечена demo.
 model CashierShiftStat {
   id            String   @id @default(cuid())
-  /// pos:<shiftId>:<userId> или demo:<userId>:<date>.
+  /// pos:<shiftId>:<userId>:<дата> (старые записи без даты) или demo:<userId>:<date>.
   key           String   @unique
   legalEntityId String
   outletId      String
@@ -2005,6 +2005,7 @@ model CoachGoal {
 
   @@index([userId, date])
   @@index([legalEntityId, date])
+  /// Живая цель каждого вида — одна на кассира и рабочий день (частичный уникальный индекс в миграции).
 }
 
 /// Расчётный лист за месяц. Утверждение создаёт начисление ФОТ в финансах.

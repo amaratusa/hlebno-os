@@ -1,14 +1,14 @@
 import { db } from "../db";
 
 /** HTTP-запрос к внешнему API: таймаут, повтор при сетевых сбоях и 5xx/429 (до 3 попыток). */
-export async function request(url: string, init: RequestInit & { timeoutMs?: number } = {}, attempts = 3): Promise<Response> {
+export async function request(url: string, init: RequestInit & { timeoutMs?: number; retryOn429?: boolean } = {}, attempts = 3): Promise<Response> {
   let last: unknown;
   for (let i = 0; i < attempts; i++) {
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), init.timeoutMs ?? 15_000);
     try {
       const res = await fetch(url, { ...init, signal: ac.signal });
-      if ((res.status >= 500 || res.status === 429) && i < attempts - 1) {
+      if ((res.status >= 500 || (res.status === 429 && init.retryOn429 !== false)) && i < attempts - 1) {
         await new Promise((r) => setTimeout(r, 500 * 2 ** i));
         continue;
       }

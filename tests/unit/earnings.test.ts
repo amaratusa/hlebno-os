@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aggregateReceipts, batchClean, boundReward, buildProfile, capToBudget, computeNorm, deliveryOnTime, forecastMonth, generateGoals, goalProgress,
-  achievableTarget, normBonus, quantile, recapText, stocktakeClean, weekday, type ShiftData, type ShiftStat,
+  achievableTarget, normBonus, quantile, recapText, stocktakeClean, uniqueLiveGoals, weekday, type ShiftData, type ShiftStat,
 } from "@/lib/calc/earnings";
 import { ROLE_PERMISSIONS, pinSessionPermissions, resolvePermissions } from "@/server/auth/permissions";
 
@@ -221,5 +221,20 @@ describe("коуч: достижимость целей", () => {
     const g = goalProgress("PRODUCT_QTY", { product: "Чиабатта с оливками", window: "evening", target: 9 }, a);
     expect(g.current).toBe(3);
     expect(g.label).toBe("3 из 9 шт");
+  });
+});
+
+describe("коуч: без дубликатов целей", () => {
+  it("uniqueLiveGoals оставляет одну цель каждого вида — самую раннюю живую или выполненную", () => {
+    const goals = [
+      { id: "b", kind: "RECEIPTS", status: "ACTIVE", createdAt: "2026-11-28T04:40:31.094Z" },
+      { id: "a", kind: "RECEIPTS", status: "ACTIVE", createdAt: "2026-11-28T04:40:31.092Z" },
+      { id: "c", kind: "RECEIPTS", status: "ACTIVE", createdAt: "2026-11-28T04:40:31.095Z" },
+      { id: "d", kind: "PRODUCT_QTY", status: "ACHIEVED", createdAt: "2026-11-28T04:40:31.092Z" },
+      { id: "e", kind: "PRODUCT_QTY", status: "ACTIVE", createdAt: "2026-11-28T04:40:31.094Z" },
+      { id: "f", kind: "AVG_CHECK", status: "DISABLED", createdAt: "2026-11-28T04:40:31.090Z" },
+    ];
+    const out = uniqueLiveGoals(goals);
+    expect(out.map((g) => g.id).sort()).toEqual(["a", "d"]);
   });
 });

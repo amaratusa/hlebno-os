@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, can, type AuthCtx } from "../auth/context";
@@ -6,7 +6,7 @@ import { resolvePermissions } from "../auth/permissions";
 import type { RoleCode } from "@/lib/labels";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { isDemo } from "../demo";
-import { aiChat, aiConfigured } from "../integrations/others";
+import { aiChat, aiConfigured, isAiQuotaError } from "../integrations/others";
 import { getSetting } from "./settings";
 import { serialize } from "./common";
 import type { Prisma } from "@/generated/prisma/client";
@@ -16,7 +16,7 @@ import { addDays, endOfMonth, parseDateOnly, startOfMonth, toDateOnly, todayMsk 
 import { formatRub } from "@/lib/money";
 import {
   aggregateReceipts, batchClean, boundReward, buildProfile, capToBudget, computeNorm, deliveryOnTime, emptyShiftData, forecastMonth,
-  generateGoals, goalProgress, metricsForRole, normBonus, profileText, recapText, recapTip, ROLE_METRICS, stocktakeClean,
+  generateGoals, goalProgress, metricsForRole, normBonus, profileText, recapText, recapTip, ROLE_METRICS, stocktakeClean, uniqueLiveGoals,
   type GoalKind, type GoalParams, type Profile, type ShiftData, type ShiftStat,
 } from "@/lib/calc/earnings";
 
@@ -108,18 +108,26 @@ export async function syncPosStats(legalEntityId: string) {
   const since = new Date(Date.now() - 62 * 86_400_000);
   const shifts = await db.posShift.findMany({ where: { legalEntityId, status: "CLOSED", closedAt: { gte: since } }, select: { id: true, outletId: true, openedAt: true } });
   if (!shifts.length) return 0;
-  const done = new Set((await db.cashierShiftStat.findMany({ where: { posShiftId: { in: shifts.map((s) => s.id) } }, select: { posShiftId: true } })).map((s) => s.posShiftId));
-  const pending = shifts.filter((s) => !done.has(s.id));
-  if (!pending.length) return 0;
+  const existing = await db.cashierShiftStat.findMany({ where: { posShiftId: { in: shifts.map((s) => s.id) } }, select: { posShiftId: true, userId: true, date: true, key: true } });
+  const done = new Set(existing.map((s) => `${s.posShiftId}:${s.userId}:${toDateOnly(s.date)}`));
+  // Старые записи без даты в ключе — смена уже сведена целиком, не делим её задним числом.
+  const legacy = new Set(existing.filter((s) => s.key === `pos:${s.posShiftId}:${s.userId}`).map((s) => `${s.posShiftId}:${s.userId}`));
   const cats = await productCategories();
-  const receipts = await db.posReceipt.findMany({ where: { shiftId: { in: pending.map((s) => s.id) }, status: { in: COUNTED } }, include: { lines: true } });
+  const receipts = await db.posReceipt.findMany({ where: { shiftId: { in: shifts.map((s) => s.id) }, status: { in: COUNTED } }, include: { lines: true } });
   const rows: Prisma.CashierShiftStatCreateManyInput[] = [];
-  for (const s of pending) {
-    const byCashier = new Map<string, ReceiptWithLines[]>();
-    for (const r of receipts) if (r.shiftId === s.id) byCashier.set(r.cashierId, [...(byCashier.get(r.cashierId) ?? []), r]);
-    for (const [userId, rs] of byCashier) {
+  for (const s of shifts) {
+    const groups = new Map<string, ReceiptWithLines[]>();
+    for (const r of receipts) {
+      if (r.shiftId !== s.id) continue;
+      const date = todayMsk(r.soldAt);
+      const k = `${r.cashierId}:${date}`;
+      groups.set(k, [...(groups.get(k) ?? []), r]);
+    }
+    for (const [k, rs] of groups) {
+      const userId = k.slice(0, k.lastIndexOf(":")), date = k.slice(k.lastIndexOf(":") + 1);
+      if (legacy.has(`${s.id}:${userId}`) || done.has(`${s.id}:${userId}:${date}`)) continue;
       const a = aggregateReceipts(forStat(rs, cats));
-      rows.push({ key: `pos:${s.id}:${userId}`, legalEntityId, outletId: s.outletId, userId, posShiftId: s.id, date: parseDateOnly(todayMsk(s.openedAt)), revenueKop: BigInt(a.revenueKop), receipts: a.receipts, data: a.data as never });
+      rows.push({ key: `pos:${s.id}:${userId}:${date}`, legalEntityId, outletId: s.outletId, userId, posShiftId: s.id, date: parseDateOnly(date), revenueKop: BigInt(a.revenueKop), receipts: a.receipts, data: a.data as never });
     }
   }
   if (rows.length) await db.cashierShiftStat.createMany({ data: rows, skipDuplicates: true });
@@ -197,16 +205,49 @@ class Budget {
 
 interface GoalRow { id: string; kind: string; title: string; params: unknown; rewardKop: bigint; status: string; date: Date; userId: string }
 
-/** Текст коуча: модель (если подключена, разрешена передача данных и это не демо) только переформулирует факты; иначе шаблон. */
+/** На демо модель можно использовать только для текстов коуча; лимит — 200 вызовов в календарный день. */
+const COACH_AI_DAY_CAP = 200;
+const coachQuotaBlocked = { day: "", until: 0 };
+
+async function coachAiBudget(today: string): Promise<boolean> {
+  if (coachQuotaBlocked.day === today && Date.now() < coachQuotaBlocked.until) return false;
+  const from = new Date(`${today}T00:00:00+03:00`);
+  const n = await db.integrationLog.count({ where: { integration: "coach-ai", action: "wording", createdAt: { gte: from } } });
+  return n < COACH_AI_DAY_CAP;
+}
+
+/**
+ * Текст коуча: модель только переформулирует уже посчитанные факты (разбор смены и профиль).
+ * На демо этот путь разрешён при наличии ключа (с лимитом, кэшем и таймаутом 8 с); прочий ИИ остаётся выключен.
+ * В рабочей установке нужна настройка «разрешить внешнюю модель». Квота/429 — сразу шаблон, без повторов.
+ */
 async function coachWording(template: string, facts: string): Promise<{ text: string; usedModel: boolean }> {
-  if (isDemo() || !aiConfigured() || !((await getSetting<boolean>("ai.allowExternal")) ?? false)) return { text: template, usedModel: false };
+  if (!aiConfigured()) return { text: template, usedModel: false };
+  if (!isDemo() && !((await getSetting<boolean>("ai.allowExternal")) ?? false)) return { text: template, usedModel: false };
+  const today = todayMsk();
+  const hash = createHash("sha256").update(`${template}
+${facts}`).digest("hex").slice(0, 24);
+  const cacheKey = `coach-ai:${today}:${hash}`;
+  const cached = await db.integrationLog.findUnique({ where: { dedupeKey: cacheKey } });
+  if (cached?.status === "OK" && cached.message) return { text: cached.message, usedModel: true };
+  if (cached?.status === "SKIPPED") return { text: template, usedModel: false };
+  if (!(await coachAiBudget(today))) return { text: template, usedModel: false };
   try {
     const text = await aiChat([
       { role: "system", content: "Ты дружелюбный коуч продавца пекарни ХЛЕБНО. Перефразируй текст по-русски, 2–3 коротких предложения, на «вы». Используй ТОЛЬКО числа из фактов, ничего не придумывай, не обещай денег сверх указанного." },
       { role: "user", content: `Факты:\n${facts}\n\nЧерновик:\n${template}` },
-    ]);
-    return text.trim() ? { text: text.trim().slice(0, 1200), usedModel: true } : { text: template, usedModel: false };
-  } catch {
+    ], { timeoutMs: 8_000, attempts: 1, maxTokens: 220 });
+    const out = text.trim().slice(0, 1200);
+    if (!out) return { text: template, usedModel: false };
+    await db.integrationLog.create({ data: { integration: "coach-ai", action: "wording", status: "OK", message: out, dedupeKey: cacheKey } }).catch(() => undefined);
+    return { text: out, usedModel: true };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "";
+    if (isAiQuotaError(msg)) {
+      // Не кэшируем отказ: после пополнения квоты в тот же день формулировки снова можно запросить.
+      coachQuotaBlocked.day = today;
+      coachQuotaBlocked.until = Date.now() + 6 * 3600_000;
+    }
     return { text: template, usedModel: false };
   }
 }
@@ -334,19 +375,40 @@ function bestHourOf(d: ShiftData): number | null {
 }
 
 /**
- * Цели прошедших дней, оставшиеся активными, закрываются как невыполненные (выполненные уже начислены при закрытии смены).
- * Вчерашние — только если у кассира нет открытой смены, начатой вчера (смена через полночь досчитает их при закрытии).
+ * Цели прошедших рабочих дней подводятся по чекам того дня (soldAt), даже если смена ещё открыта и перешла за полночь.
+ * Чеки после полуночи относятся уже к новому дню и вчерашнюю цель не двигают.
  */
-async function closeStaleGoals(legalEntityId: string) {
+async function settlePastGoals(legalEntityId: string) {
   const today = todayMsk();
-  await db.coachGoal.updateMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: { lt: parseDateOnly(addDays(today, -1)) } }, data: { status: "MISSED" } });
-  const y = await db.coachGoal.findMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: parseDateOnly(addDays(today, -1)) }, select: { id: true, userId: true } });
-  if (!y.length) return;
-  const { from } = dayRange(addDays(today, -1));
-  const open = await db.posShift.findMany({ where: { legalEntityId, status: "OPEN", openedAt: { gte: from } }, select: { id: true } });
-  const busy = new Set(open.length ? (await db.posReceipt.findMany({ where: { shiftId: { in: open.map((o) => o.id) } }, select: { cashierId: true }, distinct: ["cashierId"] })).map((r) => r.cashierId) : []);
-  const ids = y.filter((g) => !busy.has(g.userId)).map((g) => g.id);
-  if (ids.length) await db.coachGoal.updateMany({ where: { id: { in: ids } }, data: { status: "MISSED" } });
+  const stale = uniqueLiveGoals(await db.coachGoal.findMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: { lt: parseDateOnly(today) } }, orderBy: { createdAt: "asc" } }));
+  if (!stale.length) return;
+  const extras = await db.coachGoal.findMany({ where: { legalEntityId, status: { in: ["ACTIVE", "PROPOSED"] }, date: { lt: parseDateOnly(today) }, id: { notIn: stale.map((g) => g.id) } }, select: { id: true } });
+  if (extras.length) await db.coachGoal.updateMany({ where: { id: { in: extras.map((g) => g.id) } }, data: { status: "DISABLED" } });
+  const users = [...new Set(stale.map((g) => g.userId))];
+  const dates = [...new Set(stale.map((g) => toDateOnly(g.date)!))].sort();
+  const s = await earningSettings(legalEntityId);
+  const minDate = startOfMonth(addDays(startOfMonth(today), -1));
+  const budget = await Budget.load(s, [...new Set(dates.map(monthOf).filter((m) => m >= monthOf(minDate)))]);
+  const profiles = new Map((await ensureProfiles(legalEntityId, users)).map((p) => [p.userId, p]));
+  const entries: Prisma.EarningEntryCreateManyInput[] = [];
+  const updates: { id: string; status: "ACHIEVED" | "MISSED"; progress: unknown }[] = [];
+  for (const date of dates) {
+    const live = await liveDay(users, date);
+    for (const g of stale.filter((x) => toDateOnly(x.date) === date)) {
+      const cur = live.get(g.userId) ?? { revenueKop: 0, receipts: 0, data: emptyShiftData() };
+      const prog = goalProgress(g.kind as GoalKind, g.params as unknown as GoalParams, cur);
+      const done = prog.done && g.status === "ACTIVE";
+      if (done && date >= minDate) {
+        const prof = profiles.get(g.userId);
+        const c = budget.take(monthOf(date), prof?.outletId ?? g.outletId, Number(g.rewardKop));
+        if (c.amount > 0) entries.push({ key: `goal:${g.id}`, legalEntityId, outletId: g.outletId, userId: g.userId, month: monthOf(date), date: g.date, kind: "GOAL", amountKop: BigInt(c.amount), title: `Цель смены: ${g.title}`, sourceType: "coach-goal", sourceId: g.id, note: c.capped ? "Урезано: исчерпан месячный бюджет бонусов" : null, decidedAt: new Date() });
+      }
+      updates.push({ id: g.id, status: done ? "ACHIEVED" : "MISSED", progress: prog });
+    }
+  }
+  if (entries.length) await db.earningEntry.createMany({ data: entries, skipDuplicates: true });
+  const ops = updates.map((u) => db.coachGoal.update({ where: { id: u.id }, data: { status: u.status, progress: u.progress as never } }));
+  for (let i = 0; i < ops.length; i += 50) await db.$transaction(ops.slice(i, i + 50));
 }
 
 /** Показатели ролей с автоматическим источником данных (пекарь, кладовщик, курьер). */
@@ -391,11 +453,34 @@ export async function syncRoleMetrics(legalEntityId: string, month: string) {
 export async function syncEarnings(legalEntityId: string) {
   await syncPosStats(legalEntityId);
   await processPendingStats(legalEntityId);
-  await closeStaleGoals(legalEntityId);
+  await settlePastGoals(legalEntityId);
   await syncRoleMetrics(legalEntityId, monthOf(todayMsk()));
 }
 
 // ───────────── Цели на сегодня ─────────────
+
+
+export type ShiftRecap = {
+  revenueKop: number; normKop: number | null; receipts: number; avgCheckKop: number; earnedKop: number;
+  goals: { title: string; done: boolean; rewardKop: number; label: string }[];
+  tip: string; text: string; usedModel: boolean; coldStart: boolean;
+};
+
+/** Итоги только что закрытой смены кассира: норма, цели и совет. Ошибка сведения не должна ронять Z-отчёт. */
+export async function recapAfterClose(legalEntityId: string, userId: string, shiftId: string): Promise<ShiftRecap | null> {
+  try {
+    await syncPosStats(legalEntityId);
+    await processPendingStats(legalEntityId);
+    const rows = await db.cashierShiftStat.findMany({ where: { posShiftId: shiftId, userId }, orderBy: { date: "desc" } });
+    const today = todayMsk();
+    const row = rows.find((r) => toDateOnly(r.date) === today) ?? rows[0];
+    const recap = row?.recap as ShiftRecap | null;
+    return recap && typeof recap.text === "string" ? recap : null;
+  } catch {
+    console.error("[earnings.recap] не удалось подвести итоги смены", shiftId);
+    return null;
+  }
+}
 
 async function cashierOutlet(userId: string, legalEntityId: string, prof: ProfileRow | undefined, own: ShiftStat[], hint?: string | null) {
   if (hint) return hint;
@@ -410,24 +495,49 @@ async function cashierOutlet(userId: string, legalEntityId: string, prof: Profil
   return (await db.outlet.findFirst({ where: { legalEntityId }, orderBy: { createdAt: "asc" } }))?.id ?? null;
 }
 
-/** Цели на сегодняшнюю смену: создаются один раз в день, до продаж, по истории до сегодняшнего дня. */
+/** Блокировка на время создания целей кассира на дату (гонка параллельных запросов). */
+async function lockCashierDay(tx: Prisma.TransactionClient, userId: string, date: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"earnings.goals"}), hashtext(${`${userId}:${date}`}))`;
+}
+
+/** Цели на сегодняшний рабочий день: один набор на кассира, идемпотентно (блокировка + уникальный индекс). */
 async function ensureTodayGoals(legalEntityId: string, userId: string, outletId: string, own: ShiftStat[], peers: ShiftStat[], s: SettingsRow, prof: ProfileRow, force = false) {
   const today = todayMsk();
   const date = parseDateOnly(today);
-  const existing = await db.coachGoal.findMany({ where: { userId, date } });
-  if (existing.length && !force) return existing;
-  if (!s.coachEnabled || !prof.coachEnabled || !prof.active) return existing;
+  if (!force) {
+    const rows = await db.coachGoal.findMany({ where: { userId, date }, orderBy: { createdAt: "asc" } });
+    const existing = uniqueLiveGoals(rows);
+    if (existing.length) {
+      const extra = rows.filter((g) => (g.status === "ACTIVE" || g.status === "PROPOSED") && !existing.some((e) => e.id === g.id));
+      if (extra.length) await db.coachGoal.updateMany({ where: { id: { in: extra.map((g) => g.id) } }, data: { status: "DISABLED" } });
+      return existing;
+    }
+  }
+  if (!s.coachEnabled || !prof.coachEnabled || !prof.active) return uniqueLiveGoals(await db.coachGoal.findMany({ where: { userId, date } }));
   const before = own.filter((x) => x.date < today);
   const budget = await Budget.load(s, [monthOf(today)]);
   const cashiers = new Set(peers.filter((p) => p.date >= addDays(today, -30)).map((p) => p.userId)).size + 1;
   const drafts = generateGoals(buildProfile(before, peers), before, peers, goalRules(s, shiftGoalBudget(s, budget, today, outletId, cashiers)));
-  if (force) await db.coachGoal.updateMany({ where: { userId, date, status: { in: ["ACTIVE", "PROPOSED"] } }, data: { status: "DISABLED" } });
-  if (drafts.length) {
-    await db.coachGoal.createMany({
-      data: drafts.map((d) => ({ legalEntityId, outletId, userId, date, kind: d.kind, title: d.title, params: d.params as never, rewardKop: BigInt(d.rewardKop), status: s.autoActivateGoals ? "ACTIVE" as const : "PROPOSED" as const, reason: d.reason })),
-    });
-  }
-  return db.coachGoal.findMany({ where: { userId, date } });
+  const status = s.autoActivateGoals ? "ACTIVE" as const : "PROPOSED" as const;
+  return db.$transaction(async (tx) => {
+    await lockCashierDay(tx, userId, today);
+    const existing = uniqueLiveGoals(await tx.coachGoal.findMany({ where: { userId, date }, orderBy: { createdAt: "asc" } }));
+    const extras = await tx.coachGoal.findMany({ where: { userId, date, status: { in: ["ACTIVE", "PROPOSED"] }, id: { notIn: existing.map((g) => g.id) } }, select: { id: true } });
+    if (extras.length) await tx.coachGoal.updateMany({ where: { id: { in: extras.map((g) => g.id) } }, data: { status: "DISABLED" } });
+    if (existing.length && !force) return existing;
+    if (force) await tx.coachGoal.updateMany({ where: { userId, date, status: { in: ["ACTIVE", "PROPOSED"] } }, data: { status: "DISABLED" } });
+    if (drafts.length) {
+      try {
+        await tx.coachGoal.createMany({
+          data: drafts.map((d) => ({ legalEntityId, outletId, userId, date, kind: d.kind, title: d.title, params: d.params as never, rewardKop: BigInt(d.rewardKop), status, reason: d.reason })),
+        });
+      } catch (e) {
+        // Параллельный запрос успел вставить те же виды — читаем уже созданные.
+        if ((e as { code?: string }).code !== "P2002") throw e;
+      }
+    }
+    return uniqueLiveGoals(await tx.coachGoal.findMany({ where: { userId, date }, orderBy: { createdAt: "asc" } }));
+  });
 }
 
 // ───────────── Сводка сотрудника ─────────────
@@ -530,7 +640,7 @@ async function personal(ctx: AuthCtx, opts: { full: boolean }) {
   const sm = summarize(d, userId, month, live);
   const todayEntries = sm.entries.filter((e) => toDateOnly(e.date) === today && e.status === "CONFIRMED").reduce((a, e) => a + num(e.amountKop), 0);
   const nb = norm && live && prof.normEnabled ? normBonus(live.revenueKop, norm.normKop, { normBonusKop: Number(prof.normBonusKop), tierPctBp: prof.tierPctBp, tierBonusKop: Number(prof.tierBonusKop) }) : null;
-  const goalDtos = goals.filter((g) => g.status !== "DISABLED").map((g) => goalDto(g, live));
+  const goalDtos = uniqueLiveGoals(goals.filter((g) => g.status !== "DISABLED")).map((g) => goalDto(g, live));
   const goalsDone = goalDtos.filter((g) => g.status === "ACTIVE" && g.progress?.done).reduce((a, g) => a + g.rewardKop, 0);
   const todayBlock = cashier && norm ? {
     date: today, revenueKop: live?.revenueKop ?? 0, receipts: live?.receipts ?? 0, normKop: norm.normKop, leftToNormKop: Math.max(0, norm.normKop - (live?.revenueKop ?? 0)),
@@ -633,7 +743,7 @@ export async function teamEarnings(ctx: AuthCtx, monthArg?: string | null) {
     month, today, demo: isDemo(), outlets, settings: settingsDto(d.s), metrics: ROLE_METRICS,
     budget: { budgetKop: Number(d.s.monthlyBudgetKop), usedKop: used, leftKop: Math.max(0, Number(d.s.monthlyBudgetKop) - used), byKind, revenueKop: revenue, bonusShareBp: revenue ? Math.round((used / revenue) * 10_000) : null },
     rows,
-    goals: goals.map((g) => ({ ...goalDto(g, live.get(g.userId) ?? null), userId: g.userId, userName: names.get(g.userId) ?? "—" })),
+    goals: uniqueLiveGoals(goals).map((g) => ({ ...goalDto(g, live.get(g.userId) ?? null), userId: g.userId, userName: names.get(g.userId) ?? "—" })),
     pendingTasks: serialize(pendingTasks.map((t) => ({ id: t.id, title: t.title, rewardKop: t.rewardKop, metricKey: t.metricKey, completedAt: t.completedAt, assignee: t.assignee }))),
     adjustments: serialize(d.entries.filter((e) => e.kind === "PENALTY" || e.kind === "ADJUST").map((e) => ({ id: e.id, userId: e.userId, userName: names.get(e.userId) ?? "—", kind: e.kind, amountKop: e.amountKop, title: e.title, date: e.date }))),
     payroll: sheet ? serialize({ id: sheet.id, status: sheet.status, totalKop: sheet.totalKop, approvedAt: sheet.approvedAt, transactionId: sheet.transactionId }) : null,
@@ -703,7 +813,7 @@ export async function regenerateGoals(ctx: AuthCtx, userId: string) {
   const peers = d.stats.filter((x) => x.userId !== userId && x.outletId === outletId && x.date >= addDays(today, -180));
   const goals = await ensureTodayGoals(legalEntityId, userId, outletId, own, peers, d.s, prof, true);
   await audit(ctx, "earnings.goals.regenerate", "earnings", userId, { summary: "Цели коуча пересчитаны" });
-  return goals.filter((g) => g.status !== "DISABLED").map((g) => goalDto(g));
+  return uniqueLiveGoals(goals.filter((g) => g.status !== "DISABLED")).map((g) => goalDto(g));
 }
 
 export async function addAdjustment(ctx: AuthCtx, userId: string, input: z.infer<typeof adjustmentSchema>) {

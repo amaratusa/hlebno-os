@@ -371,6 +371,27 @@ export interface GoalParams {
 }
 export interface GoalDraft { kind: GoalKind; title: string; params: GoalParams; rewardKop: number; reason: string }
 
+/**
+ * Одна живая цель каждого вида на кассира и день. При гонке создания оставляем самую раннюю.
+ * Дополнительный ключ — userId и дата, чтобы в списке команды не схлопнуть цели разных людей.
+ */
+export function uniqueLiveGoals<T extends { id: string; kind: string; status: string; createdAt?: Date | string; userId?: string; date?: string | Date | null }>(goals: T[]): T[] {
+  const rank = (g: T) => `${g.createdAt instanceof Date ? g.createdAt.toISOString() : g.createdAt ?? ""}|${g.id}`;
+  const dateOf = (d: T["date"]) => (d instanceof Date ? d.toISOString().slice(0, 10) : d ?? "");
+  const statusRank: Record<string, number> = { ACHIEVED: 0, ACTIVE: 1, PROPOSED: 2, MISSED: 3 };
+  const keep = new Map<string, T>();
+  for (const g of goals) {
+    if (g.status === "DISABLED" || statusRank[g.status] == null) continue;
+    const key = `${g.userId ?? ""}|${dateOf(g.date)}|${g.kind}`;
+    const prev = keep.get(key);
+    const better = prev && ((statusRank[g.status] - statusRank[prev.status]) < 0 || (g.status === prev.status && rank(g) < rank(prev)));
+    if (!prev || better) keep.set(key, g);
+  }
+  const ids = new Set([...keep.values()].map((g) => g.id));
+  return goals.filter((g) => ids.has(g.id));
+}
+
+
 export interface GoalRules {
   goalRewardKop: number;
   minBonusKop: number;

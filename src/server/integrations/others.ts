@@ -49,14 +49,37 @@ export async function aiCheck() {
   if (!res.ok) throw new Error(`AI-провайдер ответил HTTP ${res.status}`);
   return { ok: true, message: "AI-провайдер доступен", details: {} };
 }
-export async function aiChat(messages: { role: "system" | "user"; content: string }[]) {
+/** Убирает ключи и токены из текста ошибки, чтобы они не попали в журнал. */
+export function redactSecrets(text: string): string {
+  return text
+    .replace(/Bearer\s+\S+/gi, "Bearer ***")
+    .replace(/\b(sk|rk|key)-[a-zA-Z0-9_-]{8,}\b/g, "***")
+    .replace(/AI_API_KEY\s*[=:]\s*\S+/gi, "AI_API_KEY=***");
+}
+
+/** Ошибка квоты или лимита (429 / insufficient_quota) — без повторных попыток, только шаблон. */
+export function isAiQuotaError(message: string): boolean {
+  return /insufficient_quota|\bquota\b|HTTP 429\b|Квота AI-провайдера/i.test(message);
+}
+
+/** Запрос к OpenAI-совместимому Chat Completions (AI_API_KEY, AI_BASE_URL, AI_MODEL=gpt-4o-mini). */
+export async function aiChat(messages: { role: "system" | "user"; content: string }[], opts?: { timeoutMs?: number; attempts?: number; maxTokens?: number }) {
+  if (!process.env.AI_API_KEY) throw new Error("AI-провайдер не настроен");
   const base = (process.env.AI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
-  const r = await json<{ choices?: { message?: { content?: string } }[] }>(
-    await request(`${base}/chat/completions`, {
-      method: "POST", timeoutMs: 60_000,
+  try {
+    const res = await request(`${base}/chat/completions`, {
+      method: "POST", timeoutMs: opts?.timeoutMs ?? 15_000, retryOn429: false,
       headers: { Authorization: `Bearer ${process.env.AI_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: process.env.AI_MODEL ?? "gpt-4o-mini", messages, temperature: 0.2 }),
-    }, 2),
-  );
-  return r.choices?.[0]?.message?.content ?? "";
+      body: JSON.stringify({ model: process.env.AI_MODEL ?? "gpt-4o-mini", messages, temperature: 0.2, max_tokens: opts?.maxTokens ?? 800 }),
+    }, opts?.attempts ?? 2);
+    const raw = await res.text();
+    if (!res.ok) {
+      const msg = res.status === 429 || /insufficient_quota/i.test(raw) ? "Квота AI-провайдера исчерпана" : redactSecrets(`HTTP ${res.status}: ${raw.slice(0, 200)}`);
+      throw new Error(msg);
+    }
+    const r = JSON.parse(raw) as { choices?: { message?: { content?: string } }[] };
+    return r.choices?.[0]?.message?.content ?? "";
+  } catch (e) {
+    throw new Error(redactSecrets(e instanceof Error ? e.message : "нет ответа модели"));
+  }
 }

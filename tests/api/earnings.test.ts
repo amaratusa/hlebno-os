@@ -152,3 +152,76 @@ describe("цели коуча: живой прогресс по чекам ка�
     expect(r.data.note).toMatch(/у сотрудников/);
   });
 });
+
+describe("цели коуча: без дубликатов и смена через полночь", () => {
+  async function peerHistory(outletId: string) {
+    const peer = await userClient("SELLER", { entities: [entityId] });
+    const rows = [];
+    for (let i = 1; i <= 20; i++) {
+      const d = new Date(Date.now() - i * 86_400_000);
+      const date = todayMsk(d);
+      rows.push({
+        key: `test-peer:${peer.user.id}:${date}:${outletId}`,
+        legalEntityId: entityId, outletId, userId: peer.user.id,
+        date: new Date(`${date}T00:00:00Z`),
+        revenueKop: BigInt(5_000_000), receipts: 128 + (i % 12),
+        data: { hours: { "18": { r: 1_500_000, n: 40 } }, categories: { "Выпечка": 4_000_000 }, products: { "Чиабатта с оливками": { q: 8, r: 0, w: { evening: 8 }, c: "Выпечка" } } },
+        normKop: BigInt(5_000_000),
+      });
+    }
+    await db.cashierShiftStat.createMany({ data: rows });
+    return peer;
+  }
+
+  it("параллельные запросы не создают дубликаты целей на день", async () => {
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `Гонка-${Math.random().toString(36).slice(2, 6)}`, city: "Санкт-Петербург", status: "OPEN" } });
+    await peerHistory(outlet.id);
+    const t = await terminalSeller(outlet.id);
+    const results = await Promise.all([
+      t.c.call("GET", "/pos/coach"),
+      t.c.call("GET", "/pos/coach"),
+      t.c.call("GET", "/pos/coach"),
+      t.c.call("GET", "/earnings/me/today"),
+      t.c.call("GET", "/pos/coach"),
+    ]);
+    for (const r of results) expect(r.status).toBe(200);
+    const titles = (results[0].data.today.goals as { title: string; kind: string }[]).map((g) => g.kind);
+    expect(titles.length).toBeGreaterThanOrEqual(1);
+    expect(titles.length).toBeLessThanOrEqual(3);
+    expect(new Set(titles).size).toBe(titles.length);
+    const today = todayMsk();
+    const live = await db.coachGoal.count({ where: { userId: t.user.id, date: new Date(`${today}T00:00:00Z`), status: { in: ["ACTIVE", "PROPOSED"] } } });
+    expect(live).toBe(titles.length);
+    expect(live).toBeLessThanOrEqual(3);
+  });
+
+  it("смена через полночь: вчерашние цели закрываются по вчерашним чекам, сегодняшние считаются отдельно", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `Полночь-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+    const bread = await db.product.create({ data: { name: `Чиабатта ${tag}`, priceKop: BigInt(15000), outletIds: [outlet.id] } });
+    const t = await terminalSeller(outlet.id);
+    const today = todayMsk();
+    const ymd = (d: Date) => todayMsk(d);
+    const yesterday = ymd(new Date(Date.parse(`${today}T00:00:00+03:00`) - 86_400_000));
+    const goal = await db.coachGoal.create({
+      data: { legalEntityId: entityId, outletId: outlet.id, userId: t.user.id, date: new Date(`${yesterday}T00:00:00Z`), kind: "PRODUCT_QTY", title: `Продай 3 шт «${bread.name}»`, params: { product: bread.name, target: 3, window: null }, rewardKop: BigInt(15000), status: "ACTIVE" },
+    });
+    const sh = (await t.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 })).data.shift;
+    await db.posShift.update({ where: { id: sh.id }, data: { openedAt: new Date(`${yesterday}T21:00:00+03:00`) } });
+    const sold = await t.c.call("POST", "/pos/receipts", { clientId: randomUUID(), outletId: outlet.id, tenderedKop: 100_000, lines: [{ productId: bread.id, qtyMilli: 3000, priceKop: 15000 }] });
+    expect(sold.status).toBe(201);
+    await db.posReceipt.update({ where: { id: sold.data.receipt.id }, data: { soldAt: new Date(`${yesterday}T21:30:00+03:00`) } });
+    const todaySale = await t.c.call("POST", "/pos/receipts", { clientId: randomUUID(), outletId: outlet.id, tenderedKop: 100_000, lines: [{ productId: bread.id, qtyMilli: 2000, priceKop: 15000 }] });
+    expect(todaySale.status).toBe(201);
+    const coach = await t.c.call("GET", "/pos/coach");
+    expect(coach.status).toBe(200);
+    expect((await db.coachGoal.findUniqueOrThrow({ where: { id: goal.id } })).status).toBe("ACHIEVED");
+    const entry = await db.earningEntry.findUnique({ where: { key: `goal:${goal.id}` } });
+    expect(Number(entry?.amountKop)).toBe(15_000);
+    const todayQty = (coach.data.today.goals as { kind: string; progress: { current: number } }[]).find((g) => g.kind === "PRODUCT_QTY");
+    if (todayQty) expect(todayQty.progress.current).toBe(2);
+    // в виджете только цели сегодняшнего дня, вчерашняя выполненная туда не попадает
+    expect((coach.data.today.goals as { id: string }[]).some((g) => g.id === goal.id)).toBe(false);
+    expect((await t.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 75_000 })).status).toBe(200);
+  });
+});

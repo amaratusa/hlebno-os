@@ -31,6 +31,7 @@ import { PaymentDialog, type PayInput } from "./parts/payment";
 import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
 import { SmartPanel, type Insights } from "./parts/smart";
 import { CoachStrip } from "./parts/coach";
+import { ShiftRecapCard, type ShiftRecap } from "./parts/recap";
 import { MakeTerminalDialog, SidePanel, TerminalLock, useUnreadMessages } from "./parts/terminal";
 import { shouldIdleLock } from "@/lib/pos/terminal";
 
@@ -58,6 +59,9 @@ export function PosApp() {
   const [xShift, setXShift] = useState<Shift | null>(null);
   const [xPrinting, setXPrinting] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [shiftRecap, setShiftRecap] = useState<{ recap: ShiftRecap; shiftNo: number; leave: "terminal" | "gate"; netKop: number } | null>(null);
+  const recapRef = useRef(shiftRecap);
+  recapRef.current = shiftRecap;
   const [openShiftOpen, setOpenShiftOpen] = useState(false);
   const [cashOp, setCashOp] = useState<"CASH_IN" | "CASH_OUT" | null>(null);
   const [pinOpen, setPinOpen] = useState(false);
@@ -447,31 +451,45 @@ export function PosApp() {
     const sh = boot?.shift;
     if (!sh || !settings) return;
     try {
-      const res = await api<{ shift: Shift; task: never; loggedOut?: boolean }>("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: counted });
+      setBusy("Подводим итоги смены…");
+      const res = await api<{ shift: Shift; task: never; loggedOut?: boolean; recap: ShiftRecap | null }>("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: counted });
       if (res.task) {
         setBusy("Печать Z-отчёта…");
         const err = await runAndAck(res.task, settings, "shift-close", res.shift.id);
-        setBusy(null);
         if (err) toast.error(`Смена закрыта в системе, но ККТ ответила: ${err}. Закройте смену на кассе вручную`);
       }
+      setBusy(null);
       const z = res.shift.zReport;
-      toast.success(`Смена №${sh.number} закрыта. Выручка ${formatRub(z?.netKop ?? 0)}${z?.diffKop ? `, расхождение ${formatRub(z.diffKop, { sign: true })}` : ""}`);
+      const recap = res.recap ?? (z ? { revenueKop: z.netKop, normKop: null, receipts: z.salesCount, avgCheckKop: z.averageKop, earnedKop: 0, goals: [], tip: "", text: `Смена №${sh.number} закрыта. Выручка ${formatRub(z.netKop)}.`, usedModel: false, coldStart: false } : null);
       setCloseOpen(false);
-      if (res.loggedOut) {
-        // Касса точки: после Z-отчёта сотрудник вышел из системы — возвращаемся на «Добро пожаловать».
-        window.sessionStorage.removeItem(TERMINAL_CART_KEY);
-        window.setTimeout(() => {
-          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- сессия завершена сервером, полная загрузка экрана входа
-          window.location.href = `/terminal?closed=${sh.number}&net=${z?.netKop ?? 0}`;
-        }, 300);
+      if (recap) {
+        setShiftRecap({ recap, shiftNo: sh.number, leave: res.loggedOut ? "terminal" : "gate", netKop: z?.netKop ?? recap.revenueKop });
         return;
       }
-      setBoot((b) => (b ? { ...b, shift: null, cashierAuthenticated: false } : b));
-      // Сначала закрываем диалог, затем экран входа — так iOS не роняет вкладку при снятии модалки.
-      window.setTimeout(() => setLocked("gate"), 50);
+      leaveAfterClose(res.loggedOut ? "terminal" : "gate", sh.number, z?.netKop ?? 0);
     } catch (e) { setBusy(null); toast.error(e instanceof ApiError ? e.message : "Нет связи с сервером"); }
   }
+  function leaveAfterClose(leave: "terminal" | "gate", shiftNo: number, netKop: number) {
+    if (leave === "terminal") {
+      // Касса точки: после Z-отчёта (и разбора) сотрудник вышел из системы — на экран «Добро пожаловать».
+      window.sessionStorage.removeItem(TERMINAL_CART_KEY);
+      window.setTimeout(() => {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- сессия завершена сервером, полная загрузка экрана входа
+        window.location.href = `/terminal?closed=${shiftNo}&net=${netKop}`;
+      }, 300);
+      return;
+    }
+    setBoot((b) => (b ? { ...b, shift: null, cashierAuthenticated: false } : b));
+    // Сначала закрываем диалог, затем экран входа — так iOS не роняет вкладку при снятии модалки.
+    window.setTimeout(() => setLocked("gate"), 50);
+  }
+  const dismissRecap = useCallback(() => {
+    const card = recapRef.current;
+    setShiftRecap(null);
+    if (card) leaveAfterClose(card.leave, card.shiftNo, card.netKop);
+  }, []);
   async function showX() {
+
     const sh = boot?.shift;
     if (!sh) return;
     try { setXShift(await api<Shift>("GET", `/pos/shifts/${sh.id}`)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); }
@@ -785,6 +803,7 @@ export function PosApp() {
       <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
       <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />
       {closeOpen && shift && <CloseShiftDialog shift={shift} onClose={() => setCloseOpen(false)} onConfirm={closeShift} />}
+      {shiftRecap && <ShiftRecapCard recap={shiftRecap.recap} shiftNo={shiftRecap.shiftNo} onDone={dismissRecap} />}
       <MoneyDialog open={openShiftOpen} allowZero title="Открыть смену" description="Сколько наличных в денежном ящике на начало смены (размен)." submitLabel="Открыть смену" quick={[0, 200000, 300000, 500000]} onClose={() => setOpenShiftOpen(false)} onSubmit={(k) => openShift(k)} />
       <MoneyDialog open={!!cashOp} withReason title={cashOp === "CASH_IN" ? "Внесение наличных" : "Изъятие наличных"} description={shift ? `Сейчас в кассе должно быть ${formatRub(shift.totals.expectedCashKop)}` : undefined} submitLabel={cashOp === "CASH_IN" ? "Внести" : "Изъять"} onClose={() => setCashOp(null)} onSubmit={doCashOp} />
       <SetPinDialog open={pinOpen} candidates={pinCandidates} onClose={() => setPinOpen(false)} onSave={async (pin, userId) => {

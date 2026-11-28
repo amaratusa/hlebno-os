@@ -4,6 +4,7 @@ import { assertPerm, can, type AuthCtx } from "../../auth/context";
 import { forbidden } from "../../errors";
 import { loadTxInputs } from "../finance";
 import { aiChat, aiConfigured } from "../../integrations/others";
+import { isDemo } from "../../demo";
 import { getSetting } from "../settings";
 import { salesLite } from "./insights";
 import { purchaseRecommendations } from "./purchasing";
@@ -189,8 +190,10 @@ export const AI_EXAMPLES = [
 
 export async function aiStatus(ctx: AuthCtx) {
   assertPerm(ctx, "ai.use");
+  // На демо общий ассистент всегда локальный: модель разрешена только для текстов персонального коуча.
+  if (isDemo()) return { providerConfigured: false, externalAllowed: false, mode: "local" as const, examples: AI_EXAMPLES };
   const allow = (await getSetting<boolean>("ai.allowExternal")) ?? false;
-  return { providerConfigured: aiConfigured(), externalAllowed: allow, mode: aiConfigured() && allow ? "model" : "local", examples: AI_EXAMPLES };
+  return { providerConfigured: aiConfigured(), externalAllowed: allow, mode: aiConfigured() && allow ? "model" as const : "local" as const, examples: AI_EXAMPLES };
 }
 
 /**
@@ -218,7 +221,7 @@ export async function askAi(ctx: AuthCtx, question: string) {
       answer = await aiChat([
         { role: "system", content: "Ты помощник управляющего пекарней ХЛЕБНО. Отвечай по-русски, кратко. Используй ТОЛЬКО факты из сообщения, не придумывай чисел. Указывай период и источник. Прогнозы явно отделяй от фактов. Если данных нет — так и скажи. Не предлагай выполнять платежи или отправку заявок без подтверждения ответственного." },
         { role: "user", content: `Вопрос: ${question}\n\nФакты из ХЛЕБНО OS:\n${facts}` },
-      ]);
+      ], { timeoutMs: 15_000, attempts: 1, maxTokens: 600 });
       usedModel = true;
     } catch (e) {
       answer = `Модель недоступна (${e instanceof Error ? e.message : "ошибка"}). Ниже — расчёт системы.`;
