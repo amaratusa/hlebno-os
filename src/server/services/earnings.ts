@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { after } from "next/server";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, can, type AuthCtx } from "../auth/context";
@@ -230,9 +231,7 @@ let lastCoachCallAt = 0;
 
 function deferCoachJob(job: () => Promise<void>) {
   const run = () => { void job().catch((e) => { console.error("[earnings.coach] фоновая формулировка не удалась", e instanceof Error ? e.message : e); }); };
-  void import("next/server").then((m) => {
-    try { m.after(run); } catch { run(); }
-  }).catch(run);
+  try { after(run); } catch { run(); }
 }
 
 function scheduleCoachJob(cacheKey: string, job: () => Promise<void>) {
@@ -267,7 +266,10 @@ async function coachWording(template: string, facts: string, sink?: CoachSink): 
   const hash = createHash("sha256").update(`${template}\n${factLine}`).digest("hex").slice(0, 24);
   const cacheKey = `coach-ai:${today}:${hash}`;
   const cached = await db.integrationLog.findUnique({ where: { dedupeKey: cacheKey } });
-  if (cached?.status === "OK" && cached.message) return { text: cached.message, usedModel: true };
+  if (cached?.status === "OK" && cached.message) {
+    if (sink) await sink(cached.message).catch(() => undefined);
+    return { text: cached.message, usedModel: true };
+  }
   if (cached?.status === "SKIPPED") return { text: template, usedModel: false };
   if (!(await coachAiBudget(today))) return { text: template, usedModel: false };
   scheduleCoachJob(cacheKey, async () => {
@@ -325,9 +327,12 @@ async function enrichStoredRecap(row: { id: string; demo: boolean; date: Date; r
   const facts = recapFactsFromStored(recap);
   if (!facts) return;
   const template = typeof recap.text === "string" && recap.text ? recap.text : recapText(facts);
-  await coachWording(template, readableCoachFacts(facts), async (text) => {
-    await db.cashierShiftStat.update({ where: { id: row.id }, data: { recap: { ...recap, text, usedModel: true } as never } });
+  const w = await coachWording(template, readableCoachFacts(facts), async (text) => {
+    const next = { ...recap, text, usedModel: true };
+    await db.cashierShiftStat.update({ where: { id: row.id }, data: { recap: next as never } });
+    row.recap = next;
   });
+  if (w.usedModel) row.recap = { ...recap, text: w.text, usedModel: true };
 }
 
 function goalRules(s: SettingsRow, shiftBudgetKop: number | null) {

@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertPerm, can, type AuthCtx } from "../../auth/context";
@@ -241,7 +242,7 @@ export async function aiStatus(ctx: AuthCtx) {
 
 function deferJob(job: () => Promise<void>) {
   const run = () => { void job().catch((e) => { console.error("[ai.summary] фоновая сводка не удалась", e instanceof Error ? e.message : e); }); };
-  void import("next/server").then((m) => { try { m.after(run); } catch { run(); } }).catch(run);
+  try { after(run); } catch { run(); }
 }
 
 type StoredSummary = {

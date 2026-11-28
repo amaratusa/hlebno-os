@@ -25,5 +25,8 @@ describe("демо-режим", () => {
     expect(() => assertGuestAllowed(ctx("seller@hlebno.local"), "POST", "/auth/password")).toThrow();
     expect(() => assertGuestAllowed(ctx("seller@hlebno.local"), "POST", "/auth/2fa/setup")).toThrow();
     expect(() => assertGuestAllowed(ctx("seller@hlebno.local"), "GET", "/pos/bootstrap")).not.toThrow();
+    expect(() => assertGuestAllowed(ctx("guest@x.local"), "POST", "/ai/ask")).not.toThrow();
+    expect(() => assertGuestAllowed(ctx("guest@x.local"), "POST", "/ai/summary/refresh")).not.toThrow();
+    expect(() => assertGuestAllowed(ctx("guest@x.local"), "PATCH", "/settings/ai.allowExternal")).toThrow();
   });
 });
