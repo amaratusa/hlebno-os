@@ -9,7 +9,7 @@ import { recipeSchema } from "@/lib/schemas-ops";
 import type { z } from "zod";
 
 export const recipeInclude = {
-  product: { select: { id: true, name: true, priceKop: true } },
+  product: { select: { id: true, name: true, priceKop: true, writeOffMode: true } },
   ingredients: { include: { item: { select: { id: true, name: true, unit: true, costKop: true } } }, orderBy: { sortOrder: "asc" as const } },
 };
 

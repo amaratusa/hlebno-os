@@ -40,6 +40,7 @@ export const productSchema = z.object({
   outletIds: z.array(z.string().max(40)).max(200).default([]),
   posColor: z.enum(["wheat", "rye", "olive", "berry", "sky", "plum", "mint", "cocoa"]).nullish().or(z.literal("")).transform((v) => (v ? v : null)),
   posSort: z.number().int().min(0).max(9999).default(0),
+  writeOffMode: z.enum(["FINISHED_STOCK", "TECH_CARD"]).default("FINISHED_STOCK"),
 });
 
 // ── Склад ──
@@ -55,6 +56,7 @@ export const stockItemSchema = z.object({
   productId: optId,
   shelfLifeDays: optInt(0, 3650),
   storage: optText(300),
+  semiRecipeFamilyId: optId,
   isArchived: z.boolean().default(false),
 });
 export const movementSchema = z

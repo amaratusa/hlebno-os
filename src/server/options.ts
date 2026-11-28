@@ -45,3 +45,9 @@ export async function customerOptions(): Promise<Opt[]> {
 export async function zoneOptions(): Promise<(Opt & { priceKop: number; minOrderKop: number | null; freeFromKop: number | null })[]> {
   return (await db.deliveryZone.findMany({ where: { isActive: true }, orderBy: { name: "asc" } })).map((z) => ({ value: z.id, label: z.name, priceKop: Number(z.priceKop), minOrderKop: z.minOrderKop === null ? null : Number(z.minOrderKop), freeFromKop: z.freeFromKop === null ? null : Number(z.freeFromKop) }));
 }
+
+/** Действующие техкарты по семьям — для привязки заготовок (полуфабрикатов) к их рецептуре. */
+export async function recipeFamilyOptions(): Promise<Opt[]> {
+  const rows = await db.recipe.findMany({ where: { status: "ACTIVE" }, select: { familyId: true, name: true }, orderBy: { name: "asc" } });
+  return rows.map((r) => ({ value: r.familyId, label: r.name }));
+}

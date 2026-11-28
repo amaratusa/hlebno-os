@@ -3,6 +3,7 @@ import { defineRoute as r, type RouteDef } from "./router";
 import * as O from "@/lib/schemas-ops";
 import { createResource, deleteResource, getResource, listResource, updateResource, type ResourceDef } from "../services/resource";
 import * as stock from "../services/ops/stock";
+import * as saleConsumption from "../services/sale-consumption";
 import * as writeoffs from "../services/ops/writeoffs";
 import * as purch from "../services/ops/purchasing";
 import * as rec from "../services/ops/recipes";
@@ -71,6 +72,7 @@ export const opsRoutes: RouteDef[] = [
   ...crud(stock.stockItemDef, "Warehouse"),
   r({ method: "GET", path: "/stock", tag: "Warehouse", summary: "Остатки, стоимость, сроки годности", handler: ({ ctx }) => stock.stockOverview(ctx) }),
   r({ method: "GET", path: "/stock/movements", tag: "Warehouse", summary: "Движения (itemId, warehouseId, type)", handler: ({ ctx, query }) => stock.listMovements(ctx, query) }),
+  r({ method: "GET", path: "/stock/consumption", tag: "Warehouse", summary: "Расход сырья по продажам за день (date, outletId)", handler: ({ ctx, query }) => saleConsumption.dayConsumption(ctx, { date: query.get("date") || todayMsk(), outletId: query.get("outletId") }) }),
   r({ method: "POST", path: "/stock/movements", tag: "Warehouse", summary: "Приход, расход, перемещение, списание, корректировка", created: true, body: O.movementSchema, handler: ({ ctx, body }) => stock.createMovement(ctx, body) }),
   r({ method: "DELETE", path: "/stock/movements/:id", tag: "Warehouse", summary: "Отменить ручное движение", handler: ({ ctx, params }) => stock.deleteMovement(ctx, params.id) }),
   r({ method: "GET", path: "/stock-items/:id/prices", tag: "Warehouse", summary: "История цен закупки", handler: ({ ctx, params }) => stock.priceHistory(ctx, params.id) }),

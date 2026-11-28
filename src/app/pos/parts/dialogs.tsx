@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { formatRub } from "@/lib/money";
+import { formatQtyHuman } from "@/lib/labels";
 import { lineGross } from "@/lib/pos/calc";
 import type { ScaleAdapter } from "@/lib/pos/devices";
 import { cn } from "@/lib/utils";
 import { Numpad, inputToKop, kopToStr } from "./numpad";
-import type { Cashier, CartLine, PosProduct, Shift, ShiftTotals } from "../lib";
+import type { Cashier, CartLine, ConsumptionRow, PosProduct, Shift, ShiftTotals } from "../lib";
 import { qtyLabel } from "../lib";
 
 export function BigButton({ className, ...p }: React.ComponentProps<typeof Button>) {
@@ -259,6 +260,21 @@ export function TotalsTable({ t, opening }: { t: ShiftTotals; opening: number })
   );
 }
 
+/** Расход сырья за смену: кофе и напитки, проданные «по техкарте». Нет продаж по техкарте — блок не показывается. */
+export function ConsumptionList({ rows }: { rows?: ConsumptionRow[] }) {
+  if (!rows?.length) return null;
+  return (
+    <div className="rounded-xl border">
+      <div className="border-b px-3 py-1.5 text-sm font-semibold">Расход сырья за смену</div>
+      {rows.map((c) => (
+        <div key={c.itemId} className="flex items-center justify-between gap-3 border-b px-3 py-1 text-sm last:border-b-0">
+          <span className="min-w-0 truncate">{c.name}</span><span className="num shrink-0">{formatQtyHuman(c.qtyMilli, c.unit)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function XReportDialog({ shift, onClose, onPrint, printing }: { shift: Shift | null; onClose: () => void; onPrint: () => void; printing: boolean }) {
   return (
     <Dialog open={!!shift} onOpenChange={(o) => !o && onClose()}>
@@ -268,6 +284,7 @@ export function XReportDialog({ shift, onClose, onPrint, printing }: { shift: Sh
           <DialogDescription>Промежуточные итоги без закрытия смены. Средний чек {shift && formatRub(shift.totals.averageKop)}.</DialogDescription>
         </DialogHeader>
         {shift && <TotalsTable t={shift.totals} opening={shift.openingCashKop} />}
+        {shift && <ConsumptionList rows={shift.consumption} />}
         <BigButton variant="outline" onClick={onPrint} disabled={printing}>{printing && <Loader2 className="animate-spin" />}Напечатать X-отчёт на кассе</BigButton>
       </DialogContent>
     </Dialog>
@@ -288,6 +305,7 @@ export function CloseShiftDialog({ shift, onClose, onConfirm }: { shift: Shift |
           <DialogDescription>Пересчитайте наличные в ящике и введите сумму. Касса напечатает Z-отчёт, итоги сохранятся в системе.</DialogDescription>
         </DialogHeader>
         <TotalsTable t={shift.totals} opening={shift.openingCashKop} />
+        <ConsumptionList rows={shift.consumption} />
         <Display label="Пересчитано наличных" value={counted === null ? "Не пересчитано" : formatRub(counted)} hint={diff === null ? undefined : diff === 0 ? "Сходится" : diff > 0 ? `Излишек ${formatRub(diff)}` : `Недостача ${formatRub(-diff)}`} tone={diff === null || diff === 0 ? "olive" : "danger"} />
         <Numpad value={v} onChange={setV} decimals={2} />
         <BigButton disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(counted); setV(""); } finally { setBusy(false); } }}>{busy && <Loader2 className="animate-spin" />}Закрыть смену</BigButton>

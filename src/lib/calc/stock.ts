@@ -1,6 +1,6 @@
 /** Складские расчёты: остатки по движениям, средневзвешенная себестоимость, потребность в закупке. */
 
-export type MovementKind = "RECEIPT" | "ISSUE" | "TRANSFER" | "WRITE_OFF" | "ADJUSTMENT" | "PRODUCTION_IN" | "PRODUCTION_OUT";
+export type MovementKind = "RECEIPT" | "ISSUE" | "TRANSFER" | "WRITE_OFF" | "ADJUSTMENT" | "PRODUCTION_IN" | "PRODUCTION_OUT" | "SALE_CONSUMPTION" | "SALE_RETURN";
 
 export interface MovementLite {
   type: MovementKind;
@@ -10,15 +10,22 @@ export interface MovementLite {
   qtyMilli: number;
 }
 
+/** Знак движения для остатка склада-источника: +1 приход, −1 расход (перемещение считается отдельно). */
+export function movementSign(type: MovementKind): 1 | -1 {
+  return type === "RECEIPT" || type === "PRODUCTION_IN" || type === "ADJUSTMENT" || type === "SALE_RETURN" ? 1 : -1;
+}
+
 /** Влияние движения на остаток склада. */
 export function movementDelta(m: MovementLite, warehouseId: string): number {
   switch (m.type) {
     case "RECEIPT":
     case "PRODUCTION_IN":
+    case "SALE_RETURN":
       return m.warehouseId === warehouseId ? m.qtyMilli : 0;
     case "ISSUE":
     case "WRITE_OFF":
     case "PRODUCTION_OUT":
+    case "SALE_CONSUMPTION":
       return m.warehouseId === warehouseId ? -m.qtyMilli : 0;
     case "ADJUSTMENT":
       return m.warehouseId === warehouseId ? m.qtyMilli : 0;

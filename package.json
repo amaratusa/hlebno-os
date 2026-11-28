@@ -19,7 +19,8 @@
     "check": "npm run typecheck && npm run lint && npm run test && npm run build",
     "db:demo-messenger": "tsx prisma/demo-messenger.ts",
     "db:demo-pos": "tsx prisma/demo-pos.ts",
-    "db:demo-writeoff-finance": "tsx prisma/demo-writeoff-finance.ts"
+    "db:demo-writeoff-finance": "tsx prisma/demo-writeoff-finance.ts",
+    "db:demo-sale-consumption": "tsx prisma/demo-sale-consumption.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

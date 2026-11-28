@@ -12,13 +12,13 @@ import { Attachments } from "@/components/kit/attachments";
 import { useConfirm } from "@/components/kit/confirm";
 import { api } from "@/lib/api-client";
 import { formatBp, formatRub } from "@/lib/money";
-import { RECIPE_STATUS_LABELS } from "@/lib/labels";
+import { RECIPE_STATUS_LABELS, WRITE_OFF_MODE_LABELS } from "@/lib/labels";
 import { productFields } from "../fields";
 import type { ProductRow } from "../products-view";
 
 type Opt = { value: string; label: string };
 interface Data {
-  product: ProductRow & { description: string | null; composition: string | null; allergens: string | null; nutrition: string | null; storage: string | null; shelfLifeHours: number | null; barcode: string | null; outletIds: string[]; supplier: { id: string; name: string } | null; requiresMarking: boolean; isWeighted: boolean };
+  product: ProductRow & { description: string | null; composition: string | null; allergens: string | null; nutrition: string | null; storage: string | null; shelfLifeHours: number | null; barcode: string | null; outletIds: string[]; supplier: { id: string; name: string } | null; requiresMarking: boolean; isWeighted: boolean; writeOffMode: keyof typeof WRITE_OFF_MODE_LABELS };
   recipes: { id: string; name: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS }[];
   stockItem: { id: string; name: string; unit: string } | null;
 }
@@ -35,7 +35,7 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
   const info: [string, string | null][] = [
     ["Категория", p.category?.name ?? null], ["Артикул", p.sku], ["Штрихкод", p.barcode], ["Единица", p.unit + (p.isWeighted ? " (весовой)" : "")],
     ["Вес / выход", p.weightGrams ? `${p.weightGrams} г` : null], ["Срок годности", p.shelfLifeHours ? `${p.shelfLifeHours} ч` : null], ["Хранение", p.storage],
-    ["Поставщик", p.supplier?.name ?? "Собственное производство"], ["Точки продаж", outlets], ["Маркировка", p.requiresMarking ? "Требуется" : "Не требуется"],
+    ["Списание при продаже", WRITE_OFF_MODE_LABELS[p.writeOffMode] ?? null], ["Поставщик", p.supplier?.name ?? "Собственное производство"], ["Точки продаж", outlets], ["Маркировка", p.requiresMarking ? "Требуется" : "Не требуется"],
   ];
 
   return (
@@ -99,6 +99,7 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
               <EmptyState icon={<NotebookPen />} title="Нет техкарты" description="Без техкарты себестоимость берётся из ручной оценки." />
             )}
           </Section>
+          <WriteOffSection productId={p.id} mode={p.writeOffMode} hasActiveRecipe={p.recipeId !== null} canEdit={canEdit} />
           {canWarehouse && (
             <Section padded title="Склад готовой продукции">
               {data.stockItem ? (
@@ -122,5 +123,31 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
         onSubmit={async (payload) => { await api("PATCH", `/products/${p.id}`, payload); toast.success("Сохранено"); router.refresh(); }}
       />
     </>
+  );
+}
+
+/** Режим списания при продаже: готовое изделие со склада или сырьё по техкарте. */
+export function WriteOffSection({ productId, mode, hasActiveRecipe, canEdit }: { productId: string; mode: keyof typeof WRITE_OFF_MODE_LABELS; hasActiveRecipe: boolean; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const next = mode === "TECH_CARD" ? "FINISHED_STOCK" : "TECH_CARD";
+  return (
+    <Section padded title="Списание при продаже">
+      <p className="text-sm">
+        <Pill tone={mode === "TECH_CARD" ? "info" : "neutral"}>{WRITE_OFF_MODE_LABELS[mode]}</Pill>
+      </p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {mode === "TECH_CARD"
+          ? "На кассе при продаже со склада точки списывается сырьё действующей техкарты (с вложенными заготовками), себестоимость берётся из цен сырья."
+          : "На кассе при продаже со склада точки списывается готовое изделие, выпущенное заранее по производственному заданию."}
+      </p>
+      {mode === "TECH_CARD" && !hasActiveRecipe && <p className="mt-2 rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm">Нет действующей техкарты: сырьё не будет списано. Создайте техкарту и переведите её в статус «Действующая».</p>}
+      {canEdit && (
+        <Button size="sm" variant="outline" className="mt-3" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { await api("PATCH", `/products/${productId}`, { writeOffMode: next }); toast.success(`Режим: ${WRITE_OFF_MODE_LABELS[next].toLowerCase()}`); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); } finally { setBusy(false); }
+        }}>{next === "TECH_CARD" ? "Списывать по техкарте" : "Списывать готовое изделие"}</Button>
+      )}
+    </Section>
   );
 }

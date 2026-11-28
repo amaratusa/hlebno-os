@@ -17,10 +17,13 @@ export interface ShiftTotals {
   prepaymentsCount?: number; prepaymentsKop?: number; prepaymentsCashKop?: number; prepaymentsCardKop?: number;
   prepayRefundsCount?: number; prepayRefundsKop?: number; prepayRefundsCashKop?: number; prepayRefundsCardKop?: number; settlementsCount?: number; prepaidOffsetKop?: number;
 }
+export interface ConsumptionRow { itemId: string; name: string; unit: string; qtyMilli: number; costKop: number | null }
 export interface Shift {
   id: string; number: number; status: "OPEN" | "CLOSED"; openedAt: string; closedAt: string | null; openingCashKop: number; countedCashKop: number | null;
   openFiscalStatus: string; closeFiscalStatus: string | null; fiscalShiftNumber: number | null; fiscalError: string | null; totals: ShiftTotals; expired: boolean;
-  openedBy: { name: string }; closedBy: { name: string } | null; zReport: (ShiftTotals & { countedCashKop: number | null; diffKop: number | null }) | null;
+  /** Расход сырья по продажам «по техкарте» за смену (за вычетом возвратов). */
+  consumption?: ConsumptionRow[];
+  openedBy: { name: string }; closedBy: { name: string } | null; zReport: (ShiftTotals & { countedCashKop: number | null; diffKop: number | null; consumption?: ConsumptionRow[] }) | null;
   cashOps: { id: string; type: "CASH_IN" | "CASH_OUT"; amountKop: number; reason: string | null; createdAt: string; fiscalStatus: string }[];
 }
 export interface ReceiptLine { id: string; productId: string | null; name: string; isWeighted: boolean; unit: string; qtyMilli: number; priceKop: number; discountKop: number; amountKop: number; refundedQtyMilli: number }

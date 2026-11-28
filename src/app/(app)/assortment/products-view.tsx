@@ -54,7 +54,7 @@ export function ProductsView({ rows, options, canEdit, canExport }: { rows: Prod
         { key: "name", header: "Товар", sort: (r) => r.name, cell: (r) => (
           <div className="min-w-0">
             <div className="truncate font-medium">{r.name}</div>
-            <div className="truncate text-xs text-muted-foreground">{[r.category?.name, r.sku, r.weightGrams ? `${r.weightGrams} г` : null].filter(Boolean).join(" · ") || "—"}</div>
+            <div className="truncate text-xs text-muted-foreground">{[r.category?.name, r.sku, r.weightGrams ? `${r.weightGrams} г` : null, r.writeOffMode === "TECH_CARD" ? "списание по техкарте" : null].filter(Boolean).join(" · ") || "—"}</div>
           </div>
         ) },
         { key: "price", header: "Цена", align: "right", sort: (r) => r.priceKop, cell: (r) => <span className="num">{r.priceKop === null ? "—" : formatRub(r.priceKop)}</span> },

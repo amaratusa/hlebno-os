@@ -24,6 +24,7 @@ import type { Prisma, PosPayKind } from "@/generated/prisma/client";
 import { DELIVERY_LINE_NAME } from "@/lib/pos/preorder";
 import { recomputeOrderPay } from "./order-pay";
 import { recapAfterClose, type ShiftRecap } from "./earnings";
+import { modesOf, planLines, planRefund, postConsumption, postRefundConsumption, shiftConsumption, type LinePlan } from "./sale-consumption";
 
 export const POS_CASHIER_COOKIE = "hos_pos_cashier";
 const CASHIER_TTL_MS = 12 * 3600 * 1000;
@@ -280,12 +281,13 @@ export async function currentShift(ctx: AuthCtx, outletId: string) {
   assertPerm(ctx, "pos.use");
   await outletOf(ctx, outletId);
   const s = await db.posShift.findFirst({ where: { outletId, status: "OPEN" }, include: SHIFT_INCLUDE });
-  return s ? shiftDto(s) : null;
+  return s ? { ...shiftDto(s), consumption: await shiftConsumption(s.id) } : null;
 }
 
 export async function shiftReport(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "pos.use");
-  return shiftDto(await shiftOf(ctx, id));
+  const s = await shiftOf(ctx, id);
+  return { ...shiftDto(s), consumption: await shiftConsumption(s.id) };
 }
 
 export async function listShifts(ctx: AuthCtx, outletId: string) {
@@ -325,7 +327,7 @@ export async function reportX(actor: PosActor, shiftId: string) {
   if (sh.status !== "OPEN") throw badRequest("Смена закрыта");
   const f = await runFiscal(await atolSettings(), { id: newId(), kind: "reportX", operator: operatorOf(actor) }, sh.number);
   await audit(actor.cashier, "pos.shift.x", "posShift", sh.id, { summary: `X-отчёт, смена №${sh.number}` });
-  return { report: shiftDto(sh), task: f.status === "PENDING" ? f.task : null, fiscalError: f.status === "FAILED" ? f.error : null };
+  return { report: { ...shiftDto(sh), consumption: await shiftConsumption(sh.id) }, task: f.status === "PENDING" ? f.task : null, fiscalError: f.status === "FAILED" ? f.error : null };
 }
 
 export async function closeShift(actor: PosActor, shiftId: string, countedCashKop: number | null | undefined) {
@@ -338,7 +340,8 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
   const f = await runFiscal(s, { id: newId(), kind: "closeShift", operator: operatorOf(actor) }, sh.number);
   if (f.status === "FAILED") throw badRequest(`ККТ не закрыла смену: ${f.error}. Смена в системе остаётся открытой`);
   const counted = countedCashKop ?? null;
-  const zReport = { ...totals, countedCashKop: counted, diffKop: counted === null ? null : counted - totals.expectedCashKop, closedAt: new Date().toISOString(), fiscalMode: s.mode };
+  const consumption = await shiftConsumption(sh.id);
+  const zReport = { ...totals, consumption: consumption.map((c) => ({ ...c })), countedCashKop: counted, diffKop: counted === null ? null : counted - totals.expectedCashKop, closedAt: new Date().toISOString(), fiscalMode: s.mode };
   const done = await db.posShift.update({
     where: { id: sh.id },
     data: {
@@ -362,7 +365,7 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
   } catch {
     console.error("[pos.recap] не удалось подвести итоги смены", done.id);
   }
-  return { shift: shiftDto(done), task: f.status === "PENDING" ? f.task : null, finance, recap };
+  return { shift: { ...shiftDto(done), consumption }, task: f.status === "PENDING" ? f.task : null, finance, recap };
 }
 
 export async function cashOperation(actor: PosActor, shiftId: string, type: "CASH_IN" | "CASH_OUT", amountKop: number, reason?: string | null) {
@@ -442,6 +445,17 @@ function fiscalData(res: FiscalResult) {
   };
 }
 
+/** Себестоимость строки чека: по техкарте (сырьё из расхода), иначе учётная цена готового изделия или ручная оценка. */
+export function lineCostKop(
+  p: { stockItem: { costKop: bigint | null } | null; manualCostKop: bigint | null; writeOffMode?: "FINISHED_STOCK" | "TECH_CARD" },
+  plan: LinePlan | undefined,
+  qtyMilli: number,
+): bigint | null {
+  if (plan?.plan && plan.costKop !== null) return BigInt(plan.costKop);
+  const unitCost = p.writeOffMode !== "TECH_CARD" && p.stockItem?.costKop != null ? Number(p.stockItem.costKop) : p.manualCostKop != null ? Number(p.manualCostKop) : null;
+  return unitCost === null ? null : BigInt(Math.round((unitCost * qtyMilli) / 1000));
+}
+
 export async function outletWarehouse(outletId: string) {
   return db.warehouse.findFirst({ where: { outletId, isArchived: false }, orderBy: { createdAt: "asc" } });
 }
@@ -515,6 +529,8 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
   const soldAt = input.soldAt ? new Date(input.soldAt) : new Date();
   const wh = await outletWarehouse(o.id);
   const date = parseDateOnly(todayMsk(soldAt));
+  // Списание сырья по техкарте считаем заранее: себестоимость нужна самой продаже.
+  const plans = await planLines(db, t.lines.map((l) => ({ productId: l.productId, qtyMilli: l.qtyMilli })), modesOf(products));
 
   const create = () => db.$transaction(async (tx) => {
     const number = await nextReceiptNumber(tx, shift.id);
@@ -526,8 +542,7 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
         lines: {
           create: t.lines.map((l, i) => {
             const p = cartLines[i].p;
-            const unitCost = p.stockItem?.costKop != null ? Number(p.stockItem.costKop) : p.manualCostKop != null ? Number(p.manualCostKop) : null;
-            return { productId: l.productId, name: l.name, category: p.category?.name ?? null, qtyMilli: l.qtyMilli, amountKop: BigInt(l.amountKop), costKop: unitCost === null ? null : BigInt(Math.round((unitCost * l.qtyMilli) / 1000)) };
+            return { productId: l.productId, name: l.name, category: p.category?.name ?? null, qtyMilli: l.qtyMilli, amountKop: BigInt(l.amountKop), costKop: lineCostKop(p, plans[i], l.qtyMilli) };
           }),
         },
       },
@@ -546,10 +561,12 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
     // Списание готовой продукции со склада точки (остаток может уйти в минус — продажу не блокируем).
     if (wh) {
       const issue = new Map<string, number>();
-      for (const c of cartLines) if (c.p.stockItem && !c.p.stockItem.isArchived) issue.set(c.p.stockItem.id, (issue.get(c.p.stockItem.id) ?? 0) + c.qtyMilli);
+      for (const c of cartLines) if (c.p.writeOffMode !== "TECH_CARD" && c.p.stockItem && !c.p.stockItem.isArchived) issue.set(c.p.stockItem.id, (issue.get(c.p.stockItem.id) ?? 0) + c.qtyMilli);
       for (const [itemId, qtyMilli] of issue) {
         await tx.stockMovement.create({ data: { legalEntityId: o.legalEntityId, warehouseId: wh.id, itemId, type: "ISSUE", qtyMilli, date, reason: `Продажа, чек ${receiptNo}`, posReceiptId: receipt.id, createdById: ctx.user.id } });
       }
+      // Изделия «по техкарте при продаже»: расход сырья, упаковки и заготовок.
+      await postConsumption(tx, { legalEntityId: o.legalEntityId, warehouseId: wh.id, date, receiptId: receipt.id, receiptNo, userId: ctx.user.id, names: t.lines.map((l) => l.name), plans });
     }
     return receipt;
   });
@@ -694,6 +711,14 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
   const products = await db.product.findMany({ where: { id: { in: lines.map((x) => x.l.productId).filter((v): v is string => !!v) } }, include: { stockItem: true, category: true } });
   const pm = new Map(products.map((p) => [p.id, p]));
   const now = new Date();
+  // Сырьё по строкам, проданным «по техкарте», возвращается в той же доле; остальное — готовое изделие, как раньше.
+  const rplans = await planRefund(db, lines.map((x) => ({ origLineId: x.l.id, origQtyMilli: x.l.qtyMilli, returnQtyMilli: x.qtyMilli })));
+  const issued = new Set((await db.stockMovement.findMany({ where: { posReceiptId: orig.id, type: "ISSUE" }, select: { itemId: true } })).map((m) => m.itemId));
+  const refundCost = (x: (typeof lines)[number], i: number) => {
+    if (rplans[i].items.length) return rplans[i].costKop === null ? null : BigInt(rplans[i].costKop!);
+    const p = x.l.productId ? pm.get(x.l.productId) : undefined;
+    return p ? lineCostKop(p, undefined, x.qtyMilli) : null;
+  };
   const receipt = await db.$transaction(async (tx) => {
     const number = await nextReceiptNumber(tx, shift.id);
     const receiptNo = `${shift.number}-${number}`;
@@ -701,7 +726,7 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
       data: {
         legalEntityId: orig.legalEntityId, outletId: orig.outletId, receiptNo, soldAt: now, totalKop: BigInt(totalKop), discountKop: BigInt(0),
         paymentMethod: split.cardKop === 0 ? "CASH" : split.cashKop === 0 ? "CARD" : "MIXED", isReturn: true, source: "POS", createdById: ctx.user.id,
-        lines: { create: lines.map((x) => ({ productId: x.l.productId, name: x.l.name, category: x.l.productId ? pm.get(x.l.productId)?.category?.name ?? null : null, qtyMilli: x.qtyMilli, amountKop: BigInt(x.amountKop) })) },
+        lines: { create: lines.map((x, i) => ({ productId: x.l.productId, name: x.l.name, category: x.l.productId ? pm.get(x.l.productId)?.category?.name ?? null : null, qtyMilli: x.qtyMilli, amountKop: BigInt(x.amountKop), costKop: refundCost(x, i) })) },
       },
     });
     const rec = await tx.posReceipt.create({
@@ -713,10 +738,14 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
         lines: { create: lines.map((x) => ({ productId: x.l.productId, name: x.l.name, isWeighted: x.l.isWeighted, unit: x.l.unit, qtyMilli: x.qtyMilli, priceKop: x.l.priceKop, amountKop: BigInt(x.amountKop), refundOfLineId: x.l.id, sort: x.sort })) },
       },
     });
+    await postRefundConsumption(tx, { legalEntityId: orig.legalEntityId, date: parseDateOnly(todayMsk(now)), receiptId: rec.id, receiptNo, userId: ctx.user.id, plans: rplans, names: lines.map((x) => x.l.name) });
     if (wh) {
-      for (const x of lines) {
-        const item = x.l.productId ? pm.get(x.l.productId)?.stockItem : null;
-        if (item) await tx.stockMovement.create({ data: { legalEntityId: orig.legalEntityId, warehouseId: wh.id, itemId: item.id, type: "RECEIPT", qtyMilli: x.qtyMilli, date: parseDateOnly(todayMsk(now)), reason: `Возврат покупателя, чек ${receiptNo}`, posReceiptId: rec.id, createdById: ctx.user.id } });
+      for (const [i, x] of lines.entries()) {
+        if (rplans[i].items.length) continue;
+        const pr = x.l.productId ? pm.get(x.l.productId) : undefined;
+        const item = pr?.stockItem;
+        // Готовое изделие возвращаем, если оно было списано при продаже либо товар и сейчас на складе готовой продукции.
+        if (item && (pr!.writeOffMode !== "TECH_CARD" || issued.has(item.id))) await tx.stockMovement.create({ data: { legalEntityId: orig.legalEntityId, warehouseId: wh.id, itemId: item.id, type: "RECEIPT", qtyMilli: x.qtyMilli, date: parseDateOnly(todayMsk(now)), reason: `Возврат покупателя, чек ${receiptNo}`, posReceiptId: rec.id, createdById: ctx.user.id } });
       }
     }
     return rec;

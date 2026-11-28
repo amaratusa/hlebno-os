@@ -16,11 +16,12 @@ import { formatBp, formatRub } from "@/lib/money";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatQty, INGREDIENT_ROLE_LABELS, RECIPE_STATUS_LABELS } from "@/lib/labels";
 import { scaleIngredients, type RecipeCost } from "@/lib/calc/recipe";
+import { WriteOffSection } from "../../assortment/[id]/product-card";
 import { RecipeEditor, type ItemOpt, type RecipeData } from "../recipe-editor";
 
 type Opt = { value: string; label: string };
 interface Data {
-  recipe: RecipeData & { id: string; name: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS; yieldQty: number; product: { id: string; name: string; priceKop: number | null } | null; cost: RecipeCost; ingredients: { itemId: string; qtyMilli: number; role: keyof typeof INGREDIENT_ROLE_LABELS; comment: string | null; item: { name: string; unit: string } }[] };
+  recipe: RecipeData & { id: string; name: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS; yieldQty: number; product: { id: string; name: string; priceKop: number | null; writeOffMode?: "FINISHED_STOCK" | "TECH_CARD" } | null; cost: RecipeCost; ingredients: { itemId: string; qtyMilli: number; role: keyof typeof INGREDIENT_ROLE_LABELS; comment: string | null; item: { name: string; unit: string } }[] };
   versions: { id: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS; updatedAt: string }[];
   attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
   batches: { id: string; date: string; actualQty: number | null; defectQty: number; batchCode: string | null; batchCostKop: number | null; unitCostKop: number | null }[];
@@ -120,6 +121,9 @@ export function RecipeView({ data, products, items }: { data: Data; products: Op
                 {scaled.map((s, i) => <li key={i} className="flex justify-between py-1.5"><span>{s.name}</span><span className="num">{formatQty(s.qtyMilli, s.unit)}</span></li>)}
               </ul>
             </Section>
+            {r.product && (
+              <WriteOffSection productId={r.product.id} mode={r.product.writeOffMode ?? "FINISHED_STOCK"} hasActiveRecipe={data.versions.some((v) => v.status === "ACTIVE")} canEdit={data.canEdit} />
+            )}
             <Section padded title="Версии">
               <ul className="space-y-1 text-sm">
                 {data.versions.map((v) => (

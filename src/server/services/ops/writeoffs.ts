@@ -5,6 +5,7 @@ import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import { computeBalances } from "./stock";
 import { parseDateOnly, todayMsk } from "@/lib/dates";
+import { movementSign } from "@/lib/calc/stock";
 import { actTotalKop, insufficientStock, lineAmountKop, resolveUnitCostKop } from "@/lib/calc/writeoff";
 import { POS_FIN_SOURCE, writeOffHash } from "@/lib/calc/pos-finance";
 import { WRITE_OFF_REASON_LABELS, formatQty } from "@/lib/labels";
@@ -302,7 +303,7 @@ async function onHandInTx(tx: Prisma.TransactionClient, legalEntityId: string, w
   let qty = 0;
   for (const g of out) {
     const q = g._sum.qtyMilli ?? 0;
-    qty += (g.type === "RECEIPT" || g.type === "PRODUCTION_IN" || g.type === "ADJUSTMENT" ? 1 : -1) * q;
+    qty += movementSign(g.type) * q;
   }
   for (const g of incoming) qty += g._sum.qtyMilli ?? 0;
   return qty;

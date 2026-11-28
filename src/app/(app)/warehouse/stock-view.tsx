@@ -10,17 +10,18 @@ import { DataTable } from "@/components/kit/data-table";
 import { ExportMenu } from "@/components/kit/export-menu";
 import { formatRub } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
-import { formatQty, ITEM_KIND_LABELS, options } from "@/lib/labels";
+import { formatQty, formatQtyHuman, ITEM_KIND_LABELS, options } from "@/lib/labels";
 import { MovementDialog } from "./movement-dialog";
 
 type Opt = { value: string; label: string };
 interface Item {
   id: string; name: string; sku: string | null; kind: keyof typeof ITEM_KIND_LABELS; unit: string; minQtyMilli: number | null; costKop: number | null;
-  onHandMilli: number; perWarehouse: Record<string, number>; valueKop: number | null; belowMin: boolean; supplier: { name: string } | null;
+  onHandMilli: number; negative?: boolean; perWarehouse: Record<string, number>; valueKop: number | null; belowMin: boolean; supplier: { name: string } | null;
 }
 interface Data {
   items: Item[];
   warehouses: { id: string; name: string; isArchived: boolean }[];
+  warnings?: { negative: { itemId: string; name: string; unit: string; warehouse: string; qtyMilli: number }[]; missingCards: { id: string; name: string }[] };
   expiring: { id: string; expiryDate: string; qtyMilli: number; batchCode: string | null; item: { name: string; unit: string }; warehouse: { name: string } }[];
 }
 
@@ -63,6 +64,21 @@ export function StockView({ data, warehouses, items, canEdit, canPurchase }: { d
             <Metric label="Ниже минимума" value={String(below.length)} tone={below.length ? "warning" : "default"} hint={below.length ? "нужна закупка" : "всё в норме"} />
             <Metric label="Срок годности ≤ 7 дней" value={String(data.expiring.length)} tone={data.expiring.length ? "danger" : "default"} hint="партии" />
           </div>
+          {data.warnings && data.warnings.negative.length > 0 && (
+            <div className="mb-4 rounded-lg border border-destructive/40 bg-danger-soft px-3 py-2 text-sm" role="alert">
+              <div className="font-medium">Отрицательные остатки: {data.warnings.negative.length}</div>
+              <p className="mt-0.5 text-muted-foreground">Продажи по техкарте не блокируются при нехватке сырья. Оприходуйте поставку или проведите инвентаризацию — остаток сам не исправится.</p>
+              <ul className="mt-1 space-y-0.5">
+                {data.warnings.negative.slice(0, 6).map((n) => <li key={`${n.itemId}${n.warehouse}`}>{n.name} · {n.warehouse}: <span className="num font-medium">{formatQtyHuman(n.qtyMilli, n.unit)}</span></li>)}
+                {data.warnings.negative.length > 6 && <li className="text-muted-foreground">и ещё {data.warnings.negative.length - 6}</li>}
+              </ul>
+            </div>
+          )}
+          {data.warnings && data.warnings.missingCards.length > 0 && (
+            <div className="mb-4 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm" role="alert">
+              Нет действующей техкарты у товаров с режимом «по техкарте при продаже»: {data.warnings.missingCards.slice(0, 5).map((p) => p.name).join(", ")}{data.warnings.missingCards.length > 5 ? ` и ещё ${data.warnings.missingCards.length - 5}` : ""}. Сырьё при их продаже не списывается.
+            </div>
+          )}
           {below.length > 0 && canPurchase && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm">
               <span>Ниже минимального остатка: {below.slice(0, 4).map((b) => b.name).join(", ")}{below.length > 4 ? ` и ещё ${below.length - 4}` : ""}.</span>
@@ -99,7 +115,7 @@ export function StockView({ data, warehouses, items, canEdit, canPurchase }: { d
                   <div className="min-w-0"><div className="truncate font-medium">{r.name}</div><div className="truncate text-xs text-muted-foreground">{ITEM_KIND_LABELS[r.kind]}{r.supplier ? ` · ${r.supplier.name}` : ""}</div></div>
                 ) },
                 { key: "qty", header: "Остаток", align: "right", sort: (r) => r.qty, cell: (r) => (
-                  <span className="num">{formatQty(r.qty, r.unit)}{r.belowMin && <Pill tone="warning" className="ml-1.5">мин. {formatQty(r.minQtyMilli)}</Pill>}</span>
+                  <span className="num">{formatQty(r.qty, r.unit)}{r.negative && <Pill tone="danger" className="ml-1.5">минус</Pill>}{r.belowMin && <Pill tone="warning" className="ml-1.5">мин. {formatQty(r.minQtyMilli)}</Pill>}</span>
                 ) },
                 { key: "cost", header: "Цена", align: "right", hideSm: true, sort: (r) => r.costKop, cell: (r) => <span className="num text-muted-foreground">{r.costKop === null ? "—" : `${formatRub(r.costKop)}/${r.unit}`}</span> },
                 { key: "value", header: "Сумма", align: "right", sort: (r) => r.value, cell: (r) => <span className="num">{r.value === null ? "—" : formatRub(r.value)}</span> },

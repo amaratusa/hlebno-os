@@ -6,6 +6,7 @@ import { serialize, toDb } from "../common";
 import type { ResourceDef } from "../resource";
 import { movementSchema, stockItemSchema, stocktakeCountSchema, stocktakeCreateSchema, warehouseSchema } from "@/lib/schemas-ops";
 import { addDays, parseDateOnly, todayMsk } from "@/lib/dates";
+import { movementSign } from "@/lib/calc/stock";
 import type { z } from "zod";
 
 export const warehouseDef: ResourceDef = {
@@ -47,7 +48,7 @@ export async function computeBalances(legalEntityIds: string[], warehouseId?: st
   };
   for (const g of out) {
     const q = g._sum.qtyMilli ?? 0;
-    const sign = g.type === "RECEIPT" || g.type === "PRODUCTION_IN" || g.type === "ADJUSTMENT" ? 1 : -1;
+    const sign = movementSign(g.type);
     add(g.warehouseId, g.itemId, sign * q);
   }
   for (const g of inTransfers) if (g.toWarehouseId) add(g.toWarehouseId, g.itemId, g._sum.qtyMilli ?? 0);
@@ -69,6 +70,16 @@ export async function stockOverview(ctx: AuthCtx) {
     cur.perWarehouse[b.warehouseId] = b.qtyMilli;
     byItem.set(b.itemId, cur);
   }
+  const whName = new Map(warehouses.map((w) => [w.id, w.name]));
+  // Предупреждения: отрицательные остатки (продажи по техкарте идут и при нулевом остатке) и изделия по техкарте без действующей техкарты.
+  const itemById = new Map(items.map((i) => [i.id, i]));
+  const negative = bal
+    .filter((b) => b.qtyMilli < 0 && itemById.has(b.itemId))
+    .map((b) => ({ itemId: b.itemId, name: itemById.get(b.itemId)!.name, unit: itemById.get(b.itemId)!.unit, warehouseId: b.warehouseId, warehouse: whName.get(b.warehouseId) ?? "", qtyMilli: b.qtyMilli }))
+    .sort((a, b) => a.qtyMilli - b.qtyMilli);
+  const techProducts = await db.product.findMany({ where: { writeOffMode: "TECH_CARD", isActive: true }, select: { id: true, name: true } });
+  const withCard = new Set((await db.recipe.findMany({ where: { status: "ACTIVE", productId: { in: techProducts.map((p) => p.id) } }, select: { productId: true } })).map((r) => r.productId));
+  const missingCards = techProducts.filter((p) => !withCard.has(p.id));
   const rows = items.map((i) => {
     const b = byItem.get(i.id) ?? { total: 0, perWarehouse: {} };
     const cost = i.costKop === null ? null : Number(i.costKop);
@@ -78,9 +89,10 @@ export async function stockOverview(ctx: AuthCtx) {
       perWarehouse: b.perWarehouse,
       valueKop: cost === null ? null : Math.round((b.total * cost) / 1000),
       belowMin: i.minQtyMilli !== null && b.total < i.minQtyMilli,
+      negative: Object.values(b.perWarehouse).some((q) => q < 0),
     };
   });
-  return { items: rows, warehouses: serialize(warehouses), expiring };
+  return { items: rows, warehouses: serialize(warehouses), expiring, warnings: { negative, missingCards } };
 }
 
 /** Партии с истекающим сроком годности (по приходам с указанной датой). */
@@ -107,6 +119,7 @@ export async function listMovements(ctx: AuthCtx, q: URLSearchParams) {
       item: { select: { id: true, name: true, unit: true } },
       warehouse: { select: { id: true, name: true } },
       toWarehouse: { select: { id: true, name: true } },
+      posReceipt: { select: { id: true, number: true, type: true, shift: { select: { number: true } } } },
     },
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     take: Math.min(Number(q.get("limit") ?? 500) || 500, 2000),

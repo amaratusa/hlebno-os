@@ -1,5 +1,5 @@
 import type { Field } from "@/components/kit/entity-form";
-import { PRODUCT_UNITS } from "@/lib/labels";
+import { options, PRODUCT_UNITS, WRITE_OFF_MODE_LABELS } from "@/lib/labels";
 import { POS_COLORS } from "@/lib/pos/colors";
 
 type Opt = { value: string; label: string };
@@ -15,6 +15,7 @@ export function productFields(o: { categories: Opt[]; suppliers: Opt[]; outlets:
     { name: "manualCostKop", label: "Себестоимость вручную", type: "money", hint: "Используется, если нет действующей техкарты (например, для покупного товара)" },
     { name: "weightGrams", label: "Вес / выход, г", type: "integer", suffix: "г" },
     { name: "shelfLifeHours", label: "Срок годности, ч", type: "integer", suffix: "ч" },
+    { name: "writeOffMode", label: "Списание при продаже", type: "select", options: options(WRITE_OFF_MODE_LABELS), required: true, wide: true, hint: "«Готовое изделие» — хлеб и выпечка, выпущенные заранее. «По техкарте» — кофе, напитки, собираемые позиции: при продаже списывается сырьё действующей техкарты." },
     { name: "isWeighted", label: "Весовой товар", type: "checkbox" },
     { name: "requiresMarking", label: "Требует маркировки", type: "checkbox" },
     { name: "supplierId", label: "Поставщик (для покупного товара)", type: "select", options: o.suppliers, allowEmpty: true, emptyLabel: "Собственное производство" },
@@ -31,4 +32,4 @@ export function productFields(o: { categories: Opt[]; suppliers: Opt[]; outlets:
   ];
 }
 
-export const productDefaults = { unit: "шт", isActive: true, showOnSite: false, isWeighted: false, requiresMarking: false, outletIds: [] };
+export const productDefaults = { writeOffMode: "FINISHED_STOCK", unit: "шт", isActive: true, showOnSite: false, isWeighted: false, requiresMarking: false, outletIds: [] };

@@ -729,6 +729,14 @@ model AppSetting {
 
 // ───────────────────────── Ассортимент ─────────────────────────
 
+/// Как списывается товар при продаже.
+enum WriteOffMode {
+  /// Готовое изделие со склада (хлеб, выпечка, выпущенные заранее).
+  FINISHED_STOCK
+  /// Сырьё по действующей техкарте в момент продажи (кофе, напитки, собираемые сэндвичи).
+  TECH_CARD
+}
+
 model ProductCategory {
   id        String    @id @default(cuid())
   name      String    @unique
@@ -764,6 +772,7 @@ model Product {
   /// Цвет плитки на кассе (ключ палитры) и порядок внутри группы.
   posColor        String?
   posSort         Int              @default(0)
+  writeOffMode    WriteOffMode     @default(FINISHED_STOCK)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -815,6 +824,8 @@ model StockItem {
   product       Product?  @relation(fields: [productId], references: [id])
   shelfLifeDays Int?
   storage       String?
+  /// Заготовка (полуфабрикат): при расходе по техкарте разворачивается в сырьё этой техкарты (familyId рецептуры).
+  semiRecipeFamilyId String?
   isArchived    Boolean   @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -836,6 +847,10 @@ enum MovementType {
   ADJUSTMENT
   PRODUCTION_IN
   PRODUCTION_OUT
+  /// Расход сырья по техкарте в момент продажи (касса, предзаказ при выдаче).
+  SALE_CONSUMPTION
+  /// Возврат сырья на склад при возврате покупателя по позиции, проданной по техкарте.
+  SALE_RETURN
 }
 
 model StockMovement {
@@ -862,6 +877,9 @@ model StockMovement {
   stocktakeId      String?
   posReceiptId     String?
   posReceipt       PosReceipt?     @relation(fields: [posReceiptId], references: [id])
+  /// Строка чека, ради которой списано сырьё (для возврата в той же пропорции).
+  posReceiptLineId String?
+  posReceiptLine   PosReceiptLine? @relation(fields: [posReceiptLineId], references: [id], onDelete: SetNull)
   writeOffActId    String?
   writeOffAct      WriteOffAct?    @relation(fields: [writeOffActId], references: [id])
   createdById      String?
@@ -869,6 +887,7 @@ model StockMovement {
 
   @@index([warehouseId, itemId])
   @@index([posReceiptId])
+  @@index([posReceiptLineId])
   @@index([writeOffActId])
   @@index([itemId, date])
 }
@@ -1814,6 +1833,7 @@ model PosReceiptLine {
   /// Для строки возврата — строка исходного чека.
   refundOfLineId String?
   sort           Int        @default(0)
+  movements      StockMovement[]
 }
 
 enum PosCashOpType {

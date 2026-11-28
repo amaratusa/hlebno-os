@@ -8,6 +8,8 @@ import {
   calcOrderTotals, deliveryFee, orderReceiptLines, prepayMethodFor, prepaymentReceiptLines, prepayRefundSplit, settlementPlan,
   type FiscalLineDraft, type OrderLineCalc,
 } from "@/lib/pos/preorder";
+import { lineCostKop } from "./pos";
+import { modesOf, planLines, postConsumption } from "./sale-consumption";
 import { approver, atolSettings, fiscalizeReceipt, getReceiptFull, listCashiers, nextReceiptNumber, openShiftFor, operatorOf, outletOf, outletWarehouse, receiptDto, RECEIPT_INCLUDE, type PosActor } from "./pos";
 import { orderPayInclude, orderView, payOf, recomputeOrderPay } from "./order-pay";
 import type { Prisma } from "@/generated/prisma/client";
@@ -289,6 +291,8 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
   const pm = new Map(products.map((p) => [p.id, p]));
   const now = new Date();
   const date = parseDateOnly(todayMsk(now));
+  // Сырьё по техкарте списывается здесь, при окончательном расчёте, по фактическому количеству — не при предоплате.
+  const plans = await planLines(db, rl.lines.map((l) => ({ productId: l.productId ?? null, qtyMilli: l.qtyMilli })), modesOf(products));
   // Способ оплаты для продаж: деньги по всему заказу — предоплата (за вычетом возвратов) плюс доплата.
   const cashAll = state.prepaidCashKop - (refundSplit?.cashKop ?? 0) + pay.cashKop;
   const cardAll = state.prepaidCardKop - (refundSplit?.cardKop ?? 0) + pay.cardKop;
@@ -305,10 +309,9 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
           legalEntityId: outlet.legalEntityId, outletId: outlet.id, receiptNo, soldAt: now, totalKop: BigInt(total), discountKop: BigInt(rl.discountKop),
           paymentMethod: method, isReturn: false, source: "POS", createdById: ctx.user.id,
           lines: {
-            create: rl.lines.map((l) => {
+            create: rl.lines.map((l, i) => {
               const p = l.productId ? pm.get(l.productId) : undefined;
-              const unitCost = p?.stockItem?.costKop != null ? Number(p.stockItem.costKop) : p?.manualCostKop != null ? Number(p.manualCostKop) : null;
-              return { productId: l.productId, name: l.name, category: p?.category?.name ?? null, qtyMilli: l.qtyMilli, amountKop: BigInt(l.amountKop), costKop: unitCost === null ? null : BigInt(Math.round((unitCost * l.qtyMilli) / 1000)) };
+              return { productId: l.productId, name: l.name, category: p?.category?.name ?? null, qtyMilli: l.qtyMilli, amountKop: BigInt(l.amountKop), costKop: p ? lineCostKop(p, plans[i], l.qtyMilli) : null };
             }),
           },
         },
@@ -327,12 +330,14 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
       if (wh) {
         const issue = new Map<string, number>();
         for (const l of rl.lines) {
-          const st = l.productId ? pm.get(l.productId)?.stockItem : null;
+          const pr = l.productId ? pm.get(l.productId) : undefined;
+          const st = pr && pr.writeOffMode !== "TECH_CARD" ? pr.stockItem : null;
           if (st && !st.isArchived) issue.set(st.id, (issue.get(st.id) ?? 0) + l.qtyMilli);
         }
         for (const [itemId, qtyMilli] of issue) {
           await tx.stockMovement.create({ data: { legalEntityId: outlet.legalEntityId, warehouseId: wh.id, itemId, type: "ISSUE", qtyMilli, date, reason: `Заказ №${order.number}, чек ${receiptNo}`, posReceiptId: rec.id, createdById: ctx.user.id } });
         }
+        await postConsumption(tx, { legalEntityId: outlet.legalEntityId, warehouseId: wh.id, date, receiptId: rec.id, receiptNo, userId: ctx.user.id, prefix: `Заказ №${order.number}`, names: rl.lines.map((l) => l.name), plans });
       }
       await tx.orderPayment.create({
         data: { orderId: order.id, kind: "SETTLEMENT", amountKop: BigInt(plan.dueKop), cashKop: BigInt(pay.cashKop), cardKop: BigInt(pay.cardKop), offsetKop: BigInt(plan.offsetKop), receiptId: rec.id, shiftId: shift.id, outletId: outlet.id, createdById: ctx.user.id },

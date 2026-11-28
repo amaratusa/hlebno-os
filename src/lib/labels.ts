@@ -159,7 +159,9 @@ export const ITEM_KIND_LABELS = { RAW: "Сырьё", PACKAGING: "Упаковк�
 export const MOVEMENT_TYPE_LABELS = {
   RECEIPT: "Приход", ISSUE: "Расход", TRANSFER: "Перемещение", WRITE_OFF: "Списание", ADJUSTMENT: "Корректировка",
   PRODUCTION_IN: "Выпуск продукции", PRODUCTION_OUT: "Расход на производство",
+  SALE_CONSUMPTION: "Списание по продаже", SALE_RETURN: "Возврат по продаже",
 } as const;
+export const WRITE_OFF_MODE_LABELS = { FINISHED_STOCK: "Готовое изделие со склада", TECH_CARD: "По техкарте при продаже" } as const;
 export const PURCHASE_STATUS_LABELS = { DRAFT: "Черновик", APPROVED: "Подтверждена", SENT: "Отправлена", RECEIVED: "Принята", CANCELLED: "Отменена" } as const;
 export const RECIPE_STATUS_LABELS = { DRAFT: "Черновик", ACTIVE: "Действующая", ARCHIVED: "Архив" } as const;
 export const INGREDIENT_ROLE_LABELS = { FLOUR: "Мука", WATER: "Вода / жидкость", STARTER: "Закваска", OTHER: "Прочее" } as const;
@@ -203,6 +205,12 @@ export const PRODUCT_UNITS = ["шт", "кг", "г", "л", "упак"] as const;
 export const STOCK_UNITS = ["кг", "л", "шт", "упак"] as const;
 
 /** Количество в тысячных долях → строка «2,5». */
+/** Количество для расхода сырья: малые доли кг и л — в граммах и миллилитрах (0,018 кг → «18 г»). */
+export function formatQtyHuman(milli: number, unit: string): string {
+  const abs = Math.abs(milli);
+  if (abs < 1000 && (unit === "кг" || unit === "л")) return `${milli.toLocaleString("ru-RU")} ${unit === "кг" ? "г" : "мл"}`;
+  return formatQty(milli, unit);
+}
 export function formatQty(milli: number | null | undefined, unit?: string): string {
   if (milli === null || milli === undefined) return "—";
   const s = (milli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 3 });
