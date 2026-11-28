@@ -145,7 +145,9 @@ export async function aiChat(messages: { role: "system" | "user"; content: strin
   if (!process.env.AI_API_KEY) throw new Error("AI-провайдер не настроен");
   const base = (process.env.AI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
   const model = opts?.model ?? coachModelName();
-  const body: Record<string, unknown> = { model, messages, temperature: 0.2 };
+  const body: Record<string, unknown> = { model, messages };
+  // gpt-6.2-sol принимает только temperature по умолчанию (1); 0.2 даёт 400.
+  if (!/gpt-6\.2/i.test(model)) body.temperature = 0.2;
   const maxTok = opts?.maxTokens ?? 1500;
   // GPT-6 (Luna, Sol) не принимают max_tokens — только max_completion_tokens.
   if (usesMaxCompletionTokens(model)) body.max_completion_tokens = maxTok;
