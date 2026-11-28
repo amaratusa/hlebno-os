@@ -97,5 +97,6 @@ export async function getProductCard(ctx: AuthCtx, id: string) {
     ? await db.recipe.findMany({ where: { productId: id }, select: { id: true, name: true, version: true, status: true }, orderBy: { version: "desc" } })
     : [];
   const stockItem = await db.stockItem.findUnique({ where: { productId: id }, select: { id: true, name: true, unit: true } });
-  return { product: row, recipes, stockItem };
+  const modifierGroups = (await db.productModifierGroup.findMany({ where: { productId: id }, include: { group: { select: { id: true, name: true, required: true, isActive: true, options: { where: { isActive: true }, select: { name: true } } } } } })).map((l) => ({ id: l.group.id, name: l.group.name, required: l.group.required, isActive: l.group.isActive, options: l.group.options.map((o) => o.name) }));
+  return { product: row, recipes, stockItem, modifierGroups };
 }

@@ -21,6 +21,7 @@ interface Data {
   product: ProductRow & { description: string | null; composition: string | null; allergens: string | null; nutrition: string | null; storage: string | null; shelfLifeHours: number | null; barcode: string | null; outletIds: string[]; supplier: { id: string; name: string } | null; requiresMarking: boolean; isWeighted: boolean; writeOffMode: keyof typeof WRITE_OFF_MODE_LABELS };
   recipes: { id: string; name: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS }[];
   stockItem: { id: string; name: string; unit: string } | null;
+  modifierGroups?: { id: string; name: string; required: boolean; isActive: boolean; options: string[] }[];
 }
 
 export function ProductCard({ data, attachments, options, canEdit, canRecipes, canWarehouse }: {
@@ -98,6 +99,14 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
             ) : (
               <EmptyState icon={<NotebookPen />} title="Нет техкарты" description="Без техкарты себестоимость берётся из ручной оценки." />
             )}
+          </Section>
+          <Section padded title="Модификаторы на кассе" description="Молоко, сиропы, добавки: при нажатии на товар касса предложит выбрать варианты">
+            {data.modifierGroups?.length ? (
+              <ul className="space-y-1 text-sm">
+                {data.modifierGroups.map((g) => <li key={g.id}><span className="font-medium">{g.name}</span>{g.required ? " (обязательно)" : ""}{!g.isActive ? " — отключена" : ""}: <span className="text-muted-foreground">{g.options.join(", ")}</span></li>)}
+              </ul>
+            ) : <p className="text-sm text-muted-foreground">Модификаторы не подключены.</p>}
+            <Link className="mt-2 inline-block text-sm text-olive hover:underline" href="/assortment/modifiers">Настроить модификаторы →</Link>
           </Section>
           <WriteOffSection productId={p.id} mode={p.writeOffMode} hasActiveRecipe={p.recipeId !== null} canEdit={canEdit} />
           {canWarehouse && (

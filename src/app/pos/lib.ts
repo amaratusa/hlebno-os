@@ -3,11 +3,14 @@
 import { api } from "@/lib/api-client";
 import { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg } from "@/lib/pos/display";
 import type { PosNav } from "@/lib/pos/terminal";
+import { lineNameWith, selectedOptions, unitPriceWith, type ModGroup, type ModOption } from "@/lib/pos/modifiers";
 import { AtolWebServerAdapter, DEFAULT_ATOL_SETTINGS, FiscalError, type AtolSettings, type FiscalResult, type FiscalTask } from "@/lib/pos/fiscal";
 
 export { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg };
 
-export interface PosProduct { id: string; name: string; sku: string | null; barcode: string | null; groupId: string | null; priceKop: number; unit: string; isWeighted: boolean; color: string | null; imageId: string | null }
+export interface PosModOption { id: string; name: string; priceDeltaKop: number; isDefault: boolean }
+export interface PosModGroup { id: string; name: string; required: boolean; min: number; max: number; options: PosModOption[] }
+export interface PosProduct { id: string; name: string; sku: string | null; barcode: string | null; groupId: string | null; priceKop: number; unit: string; isWeighted: boolean; color: string | null; imageId: string | null; modifierGroups?: PosModGroup[] }
 export interface PosGroup { id: string; name: string }
 export interface Cashier { id: string; name: string; role: string; canApprove: boolean }
 export interface ShiftTotals {
@@ -26,7 +29,7 @@ export interface Shift {
   openedBy: { name: string }; closedBy: { name: string } | null; zReport: (ShiftTotals & { countedCashKop: number | null; diffKop: number | null; consumption?: ConsumptionRow[] }) | null;
   cashOps: { id: string; type: "CASH_IN" | "CASH_OUT"; amountKop: number; reason: string | null; createdAt: string; fiscalStatus: string }[];
 }
-export interface ReceiptLine { id: string; productId: string | null; name: string; isWeighted: boolean; unit: string; qtyMilli: number; priceKop: number; discountKop: number; amountKop: number; refundedQtyMilli: number }
+export interface ReceiptLine { id: string; productId: string | null; modifiers?: { id: string; name: string; groupName: string; priceDeltaKop: number }[]; name: string; isWeighted: boolean; unit: string; qtyMilli: number; priceKop: number; discountKop: number; amountKop: number; refundedQtyMilli: number }
 export interface Receipt {
   id: string; clientId: string; number: number; shiftId: string; shiftNumber?: number; type: "SALE" | "REFUND"; payKind?: "SALE" | "PREPAYMENT" | "SETTLEMENT" | "PREPAY_REFUND"; orderNumber?: number | null; prepaidOffsetKop?: number; prepayMethod?: string | null; status: "PENDING" | "FISCALIZED" | "FAILED" | "CANCELLED";
   soldAt: string; subtotalKop: number; discountKop: number; totalKop: number; cashKop: number; cardKop: number; tenderedKop: number; changeKop: number;
@@ -53,7 +56,18 @@ export interface Boot {
 /** Чек кассы на время смены кассира на кассе точки (sessionStorage): следующий кассир продолжит. */
 export const TERMINAL_CART_KEY = "hos_pos_terminal_cart";
 
-export interface CartLine { key: string; product: PosProduct; qtyMilli: number }
+/** Строка чека: выбранные модификаторы (modIds) делают строку отдельной от такого же товара без них или с другими. */
+export interface CartLine { key: string; product: PosProduct; qtyMilli: number; modIds?: string[] }
+
+/** Группы модификаторов товара в формате общего расчёта (цена, название, проверка). */
+export function modGroupsOf(p: PosProduct): ModGroup[] {
+  return (p.modifierGroups ?? []).map((g) => ({ id: g.id, name: g.name, required: g.min > 0, minSelect: g.min, maxSelect: g.max, options: g.options.map((o) => ({ id: o.id, name: o.name, priceDeltaKop: o.priceDeltaKop, isDefault: o.isDefault })) }));
+}
+export const lineOptions = (l: CartLine): ModOption[] => selectedOptions(modGroupsOf(l.product), l.modIds ?? []);
+/** Цена единицы с надбавками модификаторов. */
+export const lineUnitPrice = (l: CartLine) => unitPriceWith(l.product.priceKop, lineOptions(l));
+/** Название строки в чеке: товар и выбранные добавки. */
+export const lineTitle = (l: CartLine) => lineNameWith(l.product.name, lineOptions(l));
 
 export const BOOT_CACHE = "hos_pos_boot";
 export const OUTLET_KEY = "hos_pos_outlet";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Lock, Scale, Trash2, UserRound } from "lucide-react";
+import { Loader2, Lock, Scale, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -66,7 +66,7 @@ export function WeightDialog({ product, scale, onClose, onConfirm, initialGrams 
 }
 
 /** Количество в строке чека. */
-export function QtyDialog({ line, onClose, onSave, onRemove, onWeight }: { line: CartLine | null; onClose: () => void; onSave: (qtyMilli: number) => void; onRemove: () => void; onWeight: () => void }) {
+export function QtyDialog({ line, onClose, onSave, onRemove, onWeight, onMods }: { line: CartLine | null; onClose: () => void; onSave: (qtyMilli: number) => void; onRemove: () => void; onWeight: () => void; onMods?: () => void }) {
   const [v, setV] = useState("");
   if (!line) return null;
   const weighted = line.product.isWeighted;
@@ -85,6 +85,7 @@ export function QtyDialog({ line, onClose, onSave, onRemove, onWeight }: { line:
             <Numpad value={v} onChange={setV} maxLength={3} />
           </>
         )}
+        {onMods && <BigButton variant="outline" onClick={onMods}><SlidersHorizontal /> Изменить модификаторы</BigButton>}
         <DialogFooter className="grid grid-cols-2 gap-2 sm:grid-cols-2">
           <BigButton variant="destructive" onClick={onRemove}><Trash2 /> Удалить</BigButton>
           {!weighted && <BigButton disabled={!Number(v)} onClick={() => onSave(Number(v) * 1000)}>Сохранить</BigButton>}

@@ -31,6 +31,8 @@ export const posLineSchema = z.object({
   qtyMilli: z.number().int().min(1).max(1_000_000),
   /** Цена, которую видел кассир: сервер сверяет с карточкой товара. */
   priceKop: kop,
+  /** Выбранные модификаторы (молоко, сироп…). Цена выше — с надбавками, сервер пересчитывает и сверяет. */
+  modifierIds: z.array(id).max(30).default([]),
 });
 
 export const posSaleSchema = z.object({

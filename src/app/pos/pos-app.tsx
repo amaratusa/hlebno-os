@@ -16,15 +16,17 @@ import { Pill } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
 import { formatRub } from "@/lib/money";
 import { parseWeightBarcode, priceCart } from "@/lib/pos/calc";
+import { modifiersLabel, selectionKey } from "@/lib/pos/modifiers";
 import { EmulatorCardTerminal, EmulatorScale, ManualCardTerminal, SerialScaleStub } from "@/lib/pos/devices";
 import { newId, receiptQrString, type FiscalResult } from "@/lib/pos/fiscal";
 import { OfflineQueue } from "@/lib/pos/offline-queue";
 import { posColor } from "@/lib/pos/colors";
 import { cn } from "@/lib/utils";
 import {
-  BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, TERMINAL_CART_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
+  BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, lineOptions, lineTitle, lineUnitPrice, TERMINAL_CART_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
   type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
 } from "./lib";
+import { ModifierSheet } from "./parts/modifiers";
 import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
 import { DisplayPairDialog, type DisplaySession } from "./parts/display-pair";
 import { PaymentDialog, type PayInput } from "./parts/payment";
@@ -51,6 +53,8 @@ export function PosApp() {
   const [search, setSearch] = useState("");
   const [weightFor, setWeightFor] = useState<{ product: PosProduct; key?: string; grams?: number } | null>(null);
   const [qtyKey, setQtyKey] = useState<string | null>(null);
+  /** Выбор модификаторов: новая строка (без key) или правка строки чека (key). */
+  const [modFor, setModFor] = useState<{ product: PosProduct; qtyMilli: number; key?: string; initial?: string[] } | null>(null);
   const [discountOpen, setDiscountOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -208,7 +212,7 @@ export function PosApp() {
   }, [boot]);
 
   // ── Корзина ──
-  const priced = useMemo(() => priceCart(cart.map((l) => ({ productId: l.product.id, name: l.product.name, priceKop: l.product.priceKop, qtyMilli: l.qtyMilli, isWeighted: l.product.isWeighted, unit: l.product.unit })), { percentBp: discount.bp, kop: discount.kop }), [cart, discount]);
+  const priced = useMemo(() => priceCart(cart.map((l) => ({ productId: l.product.id, name: lineTitle(l), priceKop: lineUnitPrice(l), qtyMilli: l.qtyMilli, isWeighted: l.product.isWeighted, unit: l.product.unit })), { percentBp: discount.bp, kop: discount.kop }), [cart, discount]);
   const count = cart.reduce((a, l) => a + (l.product.isWeighted ? 1 : l.qtyMilli / 1000), 0);
 
   useEffect(() => { channel.current = displayChannel(); return () => channel.current?.close(); }, []);
@@ -254,16 +258,36 @@ export function PosApp() {
     else post({ type: "cart", lines, subtotalKop: priced.subtotalKop, discountKop: priced.discountKop, totalKop: priced.totalKop });
   }, [cart, priced, post, outletName, result, payOpen]);
 
-  const addProduct = useCallback((p: PosProduct, qtyMilli?: number) => {
-    if (p.isWeighted && !qtyMilli) { setWeightFor({ product: p }); return; }
+  /** Добавить строку: тот же товар с тем же набором модификаторов складывается, другой набор — отдельная строка. */
+  const addLine = useCallback((p: PosProduct, qtyMilli: number, modIds: string[] = []) => {
     setCart((c) => {
       if (!p.isWeighted) {
-        const i = c.findIndex((l) => l.product.id === p.id);
-        if (i >= 0) return c.map((l, j) => (j === i ? { ...l, qtyMilli: l.qtyMilli + (qtyMilli ?? 1000) } : l));
+        const k = selectionKey(modIds);
+        const i = c.findIndex((l) => l.product.id === p.id && selectionKey(l.modIds ?? []) === k);
+        if (i >= 0) return c.map((l, j) => (j === i ? { ...l, qtyMilli: l.qtyMilli + qtyMilli } : l));
       }
-      return [...c, { key: newId(), product: p, qtyMilli: qtyMilli ?? 1000 }];
+      return [...c, { key: newId(), product: p, qtyMilli, ...(modIds.length ? { modIds } : {}) }];
     });
     setResult(null);
+  }, []);
+
+  const addProduct = useCallback((p: PosProduct, qtyMilli?: number) => {
+    if (p.isWeighted && !qtyMilli) { setWeightFor({ product: p }); return; }
+    // У товара есть модификаторы (молоко, сироп…): сначала выбор, значения по умолчанию уже отмечены.
+    if (p.modifierGroups?.length) { setModFor({ product: p, qtyMilli: qtyMilli ?? 1000 }); return; }
+    addLine(p, qtyMilli ?? 1000);
+  }, [addLine]);
+
+  /** Изменить модификаторы строки чека; если такая строка уже есть, количества складываются. */
+  const applyMods = useCallback((key: string, modIds: string[]) => {
+    setCart((c) => {
+      const cur = c.find((l) => l.key === key);
+      if (!cur) return c;
+      const k = selectionKey(modIds);
+      const twin = cur.product.isWeighted ? undefined : c.find((l) => l.key !== key && l.product.id === cur.product.id && selectionKey(l.modIds ?? []) === k);
+      if (twin) return c.filter((l) => l.key !== key).map((l) => (l.key === twin.key ? { ...l, qtyMilli: l.qtyMilli + cur.qtyMilli } : l));
+      return c.map((l) => (l.key === key ? { ...l, modIds: modIds.length ? modIds : undefined } : l));
+    });
   }, []);
 
   const handleScan = useCallback((code: string) => {
@@ -336,7 +360,7 @@ export function PosApp() {
     if (!boot || !outletId || !settings) return;
     const clientId = newId();
     const payload = {
-      clientId, outletId, lines: cart.map((l) => ({ productId: l.product.id, qtyMilli: l.qtyMilli, priceKop: l.product.priceKop })),
+      clientId, outletId, lines: cart.map((l) => ({ productId: l.product.id, qtyMilli: l.qtyMilli, priceKop: lineUnitPrice(l), modifierIds: l.modIds ?? [] })),
       discountBp: discount.kop ? 0 : discount.bp, discountKop: discount.kop, cardKop: p.cardKop, tenderedKop: p.tenderedKop, cardRrn: p.cardRrn, cardAuthCode: p.cardAuthCode,
       customerContact: p.customerContact, electronicOnly: p.electronicOnly,
     };
@@ -586,7 +610,8 @@ export function PosApp() {
           return (
             <div key={c.key} className="flex items-center gap-2 border-b px-3 py-2.5">
               <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setQtyKey(c.key)}>
-                <div className="truncate text-sm font-medium">{l.name}</div>
+                <div className="truncate text-sm font-medium">{c.product.name}</div>
+                {c.modIds?.length ? <div className="line-clamp-2 text-xs text-olive" data-testid="cart-mods">{modifiersLabel(lineOptions(c))}</div> : null}
                 <div className="text-xs text-muted-foreground">{formatRub(l.priceKop)}{c.product.isWeighted ? " / кг" : ""}{l.discountKop ? ` · скидка ${formatRub(l.discountKop)}` : ""}</div>
               </button>
               {c.product.isWeighted ? (
@@ -793,7 +818,12 @@ export function PosApp() {
           setWeightFor(null);
         }} />
       )}
-      <QtyDialog key={qtyKey ?? "none"} line={qtyLine} onClose={() => setQtyKey(null)} onSave={(qm) => { setCart((c) => c.map((l) => (l.key === qtyKey ? { ...l, qtyMilli: qm } : l))); setQtyKey(null); }} onRemove={() => { setCart((c) => c.filter((l) => l.key !== qtyKey)); setQtyKey(null); }} onWeight={() => { if (qtyLine) setWeightFor({ product: qtyLine.product, key: qtyLine.key, grams: qtyLine.qtyMilli }); setQtyKey(null); }} />
+      <ModifierSheet
+        product={modFor?.product ?? null} initial={modFor?.initial} confirmLabel={modFor?.key ? "Сохранить" : "Добавить в чек"}
+        onClose={() => setModFor(null)}
+        onConfirm={(ids) => { if (modFor?.key) applyMods(modFor.key, ids); else if (modFor) addLine(modFor.product, modFor.qtyMilli, ids); setModFor(null); }}
+      />
+      <QtyDialog key={qtyKey ?? "none"} line={qtyLine} onMods={qtyLine?.product.modifierGroups?.length ? () => { if (qtyLine) setModFor({ product: qtyLine.product, qtyMilli: qtyLine.qtyMilli, key: qtyLine.key, initial: qtyLine.modIds ?? [] }); setQtyKey(null); } : undefined} onClose={() => setQtyKey(null)} onSave={(qm) => { setCart((c) => c.map((l) => (l.key === qtyKey ? { ...l, qtyMilli: qm } : l))); setQtyKey(null); }} onRemove={() => { setCart((c) => c.filter((l) => l.key !== qtyKey)); setQtyKey(null); }} onWeight={() => { if (qtyLine) setWeightFor({ product: qtyLine.product, key: qtyLine.key, grams: qtyLine.qtyMilli }); setQtyKey(null); }} />
       <DiscountDialog open={discountOpen} subtotalKop={priced.subtotalKop} maxPercent={boot.settings.maxDiscountPercent} onClose={() => setDiscountOpen(false)} onApply={(d) => { setDiscount(d); setDiscountOpen(false); }} />
       <DisplayPairDialog
         open={displayOpen}
@@ -888,6 +918,7 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
         <span className="flex items-end justify-between gap-1">
           <span className="num text-base font-semibold">{formatRub(p.priceKop)}</span>
           {p.isWeighted && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">за кг</span>}
+          {!!p.modifierGroups?.length && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">+ добавки</span>}
         </span>
       </span>
       {inCart > 0 && <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">{inCart}</span>}

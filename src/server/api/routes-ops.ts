@@ -10,6 +10,7 @@ import * as rec from "../services/ops/recipes";
 import * as prod from "../services/ops/production";
 import * as cat from "../services/ops/catalog";
 import * as sales from "../services/ops/sales";
+import * as modifiers from "../services/modifiers";
 import * as com from "../services/ops/commerce";
 import * as ppl from "../services/ops/people";
 import * as plan from "../services/ops/plan";
@@ -60,6 +61,10 @@ export const opsRoutes: RouteDef[] = [
   // ── Ассортимент ──
   r({ method: "GET", path: "/products", tag: "Assortment", summary: "Товары с себестоимостью и маржой", handler: ({ ctx }) => cat.listProducts(ctx) }),
   ...crud(cat.productDef, "Assortment").filter((x) => !(x.method === "GET" && x.path === "/products")),
+  r({ method: "GET", path: "/modifier-groups", tag: "Assortment", summary: "Группы модификаторов с вариантами", handler: ({ ctx }) => modifiers.listModifierGroups(ctx) }),
+  r({ method: "POST", path: "/modifier-groups", tag: "Assortment", summary: "Группа модификаторов: создать", created: true, body: O.modifierGroupSchema, handler: ({ ctx, body }) => modifiers.saveModifierGroup(ctx, null, body) }),
+  r({ method: "PATCH", path: "/modifier-groups/:id", tag: "Assortment", summary: "Группа модификаторов: изменить", body: O.modifierGroupSchema, handler: ({ ctx, params, body }) => modifiers.saveModifierGroup(ctx, params.id, body) }),
+  r({ method: "DELETE", path: "/modifier-groups/:id", tag: "Assortment", summary: "Группа модификаторов: удалить", handler: ({ ctx, params }) => modifiers.deleteModifierGroup(ctx, params.id) }),
   r({ method: "POST", path: "/products/:id/stock-item", tag: "Assortment", summary: "Создать складскую позицию готовой продукции", handler: ({ ctx, params }) => cat.linkProductStock(ctx, params.id) }),
   ...crud(cat.productCategoryDef, "Assortment"),
   r({ method: "POST", path: "/import/:kind", tag: "Assortment", summary: "Импорт товаров или номенклатуры (multipart: file, commit)", multipart: true, handler: async ({ ctx, req, params }) => {
@@ -131,6 +136,7 @@ export const opsRoutes: RouteDef[] = [
   // ── Продажи ──
   r({ method: "GET", path: "/sales", tag: "Sales", summary: "Чеки за период", handler: ({ ctx, query }) => sales.listSales(ctx, period.parse(Object.fromEntries(query))) }),
   r({ method: "GET", path: "/sales/analytics", tag: "Sales", summary: "Аналитика продаж", handler: ({ ctx, query }) => sales.salesAnalytics(ctx, period.parse(Object.fromEntries(query))) }),
+  r({ method: "GET", path: "/sales/modifiers", tag: "Sales", summary: "Продажи по модификаторам", handler: ({ ctx, query }) => modifiers.modifierSales(ctx, period.parse(Object.fromEntries(query))) }),
   r({ method: "POST", path: "/sales", tag: "Sales", summary: "Внести продажу вручную", created: true, body: O.saleSchema, handler: ({ ctx, body }) => sales.createSale(ctx, body) }),
   r({ method: "DELETE", path: "/sales/:id", tag: "Sales", summary: "Удалить продажу", handler: ({ ctx, params }) => sales.deleteSale(ctx, params.id) }),
   r({ method: "POST", path: "/sales/import", tag: "Sales", summary: "Импорт отчёта кассы (multipart: file, outletId, commit)", multipart: true, handler: async ({ ctx, req }) => sales.importSales(ctx, await req.formData()) }),

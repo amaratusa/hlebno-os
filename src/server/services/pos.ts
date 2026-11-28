@@ -24,6 +24,8 @@ import type { Prisma, PosPayKind } from "@/generated/prisma/client";
 import { DELIVERY_LINE_NAME } from "@/lib/pos/preorder";
 import { recomputeOrderPay } from "./order-pay";
 import { recapAfterClose, type ShiftRecap } from "./earnings";
+import { loadOptionsById, loadProductModifiers, groupsForPos } from "./modifiers";
+import { effectsOf, lineNameWith, selectedOptions, unitPriceWith, validateSelection, type ModOption } from "@/lib/pos/modifiers";
 import { modesOf, planLines, planRefund, postConsumption, postRefundConsumption, shiftConsumption, type LinePlan } from "./sale-consumption";
 
 export const POS_CASHIER_COOKIE = "hos_pos_cashier";
@@ -236,6 +238,7 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
   ]);
   const img = new Map<string, string>();
   for (const a of images) if (!img.has(a.entityId)) img.set(a.entityId, a.id);
+  const mods = await loadProductModifiers(db, products.map((p) => p.id));
   const groups = new Map<string, { id: string; name: string; sortOrder: number }>();
   for (const p of products) if (p.category) groups.set(p.category.id, { id: p.category.id, name: p.category.name, sortOrder: p.category.sortOrder });
   return {
@@ -243,6 +246,7 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
     products: products.map((p) => ({
       id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
       isWeighted: p.isWeighted || p.unit === "кг", color: p.posColor, imageId: img.get(p.id) ?? null,
+      modifierGroups: groupsForPos(mods, p.id),
     })),
     loadedAt: new Date().toISOString(),
   };
@@ -389,8 +393,8 @@ export async function openShiftFor(outletId: string) {
 
 // ───────────────────────── Чеки ─────────────────────────
 
-type ReceiptFull = Prisma.PosReceiptGetPayload<{ include: { lines: true; order: { select: { number: true } }; cashier: { select: { name: true } }; approvedBy: { select: { name: true } }; refunds: { select: { id: true; status: true; totalKop: true; cardKop: true; lines: true } } } }>;
-export const RECEIPT_INCLUDE = { lines: { orderBy: { sort: "asc" } }, order: { select: { number: true } }, cashier: { select: { name: true } }, approvedBy: { select: { name: true } }, refunds: { select: { id: true, status: true, totalKop: true, cardKop: true, lines: true } } } as const;
+type ReceiptFull = Prisma.PosReceiptGetPayload<{ include: { lines: { include: { modifiers: true } }; order: { select: { number: true } }; cashier: { select: { name: true } }; approvedBy: { select: { name: true } }; refunds: { select: { id: true; status: true; totalKop: true; cardKop: true; lines: true } } } }>;
+export const RECEIPT_INCLUDE = { lines: { orderBy: { sort: "asc" }, include: { modifiers: { orderBy: { sort: "asc" } } } }, order: { select: { number: true } }, cashier: { select: { name: true } }, approvedBy: { select: { name: true } }, refunds: { select: { id: true, status: true, totalKop: true, cardKop: true, lines: true } } } as const;
 
 function refundedQty(r: ReceiptFull) {
   const m = new Map<string, { qty: number; amount: number }>();
@@ -499,6 +503,9 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
   const ids = [...new Set(input.lines.map((l) => l.productId))];
   const products = await db.product.findMany({ where: { id: { in: ids } }, include: { category: true, stockItem: true } });
   const pm = new Map(products.map((p) => [p.id, p]));
+  const modMap = await loadProductModifiers(db, ids);
+  // Чек, уже пробитый на ККТ в офлайне, принимается как есть: варианты берём по идентификаторам, правила не проверяем.
+  const offlineOpts = input.fiscal ? await loadOptionsById(db, [...new Set(input.lines.flatMap((l) => l.modifierIds))]) : [];
   const cartLines = input.lines.map((l) => {
     const p = pm.get(l.productId);
     if (!p || !p.isActive) throw badRequest("Товар снят с продажи — обновите каталог кассы");
@@ -506,9 +513,20 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
     const weighted = p.isWeighted || p.unit === "кг";
     if (!weighted && l.qtyMilli % 1000 !== 0) throw badRequest(`«${p.name}» продаётся поштучно`);
     const price = p.priceKop === null ? null : Number(p.priceKop);
-    // Чек, уже пробитый на ККТ в офлайне, записывается по ценам кассы, иначе сверяем с карточкой.
-    if (!input.fiscal && price !== l.priceKop) throw conflict(`Цена «${p.name}» изменилась — обновите каталог кассы`);
-    return { productId: p.id, name: p.name, priceKop: l.priceKop, qtyMilli: l.qtyMilli, isWeighted: weighted, unit: weighted ? "кг" : p.unit, p };
+    let opts: (ModOption & { groupId: string; groupName: string })[];
+    if (input.fiscal) {
+      opts = l.modifierIds.map((id) => offlineOpts.find((o) => o.id === id)).filter((o): o is (typeof offlineOpts)[number] => !!o);
+      if (opts.length !== l.modifierIds.length) throw badRequest(`«${p.name}»: модификатор не найден`);
+    } else {
+      const groups = modMap.get(p.id) ?? [];
+      const err = validateSelection(groups, l.modifierIds);
+      if (err) throw badRequest(`«${p.name}»: ${err}`);
+      opts = selectedOptions(groups, l.modifierIds);
+    }
+    // Чек, уже пробитый на ККТ в офлайне, записывается по ценам кассы, иначе сверяем с карточкой (с надбавками модификаторов).
+    if (!input.fiscal && (price === null || unitPriceWith(price, opts) !== l.priceKop)) throw conflict(`Цена «${p.name}» изменилась — обновите каталог кассы`);
+    // В чеке модификаторы — часть позиции: название с добавками, цена с надбавками (одна фискальная строка).
+    return { productId: p.id, name: lineNameWith(p.name, opts), priceKop: l.priceKop, qtyMilli: l.qtyMilli, isWeighted: weighted, unit: weighted ? "кг" : p.unit, p, opts };
   });
   const t = priceCart(cartLines, { percentBp: input.discountBp, kop: input.discountKop });
   if (t.totalKop <= 0) throw badRequest("Сумма чека должна быть больше нуля");
@@ -530,7 +548,7 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
   const wh = await outletWarehouse(o.id);
   const date = parseDateOnly(todayMsk(soldAt));
   // Списание сырья по техкарте считаем заранее: себестоимость нужна самой продаже.
-  const plans = await planLines(db, t.lines.map((l) => ({ productId: l.productId, qtyMilli: l.qtyMilli })), modesOf(products));
+  const plans = await planLines(db, t.lines.map((l, i) => ({ productId: l.productId, qtyMilli: l.qtyMilli, modifiers: effectsOf(cartLines[i].opts) })), modesOf(products));
 
   const create = () => db.$transaction(async (tx) => {
     const number = await nextReceiptNumber(tx, shift.id);
@@ -542,7 +560,7 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
         lines: {
           create: t.lines.map((l, i) => {
             const p = cartLines[i].p;
-            return { productId: l.productId, name: l.name, category: p.category?.name ?? null, qtyMilli: l.qtyMilli, amountKop: BigInt(l.amountKop), costKop: lineCostKop(p, plans[i], l.qtyMilli) };
+            return { productId: l.productId, name: p.name, category: p.category?.name ?? null, qtyMilli: l.qtyMilli, amountKop: BigInt(l.amountKop), costKop: lineCostKop(p, plans[i], l.qtyMilli) };
           }),
         },
       },
@@ -555,7 +573,7 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
         cardRrn: input.cardRrn ?? null, cardAuthCode: input.cardAuthCode ?? null, customerContact: contact, electronicOnly: input.electronicOnly && !!contact,
         offline: input.offline, fiscalMode: s.mode, fiscalTaskId: input.fiscalTaskId ?? null,
         ...(input.fiscal ? fiscalData(input.fiscal) : {}),
-        lines: { create: t.lines.map((l, i) => ({ productId: l.productId, name: l.name, isWeighted: !!l.isWeighted, unit: l.unit ?? "шт", qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), discountKop: BigInt(l.discountKop), amountKop: BigInt(l.amountKop), sort: i })) },
+        lines: { create: t.lines.map((l, i) => ({ productId: l.productId, name: l.name, isWeighted: !!l.isWeighted, unit: l.unit ?? "шт", qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), discountKop: BigInt(l.discountKop), amountKop: BigInt(l.amountKop), sort: i, modifiers: { create: cartLines[i].opts.map((o, j) => ({ optionId: o.id, groupName: o.groupName, name: o.name, priceDeltaKop: BigInt(o.priceDeltaKop), sort: j })) } })) },
       },
     });
     // Списание готовой продукции со склада точки (остаток может уйти в минус — продажу не блокируем).
@@ -735,7 +753,7 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
         cashierId: ctx.user.id, approvedById, refundOfId: orig.id, saleId: sale.id, soldAt: now, subtotalKop: BigInt(totalKop), totalKop: BigInt(totalKop),
         cashKop: BigInt(split.cashKop), cardKop: BigInt(split.cardKop), tenderedKop: BigInt(split.cashKop), customerContact: orig.customerContact, fiscalMode: s.mode,
         cancelReason: input.reason ?? null,
-        lines: { create: lines.map((x) => ({ productId: x.l.productId, name: x.l.name, isWeighted: x.l.isWeighted, unit: x.l.unit, qtyMilli: x.qtyMilli, priceKop: x.l.priceKop, amountKop: BigInt(x.amountKop), refundOfLineId: x.l.id, sort: x.sort })) },
+        lines: { create: lines.map((x) => ({ productId: x.l.productId, name: x.l.name, isWeighted: x.l.isWeighted, unit: x.l.unit, qtyMilli: x.qtyMilli, priceKop: x.l.priceKop, amountKop: BigInt(x.amountKop), refundOfLineId: x.l.id, sort: x.sort, modifiers: { create: x.l.modifiers.map((m) => ({ optionId: m.optionId, groupName: m.groupName, name: m.name, priceDeltaKop: m.priceDeltaKop, sort: m.sort })) } })) },
       },
     });
     await postRefundConsumption(tx, { legalEntityId: orig.legalEntityId, date: parseDateOnly(todayMsk(now)), receiptId: rec.id, receiptNo, userId: ctx.user.id, plans: rplans, names: lines.map((x) => x.l.name) });

@@ -37,7 +37,35 @@ function PrepaymentsBlock({ p }: { p: NonNullable<Data["prepayments"]> }) {
   );
 }
 
-export function AnalyticsView({ data, period, outletScoped }: { data: Data; period: { from: string; to: string }; outletScoped: boolean }) {
+interface ModifiersData { items: { optionId: string | null; groupName: string; name: string; qty: number; revenueKop: number }[]; totalQty: number; revenueKop: number }
+
+/** Продажи по модификаторам кассы: сколько раз выбрано и сколько выручки дали надбавки. */
+function ModifiersBlock({ m }: { m: ModifiersData }) {
+  if (!m.items.length) return null;
+  return (
+    <Section padded title="Модификаторы" description="Молоко, сиропы, добавки по чекам кассы за вычетом возвратов. Выручка от надбавок — до скидок на чек.">
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Metric label="Выбрано добавок" value={m.totalQty.toLocaleString("ru-RU")} />
+        <Metric label="Выручка от надбавок" value={formatRub(m.revenueKop)} tone="olive" />
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="py-1.5 pr-3 font-medium">Группа</th><th className="py-1.5 pr-3 font-medium">Вариант</th><th className="py-1.5 pr-3 text-right font-medium">Раз выбрано</th><th className="py-1.5 text-right font-medium">Выручка от надбавок</th></tr></thead>
+          <tbody>
+            {m.items.map((r) => (
+              <tr key={r.optionId ?? `${r.groupName}|${r.name}`} className="border-b last:border-0">
+                <td className="py-1.5 pr-3 text-muted-foreground">{r.groupName}</td><td className="py-1.5 pr-3">{r.name}</td>
+                <td className="num py-1.5 pr-3 text-right">{r.qty.toLocaleString("ru-RU")}</td><td className="num py-1.5 text-right">{formatRub(r.revenueKop)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}
+
+export function AnalyticsView({ data, period, outletScoped, modifiers }: { data: Data; period: { from: string; to: string }; outletScoped: boolean; modifiers?: ModifiersData }) {
   return (
     <>
       <PageHeader
@@ -64,6 +92,7 @@ export function AnalyticsView({ data, period, outletScoped }: { data: Data; peri
               hint={data.grossProfitKop === null ? "нет себестоимости части позиций" : data.netKop ? `маржа ${formatBp(Math.round((data.grossProfitKop * 10000) / data.netKop))}` : undefined} />
           </div>
           {data.prepayments && <PrepaymentsBlock p={data.prepayments} />}
+          {modifiers && <ModifiersBlock m={modifiers} />}
           <Section padded title="Выручка по дням">
             <BarsChart data={data.byDay.map((d) => ({ label: formatDate(d.date).slice(0, 5), v: d.kop }))} bars={[{ key: "v", name: "Выручка", color: C1 }]} height={220} />
           </Section>

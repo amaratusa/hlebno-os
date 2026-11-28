@@ -776,6 +776,7 @@ model Product {
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
+  modifierGroups ProductModifierGroup[]
   recipes    Recipe[]
   stockItem  StockItem?
   saleLines  SaleLine[]
@@ -1818,6 +1819,70 @@ model PosReceipt {
   @@index([orderId])
 }
 
+/// Группа модификаторов товара (молоко, сироп, дополнительно): правила выбора на кассе.
+model ModifierGroup {
+  id        String   @id @default(cuid())
+  name      String
+  /// Обязательная группа: на кассе нужно выбрать не меньше minSelect (не меньше 1) вариантов.
+  required  Boolean  @default(false)
+  minSelect Int      @default(0)
+  maxSelect Int      @default(1)
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  options  ModifierOption[]
+  products ProductModifierGroup[]
+}
+
+/// Вариант модификатора: надбавка к цене (может быть 0) и влияние на расход сырья (ConsumptionModifier).
+model ModifierOption {
+  id            String        @id @default(cuid())
+  groupId       String
+  group         ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name          String
+  priceDeltaKop BigInt        @default(0)
+  isDefault     Boolean       @default(false)
+  sortOrder     Int           @default(0)
+  isActive      Boolean       @default(true)
+  /// Влияние на состав: { add: [{itemId, qtyMilli}], replace: [{fromItemId, toItemId, factorBp?}], remove: [itemId], scaleBp? }.
+  effect        Json?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  receiptLines PosReceiptLineModifier[]
+
+  @@index([groupId])
+}
+
+model ProductModifierGroup {
+  productId String
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  groupId   String
+  group     ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sortOrder Int           @default(0)
+
+  @@id([productId, groupId])
+  @@index([groupId])
+}
+
+/// Выбранные на кассе модификаторы строки чека (снимок названия и надбавки на момент продажи).
+model PosReceiptLineModifier {
+  id            String          @id @default(cuid())
+  lineId        String
+  line          PosReceiptLine  @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  optionId      String?
+  option        ModifierOption? @relation(fields: [optionId], references: [id], onDelete: SetNull)
+  groupName     String
+  name          String
+  priceDeltaKop BigInt          @default(0)
+  sort          Int             @default(0)
+
+  @@index([lineId])
+  @@index([optionId])
+}
+
 model PosReceiptLine {
   id             String     @id @default(cuid())
   receiptId      String
@@ -1834,6 +1899,7 @@ model PosReceiptLine {
   refundOfLineId String?
   sort           Int        @default(0)
   movements      StockMovement[]
+  modifiers      PosReceiptLineModifier[]
 }
 
 enum PosCashOpType {

@@ -336,6 +336,35 @@ export const forgotSchema = z.object({ email: z.string().trim().toLowerCase().em
 export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), newPassword: z.string().min(10, "Не короче 10 символов").max(128) });
 export const backupCodeLoginSchema = z.object({ code: z.string().trim().regex(/^[a-z0-9]{4}-?[a-z0-9]{4}$/i, "Резервный код: 8 символов") });
 
+// ── Модификаторы товаров (кофе: молоко, сироп, доп. шот) ──
+const itemId = z.string().min(1).max(40);
+/** Влияние варианта на расход сырья: сырьё в тысячных долях единицы учёта (18 г кофе при «кг» = 18). */
+export const modifierEffectSchema = z.object({
+  add: z.array(z.object({ itemId, qtyMilli: z.number().int().min(1).max(1_000_000_000) })).max(10).optional(),
+  replace: z.array(z.object({ fromItemId: itemId, toItemId: itemId, factorBp: z.number().int().min(1000).max(100_000).optional() })).max(10).optional(),
+  remove: z.array(itemId).max(10).optional(),
+  scaleBp: z.number().int().min(1000).max(100_000).optional(),
+});
+export const modifierOptionSchema = z.object({
+  id: z.string().min(1).max(40).nullish(),
+  name: reqText(80),
+  priceDeltaKop: z.number().int().min(0).max(10_000_00).default(0),
+  isDefault: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+  sortOrder: z.number().int().min(0).max(10000).default(0),
+  effect: modifierEffectSchema.nullish().transform((v) => v ?? null),
+});
+export const modifierGroupSchema = z.object({
+  name: reqText(80),
+  required: z.boolean().default(false),
+  minSelect: z.number().int().min(0).max(20).default(0),
+  maxSelect: z.number().int().min(1).max(20).default(1),
+  sortOrder: z.number().int().min(0).max(10000).default(0),
+  isActive: z.boolean().default(true),
+  productIds: z.array(z.string().min(1).max(40)).max(500).default([]),
+  options: z.array(modifierOptionSchema).min(1, "Добавьте хотя бы один вариант").max(30),
+});
+
 // ── AI ──
 export const aiAskSchema = z.object({ question: z.string().trim().min(2, "Задайте вопрос").max(1000) });
 

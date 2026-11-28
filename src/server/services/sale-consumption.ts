@@ -35,7 +35,7 @@ export interface SaleResolver extends Resolver {
 }
 
 /** Загрузить действующие техкарты изделий и всё, что нужно для развёртывания заготовок. */
-export async function loadResolver(client: Client, productIds: string[]): Promise<SaleResolver> {
+export async function loadResolver(client: Client, productIds: string[], extraItemIds: string[] = []): Promise<SaleResolver> {
   const byProduct = new Map<string, TechCard>();
   const byFamily = new Map<string, TechCard>();
   const items = new Map<string, ItemInfo>();
@@ -51,7 +51,8 @@ export async function loadResolver(client: Client, productIds: string[]): Promis
   const recipes = productIds.length ? latest(await client.recipe.findMany({ where: { productId: { in: productIds }, status: "ACTIVE" }, include: { ingredients: true } })) : [];
   for (const r of recipes) if (r.productId) byProduct.set(r.productId, toCard(r));
 
-  let pending = new Set<string>(recipes.flatMap((r) => r.ingredients.map((i) => i.itemId)));
+  // Сырьё модификаторов (сироп, овсяное молоко) нужно знать так же, как состав техкарты: цена и развёртывание заготовок.
+  let pending = new Set<string>([...recipes.flatMap((r) => r.ingredients.map((i) => i.itemId)), ...extraItemIds]);
   for (let depth = 0; depth <= MAX_FAMILY_DEPTH && pending.size; depth++) {
     const need = [...pending].filter((id) => !items.has(id));
     pending = new Set();
@@ -102,7 +103,14 @@ export interface LinePlan {
 /** План списания по строкам чека (до записи в БД: себестоимость нужна и самой продаже). */
 export async function planLines(client: Client, lines: LineInput[], modes: Map<string, "FINISHED_STOCK" | "TECH_CARD">): Promise<LinePlan[]> {
   const techIds = [...new Set(lines.filter((l) => l.productId && modes.get(l.productId) === "TECH_CARD").map((l) => l.productId!))];
-  const resolver = techIds.length ? await loadResolver(client, techIds) : null;
+  const extra = new Set<string>();
+  for (const l of lines) {
+    for (const m of l.modifiers ?? []) {
+      for (const a of m.add ?? []) extra.add(a.itemId);
+      for (const r of m.replace ?? []) extra.add(r.toItemId);
+    }
+  }
+  const resolver = techIds.length ? await loadResolver(client, techIds, [...extra]) : null;
   return lines.map((l) => {
     const mode = l.productId ? modes.get(l.productId) ?? "FINISHED_STOCK" : "FINISHED_STOCK";
     if (mode !== "TECH_CARD" || !l.productId || !resolver) return { mode: "FINISHED_STOCK" as const, noCard: false, plan: null, costKop: null, unitCosts: new Map() };
