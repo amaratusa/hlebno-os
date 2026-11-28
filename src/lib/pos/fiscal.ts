@@ -60,7 +60,25 @@ export const FISCAL_MODE_LABELS: Record<FiscalMode, string> = {
 
 export interface FiscalOperator { name: string; inn?: string | null }
 
-export interface FiscalReceiptLine { name: string; priceKop: number; qtyMilli: number; amountKop: number; isWeighted: boolean }
+/** Признак способа расчёта (тег 1214): значения АТОЛ и номера по ФФД. */
+export type PayMethod = "fullPrepayment" | "prepayment" | "advance" | "fullPayment";
+/** Признак предмета расчёта (тег 1212). */
+export type PayObject = "commodity" | "service" | "payment";
+
+export const TAG_1214: Record<PayMethod | "partialPayment" | "credit" | "creditPayment", number> = {
+  fullPrepayment: 1, prepayment: 2, advance: 3, fullPayment: 4, partialPayment: 5, credit: 6, creditPayment: 7,
+};
+export const TAG_1212: Record<PayObject, number> = { commodity: 1, service: 4, payment: 10 };
+/** Тип оплаты (тег 1215-группа ФФД): «предварительная оплата (аванс)» = зачёт предоплаты. */
+export const TAG_PAYMENT_TYPE: Record<"cash" | "electronically" | "prepayment", number> = { cash: 0, electronically: 1, prepayment: 2 };
+
+export interface FiscalReceiptLine {
+  name: string; priceKop: number; qtyMilli: number; amountKop: number; isWeighted: boolean;
+  /** Способ расчёта позиции; по умолчанию «полный расчёт». */
+  paymentMethod?: PayMethod;
+  /** Предмет расчёта; по умолчанию «товар». */
+  paymentObject?: PayObject;
+}
 
 export interface FiscalReceipt {
   lines: FiscalReceiptLine[];
@@ -71,6 +89,8 @@ export interface FiscalReceipt {
   tenderedKop: number;
   customerContact?: string | null;
   electronicOnly?: boolean;
+  /** Зачтено ранее принятой предоплаты (оплата типом «предварительная оплата (аванс)»). Входит в totalKop. */
+  prepaidOffsetKop?: number;
 }
 
 export type FiscalTask =
@@ -136,13 +156,14 @@ export function buildAtolRequest(task: FiscalTask, s: AtolSettings): Record<stri
     quantity: qty(l.qtyMilli),
     amount: rub(l.amountKop),
     tax: { type: s.vat },
-    paymentMethod: "fullPayment",
-    paymentObject: "commodity",
+    paymentMethod: l.paymentMethod ?? "fullPayment",
+    paymentObject: l.paymentObject ?? "commodity",
     measurementUnit: s.ffd === "1.2" ? (l.isWeighted ? "kilogram" : "piece") : l.isWeighted ? "кг" : "шт",
   }));
   const payments: { type: string; sum: number }[] = [];
   if (r.cashKop > 0) payments.push({ type: "cash", sum: rub(Math.max(r.cashKop, r.tenderedKop)) });
   if (r.cardKop > 0) payments.push({ type: "electronically", sum: rub(r.cardKop) });
+  if ((r.prepaidOffsetKop ?? 0) > 0) payments.push({ type: "prepayment", sum: rub(r.prepaidOffsetKop!) });
   const req: Record<string, unknown> = {
     type: task.kind,
     taxationType: s.taxationType,
@@ -267,6 +288,7 @@ export class EmulatorAdapter implements FiscalAdapter {
       at: now.toISOString(),
       fnsUrl: "www.nalog.gov.ru",
       emulated: true,
+      info: isReceipt ? { tags: receiptTags(task as Extract<FiscalTask, { receipt: FiscalReceipt }>) } : undefined,
     };
   }
 }
@@ -285,4 +307,18 @@ export function parseAtolSettings(raw: unknown): AtolSettings {
   const s = { ...DEFAULT_ATOL_SETTINGS, ...o };
   if (!["emulator", "browser", "server"].includes(s.mode)) s.mode = "emulator";
   return s;
+}
+
+/** Реквизиты чека, которые уйдут в ККТ: способ расчёта (1214), предмет расчёта (1212) по позициям и типы оплат. Для журнала и проверки. */
+export function receiptTags(task: Extract<FiscalTask, { receipt: FiscalReceipt }>) {
+  const r = task.receipt;
+  return {
+    receiptType: task.kind === "sell" ? "приход" : "возврат прихода",
+    items: r.lines.map((l) => ({ tag1214: TAG_1214[l.paymentMethod ?? "fullPayment"], tag1212: TAG_1212[l.paymentObject ?? "commodity"] })),
+    payments: [
+      ...(r.cashKop > 0 ? [{ type: "cash", code: TAG_PAYMENT_TYPE.cash, sumKop: r.cashKop }] : []),
+      ...(r.cardKop > 0 ? [{ type: "electronically", code: TAG_PAYMENT_TYPE.electronically, sumKop: r.cardKop }] : []),
+      ...((r.prepaidOffsetKop ?? 0) > 0 ? [{ type: "prepayment", code: TAG_PAYMENT_TYPE.prepayment, sumKop: r.prepaidOffsetKop! }] : []),
+    ],
+  };
 }

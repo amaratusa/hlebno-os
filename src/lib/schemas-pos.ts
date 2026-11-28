@@ -63,6 +63,25 @@ export const posRefundSchema = z.object({
 
 export const posCancelSchema = z.object({ reason: z.string().trim().min(3, "Укажите причину").max(300), approval: approvalSchema });
 
+/** Оплата заказа на кассе: предоплата, окончательный расчёт, отмена с возвратом. */
+const payParts = {
+  clientId: uuid,
+  outletId: id,
+  cardKop: kop.default(0),
+  tenderedKop: kop.default(0),
+  cardRrn: z.string().trim().max(40).nullish(),
+  cardAuthCode: z.string().trim().max(20).nullish(),
+  customerContact: z.string().trim().max(120).nullish(),
+  electronicOnly: z.boolean().default(false),
+};
+export const orderPrepaySchema = z.object({ ...payParts, amountKop: z.number().int().min(1, "Укажите сумму предоплаты").max(1_000_000_000_00) });
+export const orderSettleSchema = z.object({ ...payParts, approval: approvalSchema });
+export const orderCancelRefundSchema = z.object({ clientId: uuid, outletId: id, reason: z.string().trim().min(3, "Укажите причину").max(300), approval: approvalSchema });
+/** Сборка: фактический вес (г) или количество (шт × 1000) по строкам заказа. */
+export const orderAssembleSchema = z.object({
+  lines: z.array(z.object({ lineId: id, packedQtyMilli: z.number().int().min(0).max(1_000_000) })).min(1, "Укажите фактический вес").max(200),
+});
+
 export const shiftOpenSchema = z.object({ outletId: id, openingCashKop: kop.default(0) });
 export const shiftCloseSchema = z.object({ countedCashKop: kop.nullish() });
 export const cashOpSchema = z.object({ type: z.enum(["CASH_IN", "CASH_OUT"]), amountKop: z.number().int().min(1).max(1_000_000_000_00), reason: z.string().trim().max(200).nullish() });

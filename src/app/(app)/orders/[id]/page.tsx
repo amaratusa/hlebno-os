@@ -13,6 +13,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const { id } = await params;
   const order = await orNotFound(getOrder(ctx, id));
   const edit = can(ctx, "orders.edit");
-  const opts = edit ? await orderOpts(ctx) : null;
-  return <OrderView order={order as never} opts={opts} canEdit={edit} />;
+  const canPos = can(ctx, "pos.use");
+  const opts = edit || canPos ? await orderOpts(ctx) : null;
+  return <OrderView order={order as never} opts={opts} canEdit={edit} canPos={canPos} />;
 }

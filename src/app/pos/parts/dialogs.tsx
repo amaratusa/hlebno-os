@@ -237,6 +237,13 @@ export function TotalsTable({ t, opening }: { t: ShiftTotals; opening: number })
     ["Продажи", t.salesKop, `${t.salesCount} чек.`], ["  наличными", t.salesCashKop], ["  картой", t.salesCardKop], ["Скидки", t.discountKop],
     ["Возвраты", t.refundsKop, `${t.refundsCount} чек.`], ["Выручка", t.netKop], ["В кассе на начало", opening], ["Внесения", t.cashInKop], ["Изъятия", t.cashOutKop],
   ];
+  // Предоплаты по заказам — отдельно от выручки (в старых Z-отчётах полей нет).
+  if (t.prepaymentsKop || t.prepayRefundsKop || t.prepaidOffsetKop) {
+    rows.push(
+      ["Предоплаты (аванс, не выручка)", t.prepaymentsKop ?? 0, `${t.prepaymentsCount ?? 0} чек.`], ["  наличными", t.prepaymentsCashKop ?? 0], ["  картой", t.prepaymentsCardKop ?? 0],
+      ["Возвраты предоплат", t.prepayRefundsKop ?? 0, `${t.prepayRefundsCount ?? 0} чек.`], ["Зачтено предоплат при выдаче", t.prepaidOffsetKop ?? 0, `${t.settlementsCount ?? 0} зак.`],
+    );
+  }
   return (
     <div className="rounded-xl border">
       {rows.map(([l, v, h]) => (

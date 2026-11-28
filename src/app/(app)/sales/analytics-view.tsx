@@ -17,9 +17,25 @@ interface Data {
   byPayment: { method: keyof typeof PAYMENT_METHOD_LABELS; kop: number }[]; byCategory: { name: string; kop: number }[];
   byProduct: { key: string; name: string; qtyMilli: number; amountKop: number; costKop: number | null }[];
   abcxyz: { key: string; name: string; amountKop: number; abc: string; xyz: string | null }[] | null; hasData: boolean;
+  prepayments?: { receivedKop: number; receivedCashKop: number; receivedCardKop: number; refundedKop: number; offsetKop: number; count: number; heldKop: number; heldOrders: number };
 }
 const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const C1 = "var(--chart-1)";
+
+/** Предоплаты по заказам: деньги приняты, но выручкой станут при выдаче заказа. */
+function PrepaymentsBlock({ p }: { p: NonNullable<Data["prepayments"]> }) {
+  if (!p.count && !p.heldKop && !p.refundedKop && !p.offsetKop) return null;
+  return (
+    <Section padded title="Предоплаты по заказам" description="Не входят в выручку: она признаётся при выдаче заказа (окончательный расчёт на кассе)">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Metric label="Принято за период" value={formatRub(p.receivedKop)} hint={`${p.count} чек. · нал. ${formatRub(p.receivedCashKop)} · карта ${formatRub(p.receivedCardKop)}`} />
+        <Metric label="Зачтено при выдаче" value={formatRub(p.offsetKop)} hint="вошло в выручку" tone="olive" />
+        <Metric label="Возвращено" value={formatRub(p.refundedKop)} hint="отмены и переплата" />
+        <Metric label="Лежит в кассе сейчас" value={formatRub(p.heldKop)} hint={`${p.heldOrders} невыданных заказов`} tone={p.heldKop ? "warning" : "default"} />
+      </div>
+    </Section>
+  );
+}
 
 export function AnalyticsView({ data, period, outletScoped }: { data: Data; period: { from: string; to: string }; outletScoped: boolean }) {
   return (
@@ -30,10 +46,13 @@ export function AnalyticsView({ data, period, outletScoped }: { data: Data; peri
         actions={<PeriodPicker from={period.from} to={period.to} />}
       />
       {!data.hasData ? (
+        <div className="space-y-4">
+        {data.prepayments && <PrepaymentsBlock p={data.prepayments} />}
         <Section padded>
           <EmptyState icon={<ShoppingBag />} title="Продаж за период нет" description="Загрузите отчёт кассы (CSV/XLSX) или внесите продажи вручную во вкладке «Чеки». После подключения iiko или Saby данные будут поступать автоматически."
             action={<Button size="sm" asChild><Link href="/sales/receipts">Перейти к чекам</Link></Button>} />
         </Section>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -44,6 +63,7 @@ export function AnalyticsView({ data, period, outletScoped }: { data: Data; peri
             <Metric label="Валовая прибыль" value={data.grossProfitKop === null ? "—" : formatRub(data.grossProfitKop)} empty={data.grossProfitKop === null}
               hint={data.grossProfitKop === null ? "нет себестоимости части позиций" : data.netKop ? `маржа ${formatBp(Math.round((data.grossProfitKop * 10000) / data.netKop))}` : undefined} />
           </div>
+          {data.prepayments && <PrepaymentsBlock p={data.prepayments} />}
           <Section padded title="Выручка по дням">
             <BarsChart data={data.byDay.map((d) => ({ label: formatDate(d.date).slice(0, 5), v: d.kop }))} bars={[{ key: "v", name: "Выручка", color: C1 }]} height={220} />
           </Section>

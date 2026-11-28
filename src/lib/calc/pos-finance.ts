@@ -15,18 +15,18 @@ export interface RevenueSplit {
 
 /** Чистая выручка смены (или дня) по видам оплаты: продажи минус возвраты. */
 export function netRevenueSplit(receipts: ShiftReceiptLite[]): RevenueSplit {
-  const t = shiftTotals(0, receipts, []);
-  return {
-    cashKop: t.salesCashKop - t.refundsCashKop,
-    cardKop: t.salesCardKop - t.refundsCardKop,
-    netKop: t.netKop,
-  };
+  return splitFromTotals(shiftTotals(0, receipts, []));
 }
 
-export function splitFromTotals(t: Pick<ShiftTotals, "salesCashKop" | "refundsCashKop" | "salesCardKop" | "refundsCardKop" | "netKop">): RevenueSplit {
+/**
+ * Движение денег по способам оплаты для переноса в финансы. Предоплаты входят в деньги (они лежат в кассе и на эквайринге)
+ * в день получения; при окончательном расчёте в деньги входит только доплата, зачтённая предоплата второй раз не считается.
+ * netKop — выручка по чекам (аванс в неё не входит).
+ */
+export function splitFromTotals(t: Pick<ShiftTotals, "salesCashKop" | "refundsCashKop" | "salesCardKop" | "refundsCardKop" | "netKop"> & Partial<Pick<ShiftTotals, "prepaymentsCashKop" | "prepaymentsCardKop" | "prepayRefundsCashKop" | "prepayRefundsCardKop">>): RevenueSplit {
   return {
-    cashKop: t.salesCashKop - t.refundsCashKop,
-    cardKop: t.salesCardKop - t.refundsCardKop,
+    cashKop: t.salesCashKop + (t.prepaymentsCashKop ?? 0) - t.refundsCashKop - (t.prepayRefundsCashKop ?? 0),
+    cardKop: t.salesCardKop + (t.prepaymentsCardKop ?? 0) - t.refundsCardKop - (t.prepayRefundsCardKop ?? 0),
     netKop: t.netKop,
   };
 }

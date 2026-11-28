@@ -114,7 +114,7 @@ export async function syncPosStats(legalEntityId: string) {
   // Старые записи без даты в ключе — смена уже сведена целиком, не делим её задним числом.
   const legacy = new Set(existing.filter((s) => s.key === `pos:${s.posShiftId}:${s.userId}`).map((s) => `${s.posShiftId}:${s.userId}`));
   const cats = await productCategories();
-  const receipts = await db.posReceipt.findMany({ where: { shiftId: { in: shifts.map((s) => s.id) }, status: { in: COUNTED } }, include: { lines: true } });
+  const receipts = await db.posReceipt.findMany({ where: { shiftId: { in: shifts.map((s) => s.id) }, status: { in: COUNTED }, payKind: { in: ["SALE", "SETTLEMENT"] } }, include: { lines: true } });
   const rows: Prisma.CashierShiftStatCreateManyInput[] = [];
   for (const s of shifts) {
     const groups = new Map<string, ReceiptWithLines[]>();
@@ -138,7 +138,7 @@ export async function syncPosStats(legalEntityId: string) {
 /** Продажи кассира за день по чекам (для живого прогресса). */
 async function liveDay(userIds: string[], date: string) {
   const { from, to } = dayRange(date);
-  const rs = await db.posReceipt.findMany({ where: { cashierId: { in: userIds }, soldAt: { gte: from, lt: to }, status: { in: COUNTED } }, include: { lines: true } });
+  const rs = await db.posReceipt.findMany({ where: { cashierId: { in: userIds }, soldAt: { gte: from, lt: to }, status: { in: COUNTED }, payKind: { in: ["SALE", "SETTLEMENT"] } }, include: { lines: true } });
   if (!rs.length) return new Map<string, ReturnType<typeof aggregateReceipts>>();
   const cats = await productCategories();
   const out = new Map<string, ReturnType<typeof aggregateReceipts>>();

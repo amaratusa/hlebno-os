@@ -14,7 +14,7 @@ import { ORDER_TONE } from "./shared";
 
 interface Row {
   id: string; number: number; status: keyof typeof ORDER_STATUS_LABELS; source: keyof typeof ORDER_SOURCE_LABELS; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS;
-  dueAt: string | null; createdAt: string; isDelivery: boolean; address: string | null; totalKop: number; externalId: string | null;
+  dueAt: string | null; createdAt: string; isDelivery: boolean; address: string | null; totalKop: number; prepaidKop?: number; externalId: string | null;
   customer: { name: string; phone: string | null } | null; outlet: { name: string } | null; lines: { name: string }[];
 }
 const OPEN = ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"];
@@ -51,7 +51,7 @@ export function OrdersView({ rows, canEdit }: { rows: Row[]; canEdit: boolean })
               <div className="min-w-0 max-w-[340px]"><div className="truncate">{r.customer?.name ?? "Без клиента"}{r.isDelivery && <Pill tone="info" className="ml-1.5">доставка</Pill>}</div><div className="truncate text-xs text-muted-foreground">{r.lines.map((l) => l.name).join(", ")}</div></div>
             ) },
             { key: "src", header: "Источник", hideSm: true, cell: (r) => <span className="text-muted-foreground">{ORDER_SOURCE_LABELS[r.source]}</span> },
-            { key: "sum", header: "Сумма", align: "right", sort: (r) => r.totalKop, cell: (r) => <span className="num">{formatRub(r.totalKop)}{r.paymentStatus === "PAID" && <span className="ml-1 text-xs text-olive">✓</span>}</span> },
+            { key: "sum", header: "Сумма", align: "right", sort: (r) => r.totalKop, cell: (r) => <span className="num">{formatRub(r.totalKop)}{r.paymentStatus === "PAID" && <span className="ml-1 text-xs text-olive">✓</span>}{r.paymentStatus === "PARTIAL" && <span className="block text-xs text-warning">внесено {formatRub(r.prepaidKop ?? 0)}</span>}</span> },
             { key: "st", header: "Статус", cell: (r) => <Pill tone={ORDER_TONE[r.status]}>{ORDER_STATUS_LABELS[r.status]}</Pill> },
           ]}
         />

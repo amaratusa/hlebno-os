@@ -5,6 +5,8 @@ import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
 import { todayMsk } from "@/lib/dates";
+import { deliveryFee } from "@/lib/pos/preorder";
+import { orderPayInclude, orderView, payOf, recomputeOrderPay } from "../order-pay";
 import { campaignSchema, customerSchema, deliveryUpdateSchema, deliveryZoneSchema, orderSchema, promoCodeSchema } from "@/lib/schemas-ops";
 import type { z } from "zod";
 
@@ -72,12 +74,13 @@ const orderInclude = {
   promoCode: { select: { id: true, code: true } },
   lines: true,
   delivery: { include: { courier: { select: { id: true, name: true } } } },
-};
+  ...orderPayInclude,
+} as const;
 
 export async function listOrders(ctx: AuthCtx) {
   assertPerm(ctx, "orders.view");
   const rows = await db.order.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
-  return serialize(rows);
+  return rows.map(orderView);
 }
 
 async function loadOrder(ctx: AuthCtx, id: string) {
@@ -89,7 +92,7 @@ async function loadOrder(ctx: AuthCtx, id: string) {
 
 export async function getOrder(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "orders.view");
-  return serialize(await loadOrder(ctx, id));
+  return orderView(await loadOrder(ctx, id));
 }
 
 /** Скидка по промокоду: проверка срока, лимита, активности. */
@@ -123,7 +126,8 @@ async function orderData(ctx: AuthCtx | null, input: z.infer<typeof orderSchema>
     const z = await db.deliveryZone.findUnique({ where: { id: input.zoneId } });
     if (!z) throw badRequest("Зона доставки не найдена");
     if (z.minOrderKop !== null && subtotal < Number(z.minOrderKop)) throw badRequest(`Минимальная сумма заказа для зоны «${z.name}» — ${Number(z.minOrderKop) / 100} ₽`);
-    if (!fee) fee = Number(z.priceKop);
+    // Доставка бесплатна от суммы, заданной в зоне (если она задана).
+    if (!fee) fee = deliveryFee({ priceKop: Number(z.priceKop), freeFromKop: z.freeFromKop == null ? null : Number(z.freeFromKop) }, Math.max(0, subtotal - discount));
   }
   const total = Math.max(0, subtotal - discount) + fee;
   return {
@@ -145,7 +149,7 @@ export async function createOrder(ctx: AuthCtx, input: z.infer<typeof orderSchem
     include: orderInclude,
   });
   await audit(ctx, "order.created", "order", o.id, { summary: `Заказ №${o.number} на ${Number(o.totalKop) / 100} ₽`, after: o });
-  return serialize(o);
+  return orderView(o);
 }
 
 export async function updateOrder(ctx: AuthCtx, id: string, input: z.infer<typeof orderSchema>) {
@@ -155,13 +159,16 @@ export async function updateOrder(ctx: AuthCtx, id: string, input: z.infer<typeo
   const d = await orderData(ctx, input, id);
   const o = await db.$transaction(async (tx) => {
     await tx.orderLine.deleteMany({ where: { orderId: id } });
-    const upd = await tx.order.update({ where: { id }, data: { ...d.scalar, lines: { create: d.lines } }, include: orderInclude });
+    // Состав изменён: сборка по факту сбрасывается, оплата пересчитывается по платежам на кассе.
+    await tx.order.update({ where: { id }, data: { ...d.scalar, assembledAt: null, assembledById: null, orderedTotalKop: null, lines: { create: d.lines } } });
+    await recomputeOrderPay(tx, id);
+    const upd = await tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
     if (input.isDelivery && !upd.delivery) await tx.delivery.create({ data: { orderId: id, scheduledAt: d.scalar.dueAt } });
     if (!input.isDelivery && upd.delivery) await tx.delivery.delete({ where: { orderId: id } });
     return tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
   });
   await audit(ctx, "order.updated", "order", id, { summary: `Заказ №${o.number}`, before, after: o });
-  return serialize(o);
+  return orderView(o);
 }
 
 const ORDER_FLOW: Record<string, string[]> = {
@@ -178,8 +185,13 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string) {
   assertPerm(ctx, "orders.edit");
   const o = await loadOrder(ctx, id);
   if (!ORDER_FLOW[o.status]?.includes(status)) throw conflict(`Нельзя перевести заказ из «${o.status}» в «${status}»`);
+  // Деньги по заказу проходят через кассу: с предоплатой заказ отменяется (возврат) и выдаётся (расчёт) только на ней.
+  const pay = payOf(o);
+  if (status === "CANCELLED" && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — отмените его на кассе («Заказы» → заказ → «Отменить с возвратом»), чтобы вернуть деньги чеком");
+  if ((status === "DONE") && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — выдайте его окончательным расчётом на кассе («Заказы» → заказ → «Выдать и рассчитать»)");
   const u = await db.order.updateMany({ where: { id, status: o.status }, data: { status: status as never } });
   if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
+  await recomputeOrderPay(db, id);
   if (o.delivery) {
     if (status === "CANCELLED") await db.delivery.update({ where: { orderId: id }, data: { status: "CANCELLED" } });
     if (status === "DONE" && o.delivery.status !== "DELIVERED") await db.delivery.update({ where: { orderId: id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
@@ -192,6 +204,7 @@ export async function deleteOrder(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "orders.edit");
   const o = await loadOrder(ctx, id);
   if (o.status !== "NEW" && o.status !== "CANCELLED") throw conflict("Удалить можно только новый или отменённый заказ");
+  if (o.payments.length) throw conflict("По заказу были платежи на кассе — удалить его нельзя, чеки должны остаться в учёте");
   await db.order.delete({ where: { id } });
   await audit(ctx, "order.deleted", "order", id, { summary: `Заказ №${o.number}`, before: o });
   return { ok: true };
@@ -263,7 +276,8 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   const upd = await db.delivery.update({ where: { id }, data });
   // Статус заказа следует за доставкой.
   if (input.status === "IN_TRANSIT" && ["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status)) await db.order.update({ where: { id: d.orderId }, data: { status: "DELIVERING" } });
-  if (input.status === "DELIVERED" && d.order.status !== "CANCELLED") await db.order.update({ where: { id: d.orderId }, data: { status: "DONE" } });
+  // Заказ с предоплатой закрывается только окончательным расчётом на кассе.
+  if (input.status === "DELIVERED" && d.order.status !== "CANCELLED" && !(Number(d.order.prepaidKop) > 0 && !d.order.settledAt)) await db.order.update({ where: { id: d.orderId }, data: { status: "DONE" } });
   await audit(ctx, "delivery.updated", "delivery", id, { summary: `Заказ №${d.order.number}: ${d.status} → ${upd.status}`, before: d, after: upd });
   return serialize(upd);
 }

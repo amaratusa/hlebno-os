@@ -123,16 +123,41 @@ export async function importSales(ctx: AuthCtx, form: FormData) {
   return { ...summary, created };
 }
 
+/**
+ * Предоплаты по заказам за период отдельно от выручки: принято, возвращено, зачтено при выдаче,
+ * а также сколько авансов лежит в кассе по невыданным заказам сейчас.
+ */
+export async function prepaymentSummary(legalEntityIds: string[], r: { gte: Date; lt: Date }, outletId?: string) {
+  const [pays, held] = await Promise.all([
+    db.orderPayment.findMany({
+      where: { createdAt: { gte: r.gte, lt: r.lt }, order: { legalEntityId: { in: legalEntityIds } }, receipt: { status: { not: "CANCELLED" } }, ...(outletId ? { outletId } : {}) },
+      select: { kind: true, amountKop: true, cashKop: true, cardKop: true, offsetKop: true },
+    }),
+    db.order.findMany({
+      where: { legalEntityId: { in: legalEntityIds }, prepaidKop: { gt: 0 }, settledAt: null, status: { not: "CANCELLED" }, ...(outletId ? { OR: [{ outletId }, { outletId: null }] } : {}) },
+      select: { prepaidKop: true },
+    }),
+  ]);
+  const t = { receivedKop: 0, receivedCashKop: 0, receivedCardKop: 0, refundedKop: 0, offsetKop: 0, count: 0, heldKop: held.reduce((a, o) => a + Number(o.prepaidKop), 0), heldOrders: held.length };
+  for (const p of pays) {
+    if (p.kind === "PREPAYMENT") { t.count++; t.receivedKop += Number(p.amountKop); t.receivedCashKop += Number(p.cashKop); t.receivedCardKop += Number(p.cardKop); }
+    else if (p.kind === "REFUND") t.refundedKop += Number(p.amountKop);
+    else t.offsetKop += Number(p.offsetKop);
+  }
+  return t;
+}
+
 /** Сводная аналитика продаж за период: выручка, средний чек, разрезы, ABC/XYZ при достаточном объёме. */
 export async function salesAnalytics(ctx: AuthCtx, q: { from?: string; to?: string; outletId?: string }) {
   assertPerm(ctx, "sales.view");
   const r = range(q);
-  const [rows, outlets] = await Promise.all([
+  const [rows, outlets, prepayments] = await Promise.all([
     db.sale.findMany({
       where: { legalEntityId: { in: ctx.legalEntityIds }, soldAt: { gte: r.gte, lt: r.lt }, ...(q.outletId ? { outletId: q.outletId } : {}) },
       include: { lines: true },
     }),
     db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, select: { id: true, name: true } }),
+    prepaymentSummary(ctx.legalEntityIds, r, q.outletId),
   ]);
   const lite: SaleLite[] = rows.map((s) => ({
     outletId: s.outletId, soldAt: s.soldAt.toISOString(), totalKop: Number(s.totalKop), discountKop: Number(s.discountKop), paymentMethod: s.paymentMethod, isReturn: s.isReturn,
@@ -159,5 +184,5 @@ export async function salesAnalytics(ctx: AuthCtx, q: { from?: string; to?: stri
     abcxyz = sum.byProduct.filter((p) => p.amountKop > 0).map((p) => ({ key: p.key, name: p.name, amountKop: p.amountKop, abc: classes.get(p.key) ?? "C", xyz: xyz(series.get(p.key) ?? []) }));
   }
   const names = new Map(outlets.map((o) => [o.id, o.name]));
-  return { period: { from: r.from, to: r.to, days }, ...sum, byOutlet: sum.byOutlet.map((o) => ({ ...o, name: names.get(o.id) ?? "—" })), abcxyz, hasData: rows.length > 0 };
+  return { period: { from: r.from, to: r.to, days }, ...sum, prepayments, byOutlet: sum.byOutlet.map((o) => ({ ...o, name: names.get(o.id) ?? "—" })), abcxyz, hasData: rows.length > 0 };
 }

@@ -14,12 +14,12 @@ import { Section } from "@/components/kit/page";
 import { LinesEditor, lineAmount, newLine, parseQty, type EditLine } from "@/components/kit/lines-editor";
 import { api, ApiError } from "@/lib/api-client";
 import { formatRub, kopToInput, parseRubles } from "@/lib/money";
-import { options, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS } from "@/lib/labels";
+import { options, ORDER_SOURCE_LABELS } from "@/lib/labels";
 
 type Opt = { value: string; label: string };
 export interface OrderOpts {
   entities: Opt[]; outlets: Opt[]; customers: Opt[]; products: (Opt & { priceKop: number | null; unit: string })[];
-  zones: (Opt & { priceKop: number; minOrderKop: number | null })[];
+  zones: (Opt & { priceKop: number; minOrderKop: number | null; freeFromKop?: number | null })[];
 }
 export interface OrderInitial {
   id?: string; legalEntityId?: string; outletId?: string | null; customerId?: string | null; source?: string; paymentStatus?: string; dueAt?: string | null;
@@ -62,8 +62,10 @@ export function OrderForm({ initial, opts, onDone }: { initial: OrderInitial; op
   const set = (p: Partial<typeof f>) => setF((s) => ({ ...s, ...p }));
   const subtotal = lines.reduce((s, l) => s + lineAmount(l), 0);
   const zone = opts.zones.find((z) => z.value === f.zoneId);
-  const fee = f.isDelivery ? (f.fee ? parseRubles(f.fee) ?? 0 : zone?.priceKop ?? 0) : 0;
   const disc = f.promo ? null : parseRubles(f.discount || "0") ?? 0;
+  // Бесплатная доставка от суммы, заданной в зоне.
+  const freeDelivery = !!zone && zone.freeFromKop != null && zone.freeFromKop > 0 && subtotal - (disc ?? 0) >= zone.freeFromKop;
+  const fee = f.isDelivery ? (f.fee ? parseRubles(f.fee) ?? 0 : freeDelivery ? 0 : zone?.priceKop ?? 0) : 0;
 
   async function submit() {
     setErr(null);
@@ -96,7 +98,7 @@ export function OrderForm({ initial, opts, onDone }: { initial: OrderInitial; op
         <Pick label="Точка выдачи / производства" value={f.outletId} onChange={(v) => set({ outletId: v })} opts={opts.outlets} empty="Не указана" />
         <Pick label="Клиент" value={f.customerId} onChange={(v) => set({ customerId: v })} opts={opts.customers} empty="Без карточки клиента" />
         <Pick label="Источник" value={f.source} onChange={(v) => set({ source: v })} opts={options(ORDER_SOURCE_LABELS)} />
-        <Pick label="Оплата" value={f.paymentStatus} onChange={(v) => set({ paymentStatus: v })} opts={options(ORDER_PAYMENT_LABELS)} />
+        {!initial.id && <Pick label="Оплата" value={f.paymentStatus} onChange={(v) => set({ paymentStatus: v })} opts={[{ value: "UNPAID", label: "Не оплачен (предоплата — на кассе)" }, { value: "PAID", label: "Оплачен вне кассы (сайт, перевод)" }]} />}
         <div className="grid gap-1.5"><Label htmlFor="o-due">К какому времени</Label><Input id="o-due" type="datetime-local" value={f.dueAt} onChange={(e) => set({ dueAt: e.target.value })} /></div>
         <div className="sm:col-span-2 lg:col-span-3"><Label className="mb-2 block">Позиции</Label><LinesEditor lines={lines} onChange={setLines} options={opts.products} allowFree priceLabel="Цена" /></div>
         <label className="flex items-center gap-2 text-sm sm:col-span-2 lg:col-span-3"><Checkbox checked={f.isDelivery} onCheckedChange={(v) => set({ isDelivery: !!v })} /> Доставка</label>
@@ -113,7 +115,7 @@ export function OrderForm({ initial, opts, onDone }: { initial: OrderInitial; op
       </div>
       {err && <p className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{err}</p>}
       <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
-        <span className="mr-auto text-sm text-muted-foreground">Товары {formatRub(subtotal)}{fee ? ` + доставка ${formatRub(fee)}` : ""}{disc ? ` − скидка ${formatRub(disc)}` : f.promo ? " − скидка по промокоду" : ""} = <b className="num text-foreground">{formatRub(Math.max(0, subtotal - (disc ?? 0)) + fee)}</b></span>
+        <span className="mr-auto text-sm text-muted-foreground">Товары {formatRub(subtotal)}{fee ? ` + доставка ${formatRub(fee)}` : freeDelivery && f.isDelivery && !f.fee ? " + доставка бесплатно" : ""}{disc ? ` − скидка ${formatRub(disc)}` : f.promo ? " − скидка по промокоду" : ""} = <b className="num text-foreground">{formatRub(Math.max(0, subtotal - (disc ?? 0)) + fee)}</b></span>
         {onDone && <Button variant="outline" onClick={onDone}>Отмена</Button>}
         <Button disabled={busy} onClick={submit}>{busy && <Loader2 className="animate-spin" />} {initial.id ? "Сохранить" : "Создать заказ"}</Button>
       </div>

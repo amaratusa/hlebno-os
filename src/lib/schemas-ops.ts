@@ -212,7 +212,7 @@ export const orderBase = z
     outletId: optId,
     customerId: optId,
     source: z.enum(["SITE", "PHONE", "OUTLET", "MESSENGER", "OTHER"]).default("PHONE"),
-    paymentStatus: z.enum(["UNPAID", "PAID", "REFUNDED"]).default("UNPAID"),
+    paymentStatus: z.enum(["UNPAID", "PARTIAL", "PAID", "REFUNDED"]).default("UNPAID"),
     dueAt: optDateTime,
     isDelivery: z.boolean().default(false),
     address: optText(500),
@@ -228,7 +228,7 @@ export const orderRefine = (v: { isDelivery: boolean; address: string | null }, 
 };
 export const orderSchema = orderBase.superRefine(orderRefine);
 export const orderStatusSchema = z.object({ status: z.enum(["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING", "DONE", "CANCELLED"]) });
-export const deliveryZoneSchema = z.object({ name: reqText(120), priceKop: kop.default(0), minOrderKop: optKop, description: optText(1000), isActive: z.boolean().default(true) });
+export const deliveryZoneSchema = z.object({ name: reqText(120), priceKop: kop.default(0), minOrderKop: optKop, freeFromKop: optKop, description: optText(1000), isActive: z.boolean().default(true) });
 export const deliveryUpdateSchema = z.object({
   courierId: optId,
   status: z.enum(["PLANNED", "ASSIGNED", "IN_TRANSIT", "DELIVERED", "FAILED", "CANCELLED"]),

@@ -17,7 +17,7 @@ type ShiftRow = Prisma.PosShiftGetPayload<{ include: typeof SHIFT_INCLUDE }>;
 function totalsOf(s: ShiftRow) {
   return shiftTotals(
     Number(s.openingCashKop),
-    s.receipts.map((r) => ({ type: r.type, status: r.status, totalKop: Number(r.totalKop), cashKop: Number(r.cashKop), cardKop: Number(r.cardKop), discountKop: Number(r.discountKop) })),
+    s.receipts.map((r) => ({ type: r.type, status: r.status, totalKop: Number(r.totalKop), cashKop: Number(r.cashKop), cardKop: Number(r.cardKop), discountKop: Number(r.discountKop), payKind: r.payKind, prepaidOffsetKop: Number(r.prepaidOffsetKop) })),
     s.cashOps.filter((o) => o.fiscalStatus !== "FAILED").map((o) => ({ type: o.type, amountKop: Number(o.amountKop) })),
   );
 }

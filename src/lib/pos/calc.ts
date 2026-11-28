@@ -112,6 +112,10 @@ export interface ShiftReceiptLite {
   cashKop: number;
   cardKop: number;
   discountKop: number;
+  /** Назначение чека; без поля — обычная продажа или возврат. */
+  payKind?: "SALE" | "PREPAYMENT" | "SETTLEMENT" | "PREPAY_REFUND";
+  /** Зачтено предоплаты (только окончательный расчёт). */
+  prepaidOffsetKop?: number;
 }
 
 export interface CashOpLite {
@@ -138,6 +142,19 @@ export interface ShiftTotals {
   pendingCount: number;
   cancelledCount: number;
   averageKop: number;
+  /** Предоплаты (авансы) за смену: принятые деньги, не выручка. */
+  prepaymentsCount: number;
+  prepaymentsKop: number;
+  prepaymentsCashKop: number;
+  prepaymentsCardKop: number;
+  /** Возвраты предоплат (отмена заказа, переплата при сборке). */
+  prepayRefundsCount: number;
+  prepayRefundsKop: number;
+  prepayRefundsCashKop: number;
+  prepayRefundsCardKop: number;
+  /** Окончательные расчёты по заказам: сколько предоплаты зачтено в выручку. */
+  settlementsCount: number;
+  prepaidOffsetKop: number;
 }
 
 /** Итоги смены (X- и Z-отчёт). Аннулированные чеки не учитываются, неотправленные в ККТ — учитываются и считаются отдельно. */
@@ -146,11 +163,19 @@ export function shiftTotals(openingCashKop: number, receipts: ShiftReceiptLite[]
     salesCount: 0, salesKop: 0, salesCashKop: 0, salesCardKop: 0, discountKop: 0,
     refundsCount: 0, refundsKop: 0, refundsCashKop: 0, refundsCardKop: 0,
     cashInKop: 0, cashOutKop: 0, netKop: 0, expectedCashKop: 0, pendingCount: 0, cancelledCount: 0, averageKop: 0,
+    prepaymentsCount: 0, prepaymentsKop: 0, prepaymentsCashKop: 0, prepaymentsCardKop: 0,
+    prepayRefundsCount: 0, prepayRefundsKop: 0, prepayRefundsCashKop: 0, prepayRefundsCardKop: 0, settlementsCount: 0, prepaidOffsetKop: 0,
   };
   for (const r of receipts) {
     if (r.status === "CANCELLED") { t.cancelledCount++; continue; }
     if (r.status !== "FISCALIZED") t.pendingCount++;
-    if (r.type === "SALE") {
+    if (r.payKind === "PREPAYMENT") {
+      // Аванс: деньги в кассе есть, выручки ещё нет.
+      t.prepaymentsCount++; t.prepaymentsKop += r.totalKop; t.prepaymentsCashKop += r.cashKop; t.prepaymentsCardKop += r.cardKop;
+    } else if (r.payKind === "PREPAY_REFUND") {
+      t.prepayRefundsCount++; t.prepayRefundsKop += r.totalKop; t.prepayRefundsCashKop += r.cashKop; t.prepayRefundsCardKop += r.cardKop;
+    } else if (r.type === "SALE") {
+      if (r.payKind === "SETTLEMENT") { t.settlementsCount++; t.prepaidOffsetKop += r.prepaidOffsetKop ?? 0; }
       t.salesCount++; t.salesKop += r.totalKop; t.salesCashKop += r.cashKop; t.salesCardKop += r.cardKop; t.discountKop += r.discountKop;
     } else {
       t.refundsCount++; t.refundsKop += r.totalKop; t.refundsCashKop += r.cashKop; t.refundsCardKop += r.cardKop;
@@ -161,7 +186,7 @@ export function shiftTotals(openingCashKop: number, receipts: ShiftReceiptLite[]
     else t.cashOutKop += o.amountKop;
   }
   t.netKop = t.salesKop - t.refundsKop;
-  t.expectedCashKop = openingCashKop + t.salesCashKop - t.refundsCashKop + t.cashInKop - t.cashOutKop;
+  t.expectedCashKop = openingCashKop + t.salesCashKop + t.prepaymentsCashKop - t.refundsCashKop - t.prepayRefundsCashKop + t.cashInKop - t.cashOutKop;
   t.averageKop = t.salesCount ? Math.round(t.salesKop / t.salesCount) : 0;
   return t;
 }

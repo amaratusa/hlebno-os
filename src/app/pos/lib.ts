@@ -13,6 +13,9 @@ export interface Cashier { id: string; name: string; role: string; canApprove: b
 export interface ShiftTotals {
   salesCount: number; salesKop: number; salesCashKop: number; salesCardKop: number; discountKop: number; refundsCount: number; refundsKop: number;
   refundsCashKop: number; refundsCardKop: number; cashInKop: number; cashOutKop: number; netKop: number; expectedCashKop: number; pendingCount: number; cancelledCount: number; averageKop: number;
+  /** Предоплаты по заказам (аванс, не выручка). Нет в Z-отчётах, закрытых до появления предоплат. */
+  prepaymentsCount?: number; prepaymentsKop?: number; prepaymentsCashKop?: number; prepaymentsCardKop?: number;
+  prepayRefundsCount?: number; prepayRefundsKop?: number; prepayRefundsCashKop?: number; prepayRefundsCardKop?: number; settlementsCount?: number; prepaidOffsetKop?: number;
 }
 export interface Shift {
   id: string; number: number; status: "OPEN" | "CLOSED"; openedAt: string; closedAt: string | null; openingCashKop: number; countedCashKop: number | null;
@@ -22,7 +25,7 @@ export interface Shift {
 }
 export interface ReceiptLine { id: string; productId: string | null; name: string; isWeighted: boolean; unit: string; qtyMilli: number; priceKop: number; discountKop: number; amountKop: number; refundedQtyMilli: number }
 export interface Receipt {
-  id: string; clientId: string; number: number; shiftId: string; shiftNumber?: number; type: "SALE" | "REFUND"; status: "PENDING" | "FISCALIZED" | "FAILED" | "CANCELLED";
+  id: string; clientId: string; number: number; shiftId: string; shiftNumber?: number; type: "SALE" | "REFUND"; payKind?: "SALE" | "PREPAYMENT" | "SETTLEMENT" | "PREPAY_REFUND"; orderNumber?: number | null; prepaidOffsetKop?: number; prepayMethod?: string | null; status: "PENDING" | "FISCALIZED" | "FAILED" | "CANCELLED";
   soldAt: string; subtotalKop: number; discountKop: number; totalKop: number; cashKop: number; cardKop: number; tenderedKop: number; changeKop: number;
   customerContact: string | null; fiscalMode: string; fiscalDocNumber: number | null; fiscalSign: string | null; fiscalReceiptNumber: number | null; fnNumber: string | null;
   fiscalAt: string | null; fiscalError: string | null; cancelReason: string | null; offline: boolean; refundOfId: string | null;

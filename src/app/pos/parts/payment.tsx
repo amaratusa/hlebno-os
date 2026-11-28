@@ -24,7 +24,7 @@ function quickCash(total: number): number[] {
   return [...out].sort((a, b) => a - b).slice(0, 5);
 }
 
-export function PaymentDialog({ open, totalKop, terminal, onClose, onPay }: { open: boolean; totalKop: number; terminal: CardTerminalAdapter; onClose: () => void; onPay: (p: PayInput) => Promise<void> }) {
+export function PaymentDialog({ open, totalKop, terminal, onClose, onPay, title = "Оплата", dueLabel = "К оплате", submitLabel = "Пробить чек" }: { open: boolean; totalKop: number; terminal: CardTerminalAdapter; onClose: () => void; onPay: (p: PayInput) => Promise<void>; title?: string; dueLabel?: string; submitLabel?: string }) {
   const [method, setMethod] = useState<"cash" | "card" | "mixed">("cash");
   const [cash, setCash] = useState("");
   const [cardPart, setCardPart] = useState("");
@@ -73,8 +73,8 @@ export function PaymentDialog({ open, totalKop, terminal, onClose, onPay }: { op
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) { reset(); onClose(); } }}>
       <DialogContent className="max-h-[94dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Оплата</DialogTitle>
-          <DialogDescription>К оплате <span className="num font-semibold text-foreground">{formatRub(totalKop)}</span></DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{dueLabel} <span className="num font-semibold text-foreground">{formatRub(totalKop)}</span></DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-3 gap-2">
           {tabs.map((t) => (
@@ -147,7 +147,7 @@ export function PaymentDialog({ open, totalKop, terminal, onClose, onPay }: { op
           </div>
         </div>
         <BigButton className="h-14 text-lg" disabled={!canPay} onClick={pay}>
-          {busy && <Loader2 className="animate-spin" />} Пробить чек · {formatRub(totalKop)}
+          {busy && <Loader2 className="animate-spin" />} {submitLabel} · {formatRub(totalKop)}
         </BigButton>
       </DialogContent>
     </Dialog>

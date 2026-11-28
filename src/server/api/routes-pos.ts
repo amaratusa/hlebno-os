@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineRoute as r, type RouteDef } from "./router";
 import * as P from "@/lib/schemas-pos";
 import * as pos from "../services/pos";
+import * as pre from "../services/preorders";
 import { posInsights } from "../services/pos-insights";
 import * as display from "../services/pos-display";
 import * as writeoffs from "../services/ops/writeoffs";
@@ -64,6 +65,15 @@ export const posRoutes: RouteDef[] = [
   r({ method: "POST", path: "/pos/receipts/:id/cancel", tag: "POS", summary: "Аннулировать непробитый чек", body: P.posCancelSchema, handler: async ({ ctx, req, params, body }) => pos.cancelReceipt(await actor(ctx, req), params.id, body) }),
   r({ method: "POST", path: "/pos/receipts/:id/retry", tag: "POS", summary: "Повторить пробитие чека", handler: async ({ ctx, req, params }) => pos.retryFiscal(await actor(ctx, req), params.id) }),
   r({ method: "POST", path: "/pos/fiscal/:kind/:id", tag: "POS", summary: "Результат ККТ от кассы (receipt, shift-open, shift-close, cash)", body: P.fiscalAckSchema, handler: async ({ ctx, req, params, body }) => pos.fiscalAck(await actor(ctx, req), params.kind, params.id, body) }),
+
+  // Заказы на кассе: предоплата, сборка по факту, окончательный расчёт, отмена с возвратом предоплаты.
+  r({ method: "GET", path: "/pos/orders", tag: "POS", summary: "Заказы точки для кассы: открытые и закрытые за сутки, с остатком к оплате и платежами", handler: ({ ctx, query }) => pre.posOrders(ctx, outletParam(query)) }),
+  r({ method: "GET", path: "/pos/order-context", tag: "POS", summary: "Режим ККТ, открытая смена и подтверждающие для оплаты заказа вне кассы", handler: ({ ctx, query }) => pre.orderPosContext(ctx, outletParam(query)) }),
+  r({ method: "GET", path: "/pos/orders/:id", tag: "POS", summary: "Заказ для кассы", handler: ({ ctx, params }) => pre.posOrder(ctx, params.id) }),
+  r({ method: "POST", path: "/pos/orders/:id/prepay", tag: "POS", summary: "Принять предоплату по заказу: чек предоплаты (аванс, не выручка)", body: P.orderPrepaySchema, created: true, handler: async ({ ctx, req, params, body }) => pre.takePrepayment(await actor(ctx, req), params.id, body) }),
+  r({ method: "POST", path: "/pos/orders/:id/assemble", tag: "POS", summary: "Сборка: фактический вес по позициям, пересчёт суммы заказа", body: P.orderAssembleSchema, handler: ({ ctx, params, body }) => pre.assembleOrder(ctx, params.id, body) }),
+  r({ method: "POST", path: "/pos/orders/:id/settle", tag: "POS", summary: "Выдать заказ: окончательный расчёт с зачётом предоплаты, доплата или возврат переплаты", body: P.orderSettleSchema, created: true, handler: async ({ ctx, req, params, body }) => pre.settleOrder(await actor(ctx, req), params.id, body) }),
+  r({ method: "POST", path: "/pos/orders/:id/cancel", tag: "POS", summary: "Отменить заказ; предоплата возвращается чеком возврата", body: P.orderCancelRefundSchema, handler: async ({ ctx, req, params, body }) => pre.cancelOrderWithRefund(await actor(ctx, req), params.id, body) }),
 
   r({ method: "POST", path: "/pos/display/session", tag: "POS", summary: "Сессия экрана покупателя: код и ссылка для другого устройства", body: P.displaySessionSchema, handler: ({ ctx, body }) => display.ensurePosDisplay(ctx, body.outletId, body.terminalKey, body.rotate) }),
   r({ method: "POST", path: "/pos/display", tag: "POS", summary: "Опубликовать состояние чека на экран покупателя", body: P.displayPushSchema, handler: ({ ctx, body }) => display.pushPosDisplay(ctx, body.outletId, body.terminalKey, body.state, body.at) }),

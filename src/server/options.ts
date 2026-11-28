@@ -42,6 +42,6 @@ export async function financeCategoryOptions(): Promise<(Opt & { kind: string })
 export async function customerOptions(): Promise<Opt[]> {
   return (await db.customer.findMany({ orderBy: { name: "asc" }, take: 5000 })).map((c) => ({ value: c.id, label: c.phone ? `${c.name} · ${c.phone}` : c.name }));
 }
-export async function zoneOptions(): Promise<(Opt & { priceKop: number; minOrderKop: number | null })[]> {
-  return (await db.deliveryZone.findMany({ where: { isActive: true }, orderBy: { name: "asc" } })).map((z) => ({ value: z.id, label: z.name, priceKop: Number(z.priceKop), minOrderKop: z.minOrderKop === null ? null : Number(z.minOrderKop) }));
+export async function zoneOptions(): Promise<(Opt & { priceKop: number; minOrderKop: number | null; freeFromKop: number | null })[]> {
+  return (await db.deliveryZone.findMany({ where: { isActive: true }, orderBy: { name: "asc" } })).map((z) => ({ value: z.id, label: z.name, priceKop: Number(z.priceKop), minOrderKop: z.minOrderKop === null ? null : Number(z.minOrderKop), freeFromKop: z.freeFromKop === null ? null : Number(z.freeFromKop) }));
 }

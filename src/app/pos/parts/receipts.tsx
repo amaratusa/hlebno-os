@@ -17,6 +17,13 @@ const STATUS: Record<Receipt["status"], [string, Tone]> = {
   FISCALIZED: ["Пробит", "olive"], PENDING: ["Ждёт ККТ", "warning"], FAILED: ["Ошибка ККТ", "danger"], CANCELLED: ["Аннулирован", "neutral"],
 };
 
+export function receiptKind(r: Pick<Receipt, "type" | "payKind">): string {
+  if (r.payKind === "PREPAYMENT") return "Предоплата";
+  if (r.payKind === "SETTLEMENT") return "Расчёт по заказу";
+  if (r.payKind === "PREPAY_REFUND") return "Возврат предоплаты";
+  return r.type === "REFUND" ? "Возврат" : "Чек";
+}
+
 export function ReceiptStatus({ r }: { r: Receipt }) {
   const [label, tone] = STATUS[r.status];
   return <Pill tone={tone}>{label}{r.status === "FISCALIZED" && r.fiscalMode === "emulator" ? " · эмулятор" : ""}</Pill>;
@@ -69,7 +76,7 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
         <SheetHeader className="border-b">
           <SheetTitle className="flex items-center gap-2">
             {sel && <Button variant="ghost" size="icon-sm" onClick={() => setSel(null)} aria-label="Назад к списку"><ArrowLeft /></Button>}
-            {sel ? `${sel.type === "REFUND" ? "Возврат" : "Чек"} №${sel.shiftNumber ?? ""}${sel.shiftNumber ? "-" : ""}${sel.number}` : "Чеки"}
+            {sel ? `${receiptKind(sel)} №${sel.shiftNumber ?? ""}${sel.shiftNumber ? "-" : ""}${sel.number}` : "Чеки"}
           </SheetTitle>
           <SheetDescription>{sel ? formatDateTime(sel.soldAt) : "Текущая смена. Поиск — по номеру чека (смена-чек) или номеру ФД за любые дни."}</SheetDescription>
         </SheetHeader>
@@ -85,8 +92,8 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
               ) : list.map((r) => (
                 <button key={r.id} type="button" onClick={() => openReceipt(r)} className="flex w-full items-center justify-between gap-3 border-b px-4 py-3 text-left hover:bg-muted/60">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-sm font-medium">{r.type === "REFUND" ? "Возврат" : "Чек"} №{r.shiftNumber}-{r.number} <ReceiptStatus r={r} /></div>
-                    <div className="truncate text-xs text-muted-foreground">{formatDateTime(r.soldAt)} · {r.cashier.name} · {r.lines.length} поз.</div>
+                    <div className="flex items-center gap-2 text-sm font-medium">{receiptKind(r)} №{r.shiftNumber}-{r.number} <ReceiptStatus r={r} /></div>
+                    <div className="truncate text-xs text-muted-foreground">{formatDateTime(r.soldAt)} · {r.cashier.name}{r.orderNumber ? ` · заказ №${r.orderNumber}` : ` · ${r.lines.length} поз.`}</div>
                   </div>
                   <span className={cn("num shrink-0 font-semibold", r.type === "REFUND" && "text-destructive", r.status === "CANCELLED" && "text-muted-foreground line-through")}>{r.type === "REFUND" ? "−" : ""}{formatRub(r.totalKop)}</span>
                 </button>
@@ -100,7 +107,7 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
             <div className="rounded-xl border">
               {sel.lines.map((l) => {
                 const left = l.qtyMilli - l.refundedQtyMilli;
-                const canRefund = sel.type === "SALE" && sel.status === "FISCALIZED" && left > 0;
+                const canRefund = sel.type === "SALE" && !sel.payKind?.match(/^(PREPAYMENT|SETTLEMENT)$/) && sel.status === "FISCALIZED" && left > 0;
                 const qn = refund[l.id] ?? 0;
                 return (
                   <div key={l.id} className="border-b px-3 py-2 text-sm last:border-b-0">
@@ -131,14 +138,17 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
               <dt className="text-muted-foreground">Кассир</dt><dd>{sel.cashier.name}</dd>
               <dt className="text-muted-foreground">ФД / ФП</dt><dd className="num">{sel.fiscalDocNumber ?? "—"} / {sel.fiscalSign ?? "—"}</dd>
               <dt className="text-muted-foreground">ФН</dt><dd className="num">{sel.fnNumber ?? "—"}</dd>
+              {sel.orderNumber && <><dt className="text-muted-foreground">Заказ</dt><dd>№{sel.orderNumber}</dd></>}
+              {sel.payKind === "PREPAYMENT" && <><dt className="text-muted-foreground">Расчёт</dt><dd>{sel.prepayMethod === "fullPrepayment" ? "Предоплата 100%" : sel.prepayMethod === "advance" ? "Аванс" : "Предоплата (частичная)"} · не выручка</dd></>}
+              {sel.payKind === "SETTLEMENT" && <><dt className="text-muted-foreground">Зачтено аванса</dt><dd className="num">{formatRub(sel.prepaidOffsetKop ?? 0)}</dd></>}
               {sel.customerContact && <><dt className="text-muted-foreground">Эл. чек</dt><dd>{sel.customerContact}</dd></>}
               {sel.cancelReason && <><dt className="text-muted-foreground">Причина</dt><dd>{sel.cancelReason}</dd></>}
             </dl>
             {(sel.status === "PENDING" || sel.status === "FAILED") && (
               <div className="mt-4 grid gap-2">
                 <Button className="h-11 rounded-xl" disabled={busy} onClick={async () => { setBusy(true); try { await onRetry(sel); setSel(null); void load(); } finally { setBusy(false); } }}><RefreshCw /> Повторить пробитие</Button>
-                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Причина аннулирования" className="h-10 rounded-xl" />
-                <Button variant="destructive" className="h-11 rounded-xl" disabled={busy || reason.trim().length < 3} onClick={async () => { setBusy(true); try { if (await onCancel(sel, reason.trim())) { setSel(null); void load(); } } finally { setBusy(false); } }}><XCircle /> Аннулировать чек</Button>
+                {sel.payKind !== "SETTLEMENT" && sel.payKind !== "PREPAY_REFUND" && <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Причина аннулирования" className="h-10 rounded-xl" />}
+                {sel.payKind !== "SETTLEMENT" && sel.payKind !== "PREPAY_REFUND" && <Button variant="destructive" className="h-11 rounded-xl" disabled={busy || reason.trim().length < 3} onClick={async () => { setBusy(true); try { if (await onCancel(sel, reason.trim())) { setSel(null); void load(); } } finally { setBusy(false); } }}><XCircle /> Аннулировать чек</Button>}
               </div>
             )}
             {sel.type === "SALE" && sel.status === "FISCALIZED" && sel.lines.some((l) => l.qtyMilli > l.refundedQtyMilli) && (

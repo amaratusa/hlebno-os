@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { useConfirm } from "@/components/kit/confirm";
 import { api } from "@/lib/api-client";
+import { OrderPayPanel, PayPills, useOrderCtx, type PosOrder } from "@/app/pos/parts/preorders";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, formatQty, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
@@ -20,11 +21,31 @@ interface Order {
   legalEntityId: string; outletId: string | null; customerId: string | null; dueAt: string | null; createdAt: string; isDelivery: boolean; address: string | null; zoneId: string | null;
   deliveryFeeKop: number; discountKop: number; totalKop: number; comment: string | null; externalId: string | null;
   customer: { id: string; name: string; phone: string | null } | null; outlet: { name: string } | null; zone: { name: string } | null; promoCode: { code: string } | null;
-  lines: { id: string; productId: string | null; name: string; qtyMilli: number; priceKop: number; amountKop: number }[];
+  lines: { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli?: number | null; priceKop: number; amountKop: number }[];
+  prepaidKop?: number; orderedTotalKop?: number | null; assembledAt?: string | null;
   delivery: { status: keyof typeof DELIVERY_STATUS_LABELS; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
 }
 
-export function OrderView({ order: o, opts, canEdit }: { order: Order; opts: OrderOpts | null; canEdit: boolean }) {
+/** «Оплата и расчёт»: предоплата, сборка по факту, выдача и отмена с возвратом — те же операции, что на кассе. */
+function OrderPaySection({ orderId, outletId, onChanged }: { orderId: string; outletId: string | null; onChanged: () => void }) {
+  const [order, setOrder] = useState<PosOrder | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const { ctx, err: ctxErr, reload } = useOrderCtx(outletId);
+  const load = useCallback(async () => {
+    try { setOrder(await api<PosOrder>("GET", `/pos/orders/${orderId}`)); setErr(null); } catch (e) { setErr(e instanceof Error ? e.message : "Не удалось загрузить оплату"); }
+  }, [orderId]);
+  useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load]);
+  return (
+    <Section padded title="Оплата и расчёт" actions={order && <PayPills order={order} />} description="Предоплата — не выручка: выручка засчитывается при выдаче заказа">
+      {!outletId ? <p className="text-sm text-muted-foreground">Укажите точку заказа («Изменить»), чтобы принимать оплату.</p>
+        : err || ctxErr ? <p className="text-sm text-destructive">{err ?? ctxErr}</p>
+        : !order ? <p className="text-sm text-muted-foreground">Загрузка…</p>
+        : <OrderPayPanel order={order} ctx={ctx} onChanged={async () => { await Promise.all([load(), reload()]); onChanged(); }} />}
+    </Section>
+  );
+}
+
+export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
@@ -39,7 +60,7 @@ export function OrderView({ order: o, opts, canEdit }: { order: Order; opts: Ord
       <Link href="/orders" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Заказы</Link>
       <PageHeader
         title={`Заказ №${o.number}`}
-        eyebrow={<div className="flex gap-1"><Pill tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABELS[o.status]}</Pill><Pill tone={o.paymentStatus === "PAID" ? "olive" : "neutral"}>{ORDER_PAYMENT_LABELS[o.paymentStatus]}</Pill></div>}
+        eyebrow={<div className="flex gap-1"><Pill tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABELS[o.status]}</Pill><Pill tone={o.paymentStatus === "PAID" ? "olive" : o.paymentStatus === "PARTIAL" ? "warning" : "neutral"}>{ORDER_PAYMENT_LABELS[o.paymentStatus]}</Pill></div>}
         description={`${ORDER_SOURCE_LABELS[o.source]}${o.externalId ? ` · №${o.externalId} на сайте` : ""} · создан ${formatDateTime(o.createdAt)}${o.dueAt ? ` · к ${formatDateTime(o.dueAt)}` : ""}`}
         actions={canEdit && !edit && (
           <>
@@ -63,7 +84,7 @@ export function OrderView({ order: o, opts, canEdit }: { order: Order; opts: Ord
                 <thead className="text-xs text-muted-foreground"><tr className="border-b"><th className="px-3 py-2 text-left font-medium">Позиция</th><th className="px-3 py-2 text-right font-medium">Кол-во</th><th className="px-3 py-2 text-right font-medium">Цена</th><th className="px-3 py-2 text-right font-medium">Сумма</th></tr></thead>
                 <tbody>
                   {o.lines.map((l) => (
-                    <tr key={l.id} className="border-b"><td className="px-3 py-2">{l.name}</td><td className="num px-3 py-2 text-right">{formatQty(l.qtyMilli)}</td><td className="num px-3 py-2 text-right">{formatRub(l.priceKop)}</td><td className="num px-3 py-2 text-right">{formatRub(l.amountKop)}</td></tr>
+                    <tr key={l.id} className="border-b"><td className="px-3 py-2">{l.name}</td><td className="num px-3 py-2 text-right">{l.packedQtyMilli != null && l.packedQtyMilli !== l.qtyMilli ? <>{formatQty(l.packedQtyMilli)} <span className="text-xs text-muted-foreground">из {formatQty(l.qtyMilli)}</span></> : formatQty(l.qtyMilli)}</td><td className="num px-3 py-2 text-right">{formatRub(l.priceKop)}</td><td className="num px-3 py-2 text-right">{formatRub(l.amountKop)}</td></tr>
                   ))}
                   <tr className="text-muted-foreground"><td className="px-3 py-1.5" colSpan={3}>Товары</td><td className="num px-3 py-1.5 text-right">{formatRub(subtotal)}</td></tr>
                   {o.discountKop > 0 && <tr className="text-muted-foreground"><td className="px-3 py-1.5" colSpan={3}>Скидка{o.promoCode ? ` (промокод ${o.promoCode.code})` : ""}</td><td className="num px-3 py-1.5 text-right">−{formatRub(o.discountKop)}</td></tr>}
@@ -74,6 +95,7 @@ export function OrderView({ order: o, opts, canEdit }: { order: Order; opts: Ord
             </div>
           </Section>
           <div className="space-y-4">
+            {canPos && <OrderPaySection orderId={o.id} outletId={o.outletId ?? opts?.outlets[0]?.value ?? null} onChanged={() => router.refresh()} />}
             <Section padded title="Клиент">
               {o.customer ? (
                 <div className="text-sm"><Link className="font-medium hover:underline" href={`/customers?q=${encodeURIComponent(o.customer.name)}`}>{o.customer.name}</Link>{o.customer.phone && <div className="text-muted-foreground">{o.customer.phone}</div>}</div>

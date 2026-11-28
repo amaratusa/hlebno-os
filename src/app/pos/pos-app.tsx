@@ -5,7 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import {
   Banknote, ChevronDown, CloudOff, Cpu, KeyRound, LayoutDashboard, Loader2, Lock, LogOut, Menu, Minus, MonitorSmartphone, Percent, Plus,
-  ClipboardMinus, LayoutGrid, ListTodo, MessagesSquare, MonitorCheck, MonitorOff, Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
+  ClipboardList, ClipboardMinus, LayoutGrid, ListTodo, MessagesSquare, MonitorCheck, MonitorOff, Receipt as ReceiptIcon, RefreshCw, ScanBarcode, Search, Settings2, ShoppingBasket, Trash2, UserRound, Wifi, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,6 +29,7 @@ import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDial
 import { DisplayPairDialog, type DisplaySession } from "./parts/display-pair";
 import { PaymentDialog, type PayInput } from "./parts/payment";
 import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
+import { PreordersSheet } from "./parts/preorders";
 import { SmartPanel, type Insights } from "./parts/smart";
 import { CoachStrip } from "./parts/coach";
 import { ShiftRecapCard, type ShiftRecap } from "./parts/recap";
@@ -55,6 +56,7 @@ export function PosApp() {
   const [cartOpen, setCartOpen] = useState(false);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [receiptsKey, setReceiptsKey] = useState(0);
+  const [ordersOpen, setOrdersOpen] = useState(false);
   const [demoHidden, setDemoHidden] = useState(() => typeof window !== "undefined" && window.sessionStorage.getItem("hos_pos_demo_banner") === "0");
   const [xShift, setXShift] = useState<Shift | null>(null);
   const [xPrinting, setXPrinting] = useState(false);
@@ -670,6 +672,7 @@ export function PosApp() {
             <Button variant="ghost" className="h-9 shrink-0 px-2 text-xs sm:text-sm" onClick={changeCashier} title="Сменить кассира">Сменить<span className="hidden xl:inline">&nbsp;кассира</span></Button>
           </div>
           <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="hidden sm:flex" />
+          <Button variant="outline" className="h-9 px-2.5" disabled={!outletId} onClick={() => setOrdersOpen(true)} aria-label="Предзаказы"><ClipboardList /><span className="hidden lg:inline">Заказы</span></Button>
           <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)}><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-9 px-2.5" aria-label="Меню кассы"><Menu /><ChevronDown className="hidden sm:block" /></Button></DropdownMenuTrigger>
@@ -684,6 +687,7 @@ export function PosApp() {
                 </>
               ) : <DropdownMenuItem onSelect={() => setOpenShiftOpen(true)}>Открыть смену</DropdownMenuItem>}
               <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!outletId} onSelect={() => setOrdersOpen(true)}><ClipboardList /> Предзаказы</DropdownMenuItem>
               <DropdownMenuItem onSelect={changeCashier}><Lock /> Сменить кассира</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void openPin()}><KeyRound /> PIN для кассы</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { setDisplayOpen(true); void ensureDisplay(false).catch(() => undefined); }}><MonitorSmartphone /> Экран покупателя</DropdownMenuItem>
@@ -800,6 +804,7 @@ export function PosApp() {
         onRotate={() => { setDisplayBusy(true); void ensureDisplay(true).catch((e) => toast.error(e instanceof Error ? e.message : "Не удалось обновить код")).finally(() => setDisplayBusy(false)); }}
       />
       <PaymentDialog open={payOpen} totalKop={priced.totalKop} terminal={terminal} onClose={() => setPayOpen(false)} onPay={checkout} />
+      {outletId && <PreordersSheet open={ordersOpen} onOpenChange={setOrdersOpen} outletId={outletId} onChanged={() => { void refreshShift(); setReceiptsKey((k) => k + 1); }} />}
       <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
       <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />
       {closeOpen && shift && <CloseShiftDialog shift={shift} onClose={() => setCloseOpen(false)} onConfirm={closeShift} />}

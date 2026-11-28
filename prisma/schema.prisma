@@ -1214,6 +1214,7 @@ enum OrderSource {
 
 enum PaymentStatus {
   UNPAID
+  PARTIAL
   PAID
   REFUNDED
 }
@@ -1242,11 +1243,21 @@ model Order {
   externalId     String?       @unique
   comment        String?
   createdById    String?
+  /// Чистая предоплата (аванс): принято минус возвращено. После выдачи — сумма, зачтённая в окончательном расчёте.
+  prepaidKop     BigInt        @default(0)
+  /// Сумма заказа до сборки по фактическому весу (заполняется при первой сборке).
+  orderedTotalKop BigInt?
+  assembledAt    DateTime?
+  assembledById  String?
+  /// Окончательный расчёт проведён (выручка признана).
+  settledAt      DateTime?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
   lines    OrderLine[]
   delivery Delivery?
+  payments OrderPayment[]
+  receipts PosReceipt[]
 
   @@unique([number])
   @@index([status])
@@ -1259,9 +1270,41 @@ model OrderLine {
   productId String?
   product   Product? @relation(fields: [productId], references: [id])
   name      String
+  /// Заказано (г или шт × 1000).
   qtyMilli  Int
+  /// Фактически собрано; после сборки amountKop пересчитан по этому количеству.
+  packedQtyMilli Int?
   priceKop  BigInt
   amountKop BigInt
+}
+
+/// Платежи по заказу: предоплата, окончательный расчёт, возврат предоплаты. Каждый связан с чеком кассы и сменой.
+enum OrderPaymentKind {
+  PREPAYMENT
+  SETTLEMENT
+  REFUND
+}
+
+model OrderPayment {
+  id        String           @id @default(cuid())
+  orderId   String
+  order     Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  kind      OrderPaymentKind
+  /// Деньги, принятые (или возвращённые) в этой операции: наличные + карта.
+  amountKop BigInt
+  cashKop   BigInt           @default(0)
+  cardKop   BigInt           @default(0)
+  /// Только для окончательного расчёта: сколько предоплаты зачтено.
+  offsetKop BigInt           @default(0)
+  receiptId String           @unique
+  receipt   PosReceipt       @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  shiftId   String
+  outletId  String
+  createdById String?
+  createdAt DateTime         @default(now())
+
+  @@index([orderId])
+  @@index([shiftId])
 }
 
 model DeliveryZone {
@@ -1269,6 +1312,8 @@ model DeliveryZone {
   name        String
   priceKop    BigInt   @default(0)
   minOrderKop BigInt?
+  /// Доставка бесплатна, если сумма заказа (после скидки) не меньше этой.
+  freeFromKop BigInt?
   description String?
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
@@ -1668,6 +1713,14 @@ enum PosReceiptType {
   REFUND
 }
 
+/// Назначение чека: обычная продажа, предоплата по заказу, окончательный расчёт с зачётом предоплаты, возврат предоплаты.
+enum PosPayKind {
+  SALE
+  PREPAYMENT
+  SETTLEMENT
+  PREPAY_REFUND
+}
+
 enum PosReceiptStatus {
   /// Записан, ждёт пробития в ККТ.
   PENDING
@@ -1727,13 +1780,23 @@ model PosReceipt {
   cancelledAt         DateTime?
   cancelReason        String?
   createdAt           DateTime         @default(now())
+  /// Заказ, к которому относится предоплата, расчёт или возврат предоплаты.
+  orderId             String?
+  order               Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  payKind             PosPayKind       @default(SALE)
+  /// Зачтено предоплаты в окончательном расчёте (тег 1215 «предварительная оплата (аванс)»).
+  prepaidOffsetKop    BigInt           @default(0)
+  /// Признак способа расчёта предоплатного чека: fullPrepayment | prepayment | advance (тег 1214).
+  prepayMethod        String?
 
   lines     PosReceiptLine[]
   movements StockMovement[]
+  orderPayment OrderPayment?
 
   @@unique([shiftId, number])
   @@index([outletId, soldAt])
   @@index([status])
+  @@index([orderId])
 }
 
 model PosReceiptLine {

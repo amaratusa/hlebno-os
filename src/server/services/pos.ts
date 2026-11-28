@@ -16,11 +16,13 @@ import type { RoleCode } from "@/lib/labels";
 import { discountBp, normalizeContact, priceCart, refundSplit, shiftExpired, shiftTotals, splitPayment } from "@/lib/pos/calc";
 import {
   AtolWebServerAdapter, EmulatorAdapter, FiscalError, newId, parseAtolSettings,
-  type AtolSettings, type FiscalAdapter, type FiscalResult, type FiscalTask,
+  type PayMethod, type AtolSettings, type FiscalAdapter, type FiscalResult, type FiscalTask,
 } from "@/lib/pos/fiscal";
 import type { z } from "zod";
 import type { atolSettingsSchema, posCancelSchema, posRefundSchema, posSaleSchema, fiscalAckSchema } from "@/lib/schemas-pos";
-import type { Prisma } from "@/generated/prisma/client";
+import type { Prisma, PosPayKind } from "@/generated/prisma/client";
+import { DELIVERY_LINE_NAME } from "@/lib/pos/preorder";
+import { recomputeOrderPay } from "./order-pay";
 import { recapAfterClose, type ShiftRecap } from "./earnings";
 
 export const POS_CASHIER_COOKIE = "hos_pos_cashier";
@@ -202,7 +204,7 @@ export async function setPin(ctx: AuthCtx, pin: string, userId?: string | null) 
 }
 
 /** Подтверждение управляющего: сам кассир с правом pos.approve или PIN сотрудника с этим правом. */
-async function approver(actor: PosActor, legalEntityId: string, approval: { userId: string; pin: string } | null | undefined, what: string): Promise<string> {
+export async function approver(actor: PosActor, legalEntityId: string, approval: { userId: string; pin: string } | null | undefined, what: string): Promise<string> {
   if (actor.cashier.permissions.has("pos.approve")) return actor.cashier.user.id;
   if (!approval) throw new AppError(403, `Нужно подтверждение управляющего: ${what}`, "approval_required");
   await checkPin(approval.userId, approval.pin);
@@ -213,7 +215,7 @@ async function approver(actor: PosActor, legalEntityId: string, approval: { user
 
 // ───────────────────────── Каталог ─────────────────────────
 
-async function outletOf(ctx: AuthCtx, id: string) {
+export async function outletOf(ctx: AuthCtx, id: string) {
   const o = await db.outlet.findUnique({ where: { id } });
   if (!o) throw notFound("Точка не найдена");
   assertEntity(ctx, o.legalEntityId);
@@ -252,7 +254,7 @@ type ShiftWithAll = Prisma.PosShiftGetPayload<{ include: { receipts: true; cashO
 function totalsOf(s: ShiftWithAll) {
   return shiftTotals(
     Number(s.openingCashKop),
-    s.receipts.map((r) => ({ type: r.type, status: r.status, totalKop: Number(r.totalKop), cashKop: Number(r.cashKop), cardKop: Number(r.cardKop), discountKop: Number(r.discountKop) })),
+    s.receipts.map((r) => ({ type: r.type, status: r.status, totalKop: Number(r.totalKop), cashKop: Number(r.cashKop), cardKop: Number(r.cardKop), discountKop: Number(r.discountKop), payKind: r.payKind, prepaidOffsetKop: Number(r.prepaidOffsetKop) })),
     s.cashOps.filter((o) => o.fiscalStatus !== "FAILED").map((o) => ({ type: o.type, amountKop: Number(o.amountKop) })),
   );
 }
@@ -293,7 +295,7 @@ export async function listShifts(ctx: AuthCtx, outletId: string) {
   return rows.map(shiftDto);
 }
 
-const operatorOf = (a: PosActor) => ({ name: a.cashier.user.name });
+export const operatorOf = (a: PosActor) => ({ name: a.cashier.user.name });
 
 export async function openShift(actor: PosActor, outletId: string, openingCashKop: number) {
   const o = await outletOf(actor.cashier, outletId);
@@ -375,7 +377,7 @@ export async function cashOperation(actor: PosActor, shiftId: string, type: "CAS
   return { op: serialize(op), task: f.status === "PENDING" ? f.task : null };
 }
 
-async function openShiftFor(outletId: string) {
+export async function openShiftFor(outletId: string) {
   const sh = await db.posShift.findFirst({ where: { outletId, status: "OPEN" } });
   if (!sh) throw conflict("Смена не открыта — откройте смену, чтобы пробивать чеки");
   if (shiftExpired(sh.openedAt)) throw conflict("Смена длится больше 24 часов — по закону её нужно закрыть (Z-отчёт) и открыть новую");
@@ -384,8 +386,8 @@ async function openShiftFor(outletId: string) {
 
 // ───────────────────────── Чеки ─────────────────────────
 
-type ReceiptFull = Prisma.PosReceiptGetPayload<{ include: { lines: true; cashier: { select: { name: true } }; approvedBy: { select: { name: true } }; refunds: { select: { id: true; status: true; totalKop: true; cardKop: true; lines: true } } } }>;
-const RECEIPT_INCLUDE = { lines: { orderBy: { sort: "asc" } }, cashier: { select: { name: true } }, approvedBy: { select: { name: true } }, refunds: { select: { id: true, status: true, totalKop: true, cardKop: true, lines: true } } } as const;
+type ReceiptFull = Prisma.PosReceiptGetPayload<{ include: { lines: true; order: { select: { number: true } }; cashier: { select: { name: true } }; approvedBy: { select: { name: true } }; refunds: { select: { id: true; status: true; totalKop: true; cardKop: true; lines: true } } } }>;
+export const RECEIPT_INCLUDE = { lines: { orderBy: { sort: "asc" } }, order: { select: { number: true } }, cashier: { select: { name: true } }, approvedBy: { select: { name: true } }, refunds: { select: { id: true, status: true, totalKop: true, cardKop: true, lines: true } } } as const;
 
 function refundedQty(r: ReceiptFull) {
   const m = new Map<string, { qty: number; amount: number }>();
@@ -401,23 +403,34 @@ function refundedQty(r: ReceiptFull) {
   return m;
 }
 
-function receiptDto(r: ReceiptFull) {
+export function receiptDto(r: ReceiptFull) {
   const refunded = refundedQty(r);
-  const { refunds, ...rest } = r;
+  const { refunds, order, ...rest } = r;
   return {
     ...serialize(rest),
+    orderNumber: order?.number ?? null,
     lines: r.lines.map((l) => ({ ...serialize(l), refundedQtyMilli: refunded.get(l.id)?.qty ?? 0 })),
     refunds: refunds.map((x) => ({ id: x.id, status: x.status, totalKop: Number(x.totalKop) })),
   };
 }
 
-function taskForReceipt(r: { type: "SALE" | "REFUND"; totalKop: bigint; cashKop: bigint; cardKop: bigint; tenderedKop: bigint; customerContact: string | null; electronicOnly: boolean; lines: { name: string; priceKop: bigint; qtyMilli: number; amountKop: bigint; isWeighted: boolean }[] }, taskId: string, operator: { name: string }): FiscalTask {
+function taskForReceipt(r: { type: "SALE" | "REFUND"; payKind?: PosPayKind; prepayMethod?: string | null; prepaidOffsetKop?: bigint; totalKop: bigint; cashKop: bigint; cardKop: bigint; tenderedKop: bigint; customerContact: string | null; electronicOnly: boolean; lines: { name: string; productId?: string | null; priceKop: bigint; qtyMilli: number; amountKop: bigint; isWeighted: boolean }[] }, taskId: string, operator: { name: string }): FiscalTask {
+  // Предоплата и её возврат: способ расчёта из чека (1214 «предоплата 100%» / «предоплата» / «аванс»), доставка — услуга (1212).
+  const prepay = r.payKind === "PREPAYMENT" || r.payKind === "PREPAY_REFUND";
+  const method: PayMethod = prepay ? ((r.prepayMethod as PayMethod | null) ?? "prepayment") : "fullPayment";
   return {
     id: taskId, kind: r.type === "SALE" ? "sell" : "sellReturn", operator,
     receipt: {
-      lines: r.lines.map((l) => ({ name: l.name, priceKop: Number(l.priceKop), qtyMilli: l.qtyMilli, amountKop: Number(l.amountKop), isWeighted: l.isWeighted })),
+      lines: r.lines.map((l) => {
+        const service = l.name === DELIVERY_LINE_NAME && !l.productId;
+        return {
+          name: l.name, priceKop: Number(l.priceKop), qtyMilli: l.qtyMilli, amountKop: Number(l.amountKop), isWeighted: l.isWeighted,
+          ...(prepay || service ? { paymentMethod: method, paymentObject: service ? ("service" as const) : ("commodity" as const) } : {}),
+        };
+      }),
       totalKop: Number(r.totalKop), cashKop: Number(r.cashKop), cardKop: Number(r.cardKop), tenderedKop: Number(r.tenderedKop),
       customerContact: r.customerContact, electronicOnly: r.electronicOnly,
+      ...(r.prepaidOffsetKop && Number(r.prepaidOffsetKop) > 0 ? { prepaidOffsetKop: Number(r.prepaidOffsetKop) } : {}),
     },
   };
 }
@@ -429,21 +442,21 @@ function fiscalData(res: FiscalResult) {
   };
 }
 
-async function outletWarehouse(outletId: string) {
+export async function outletWarehouse(outletId: string) {
   return db.warehouse.findFirst({ where: { outletId, isArchived: false }, orderBy: { createdAt: "asc" } });
 }
 
-async function getReceiptFull(id: string) {
+export async function getReceiptFull(id: string) {
   return db.posReceipt.findUnique({ where: { id }, include: RECEIPT_INCLUDE });
 }
 
-async function nextReceiptNumber(tx: Prisma.TransactionClient, shiftId: string) {
+export async function nextReceiptNumber(tx: Prisma.TransactionClient, shiftId: string) {
   const last = await tx.posReceipt.findFirst({ where: { shiftId }, orderBy: { number: "desc" }, select: { number: true } });
   return (last?.number ?? 0) + 1;
 }
 
 /** Выполнить фискализацию чека на сервере (эмулятор или ККТ в сети сервера) либо вернуть задание кассе. */
-async function fiscalizeReceipt(receiptId: string, operator: { name: string }) {
+export async function fiscalizeReceipt(receiptId: string, operator: { name: string }) {
   const r = (await getReceiptFull(receiptId))!;
   const s = await atolSettings();
   const shift = await db.posShift.findUnique({ where: { id: r.shiftId }, select: { number: true } });
@@ -631,8 +644,14 @@ export async function cancelReceipt(actor: PosActor, id: string, input: z.infer<
   assertEntity(actor.cashier, r.legalEntityId);
   if (r.status === "FISCALIZED") throw conflict("Чек уже пробит в ККТ — оформите возврат");
   if (r.status === "CANCELLED") throw conflict("Чек уже аннулирован");
+  if (r.payKind === "SETTLEMENT" || r.payKind === "PREPAY_REFUND") throw conflict("Чек расчёта по заказу нельзя аннулировать — повторите пробитие в списке чеков");
   const approvedById = await approver(actor, r.legalEntityId, input.approval, "аннулирование чека");
   await db.$transaction(async (tx) => {
+    if (r.payKind === "PREPAYMENT") {
+      // Предоплата не принята: убираем платёж по заказу и пересчитываем остаток.
+      await tx.orderPayment.deleteMany({ where: { receiptId: id } });
+      if (r.orderId) await recomputeOrderPay(tx, r.orderId);
+    }
     await tx.stockMovement.deleteMany({ where: { posReceiptId: id } });
     await tx.posReceipt.update({ where: { id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: input.reason, approvedById, saleId: null } });
     if (r.saleId) await tx.sale.delete({ where: { id: r.saleId } });
@@ -650,6 +669,8 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
   if (!orig) throw notFound("Чек не найден");
   assertEntity(ctx, orig.legalEntityId);
   if (orig.type !== "SALE") throw badRequest("Возврат оформляется только по чеку продажи");
+  if (orig.payKind === "PREPAYMENT") throw badRequest("Это чек предоплаты по заказу. Возврат предоплаты оформляется отменой заказа на кассе («Заказы» → заказ → «Отменить с возвратом»)");
+  if (orig.payKind === "SETTLEMENT") throw badRequest("Это чек окончательного расчёта по заказу: возврат по нему в этой версии оформляется вручную через руководителя");
   if (orig.status !== "FISCALIZED") throw conflict("Чек не пробит в ККТ — его можно аннулировать, а не вернуть");
   const shift = await openShiftFor(orig.outletId);
   const refunded = refundedQty(orig);
