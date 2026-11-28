@@ -104,7 +104,7 @@ export function ModifiersView({ groups, products, items, canEdit }: { groups: Gr
   const setOpt = (i: number, patch: Partial<OptForm>) => setForm((f) => f && { ...f, options: f.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
   const setEff = (i: number, patch: Partial<EffForm>) => setForm((f) => f && { ...f, options: f.options.map((o, j) => (j === i ? { ...o, effect: { ...o.effect, ...patch } } : o)) });
   const itemSelect = (value: string, onChange: (v: string) => void, label: string) => (
-    <select className={`${sel} flex-1`} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+    <select className={`${sel} min-w-36 flex-1`} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
       <option value="">{label}…</option>
       {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>)}
     </select>
