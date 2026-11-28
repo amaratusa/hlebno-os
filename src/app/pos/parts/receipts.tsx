@@ -151,7 +151,7 @@ export function ReceiptsSheet({ open, onOpenChange, shiftId, outletId, reloadKey
                 {sel.payKind !== "SETTLEMENT" && sel.payKind !== "PREPAY_REFUND" && <Button variant="destructive" className="h-11 rounded-xl" disabled={busy || reason.trim().length < 3} onClick={async () => { setBusy(true); try { if (await onCancel(sel, reason.trim())) { setSel(null); void load(); } } finally { setBusy(false); } }}><XCircle /> Аннулировать чек</Button>}
               </div>
             )}
-            {sel.type === "SALE" && sel.status === "FISCALIZED" && sel.lines.some((l) => l.qtyMilli > l.refundedQtyMilli) && (
+            {sel.type === "SALE" && (sel.payKind ?? "SALE") === "SALE" && sel.status === "FISCALIZED" && sel.lines.some((l) => l.qtyMilli > l.refundedQtyMilli) && (
               <div className="mt-4 grid gap-2">
                 <div className="flex gap-2">
                   <Button variant="outline" className="h-10 flex-1 rounded-xl" onClick={() => setRefund(Object.fromEntries(sel.lines.map((l) => [l.id, l.qtyMilli - l.refundedQtyMilli])))}>Выбрать всё</Button>
