@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 import "dotenv/config";
 
+// Тесты не ходят во внешнюю модель, даже если в .env есть ключ.
+delete process.env.AI_API_KEY;
+
 const alias = {
   "@": fileURLToPath(new URL("./src", import.meta.url)),
   "server-only": fileURLToPath(new URL("./tests/support/empty.ts", import.meta.url)),

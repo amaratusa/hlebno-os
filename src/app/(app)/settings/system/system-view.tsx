@@ -13,6 +13,7 @@ import { api } from "@/lib/api-client";
 
 interface S { aiAllowExternal: boolean; notifyOrders: boolean; notifyApprovals: boolean; notifyMessenger: boolean; onboardingDismissed: boolean; displayName: string }
 interface E { smtp: boolean; appUrl: string; rateLimit: boolean; site: boolean; ai: boolean; telegram: boolean }
+interface U { today: { calls: number; promptTokens: number; completionTokens: number; totalTokens: number }; week: { calls: number; promptTokens: number; completionTokens: number; totalTokens: number }; model: string | null }
 
 function Toggle({ id, label, hint, checked, disabled, onChange }: { id: string; label: string; hint: React.ReactNode; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -23,7 +24,7 @@ function Toggle({ id, label, hint, checked, disabled, onChange }: { id: string; 
   );
 }
 
-export function SystemView({ settings, env, canAi }: { settings: S; env: E; canAi: boolean }) {
+export function SystemView({ settings, env, aiUsage, canAi }: { settings: S; env: E; aiUsage: U; canAi: boolean }) {
   const router = useRouter();
   const [name, setName] = useState(settings.displayName);
   const save = async (key: string, value: boolean | string, msg = "Сохранено") => {
@@ -47,6 +48,13 @@ export function SystemView({ settings, env, canAi }: { settings: S; env: E; canA
             hint={<>Включайте только при наличии правового основания (договор с провайдером, отсутствие персональных данных в запросах). Передаются только агрегированные показатели, рассчитанные системой. {!canAi && "Меняет собственник или генеральный директор."}</>}
             checked={settings.aiAllowExternal} disabled={!canAi} onChange={(v) => save("ai.allowExternal", v)} />
           <p className="text-sm">Ключ провайдера (AI_API_KEY): {status(env.ai, "задан", "не задан")}</p>
+          {env.ai && aiUsage.model && <p className="mt-1 text-xs text-muted-foreground">Модель: <span className="num">{aiUsage.model}</span></p>}
+          <p className="mt-2 text-xs text-muted-foreground">
+            {aiUsage.today.calls
+              ? <>Расход сегодня: {aiUsage.today.calls} {aiUsage.today.calls === 1 ? "запрос" : aiUsage.today.calls < 5 ? "запроса" : "запросов"} · вход {aiUsage.today.promptTokens.toLocaleString("ru-RU")} · выход {aiUsage.today.completionTokens.toLocaleString("ru-RU")} · всего {aiUsage.today.totalTokens.toLocaleString("ru-RU")} токенов.</>
+              : "Сегодня запросов к модели ещё не было."}
+            {aiUsage.week.calls > 0 && <> За 7 дней: {aiUsage.week.calls} {aiUsage.week.calls === 1 ? "запрос" : aiUsage.week.calls < 5 ? "запроса" : "запросов"} · {aiUsage.week.totalTokens.toLocaleString("ru-RU")} токенов.</>}
+          </p>
         </Section>
         <Section padded title="Telegram-уведомления">
           <p className="mb-1 text-sm">Бот (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID): {status(env.telegram)}</p>

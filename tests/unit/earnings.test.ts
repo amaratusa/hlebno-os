@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aggregateReceipts, batchClean, boundReward, buildProfile, capToBudget, computeNorm, deliveryOnTime, forecastMonth, generateGoals, goalProgress,
-  achievableTarget, normBonus, quantile, recapText, stocktakeClean, uniqueLiveGoals, weekday, type ShiftData, type ShiftStat,
+  achievableTarget, normBonus, quantile, recapText, readableCoachFacts, stocktakeClean, uniqueLiveGoals, weekday, type ShiftData, type ShiftStat,
 } from "@/lib/calc/earnings";
 import { ROLE_PERMISSIONS, pinSessionPermissions, resolvePermissions } from "@/server/auth/permissions";
 
@@ -236,5 +236,21 @@ describe("коуч: без дубликатов целей", () => {
     ];
     const out = uniqueLiveGoals(goals);
     expect(out.map((g) => g.id).sort()).toEqual(["a", "d"]);
+  });
+});
+
+describe("факты для модели — суммы в рублях", () => {
+  it("не отдаёт сырые копейки, чтобы модель не приняла 35000 за 35 000 ₽", () => {
+    const line = readableCoachFacts({
+      revenueKop: 321_500, normKop: 5_280_000, receipts: 6, avgCheckKop: 53_583,
+      earnedKop: 35_000, goals: [{ title: "Средний чек", done: true, rewardKop: 20_000, label: "536 ₽" }, { title: "Выручка вечером", done: false, rewardKop: 15_000, label: "1 200 из 3 000 ₽" }],
+      bestHour: 18, tip: "Предлагайте напиток к выпечке.",
+    });
+    expect(line).toMatch(/выручка: 3\s?215 ₽/);
+    expect(line).toMatch(/норма: 52\s?800 ₽/);
+    expect(line).toMatch(/бонус за смену: 350 ₽/);
+    expect(line).not.toMatch(/321500/);
+    expect(line).toMatch(/выполнена/);
+    expect(line).toMatch(/не выполнена/);
   });
 });

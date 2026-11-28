@@ -577,6 +577,35 @@ export function recapText(f: RecapFacts): string {
   return parts.join(" ");
 }
 
+/** Факты для модели — суммы в рублях, чтобы копейки не принимались за рубли. */
+export function readableCoachFacts(facts: unknown): string {
+  const raw = typeof facts === "string" ? (() => { try { return JSON.parse(facts) as unknown; } catch { return facts; } })() : facts;
+  if (raw == null || typeof raw !== "object") return String(facts ?? "");
+  const o = raw as Record<string, unknown>;
+  const lines: string[] = [];
+  const rubField = (key: string, label: string) => {
+    if (typeof o[key] === "number") lines.push(`${label}: ${rub(o[key] as number)}`);
+  };
+  rubField("revenueKop", "выручка");
+  if (typeof o.normKop === "number") rubField("normKop", "норма");
+  if (typeof o.receipts === "number") lines.push(`чеков: ${o.receipts}`);
+  rubField("avgCheckKop", "средний чек");
+  rubField("earnedKop", "бонус за смену");
+  if (Array.isArray(o.goals)) {
+    const goals = o.goals as { title?: string; done?: boolean; rewardKop?: number; label?: string }[];
+    lines.push("цели: " + goals.map((g) => {
+      const reward = typeof g.rewardKop === "number" ? ` (${g.done ? "+" : ""}${rub(g.rewardKop)})` : "";
+      return `${g.title ?? "?"}: ${g.done ? "выполнена" : "не выполнена"}${g.label ? `, ${g.label}` : ""}${reward}`;
+    }).join("; "));
+  }
+  if (typeof o.bestHour === "number") lines.push(`лучший час: ${o.bestHour}:00`);
+  if (typeof o.tip === "string" && o.tip) lines.push(`совет: ${o.tip}`);
+  if (typeof o.shifts === "number") lines.push(`смен в истории: ${o.shifts}`);
+  if (Array.isArray(o.strengths) && o.strengths.length) lines.push(`сильные стороны: ${(o.strengths as string[]).join("; ")}`);
+  if (Array.isArray(o.weaknesses) && o.weaknesses.length) lines.push(`где подтянуть: ${(o.weaknesses as string[]).join("; ")}`);
+  return lines.join(". ") || (typeof facts === "string" ? facts : JSON.stringify(facts));
+}
+
 export function profileText(p: Profile, name: string): string {
   if (p.coldStart) return `${name}, у вас ${p.shifts} ${plural(p.shifts, "смена", "смены", "смен")} в истории. Пока коуч работает по общим правилам точки; личный разбор станет точнее примерно после ${COLD_START_SHIFTS}–20 смен.`;
   const s = p.strengths[0] ? `Сильная сторона: ${lower(p.strengths[0])}.` : "";

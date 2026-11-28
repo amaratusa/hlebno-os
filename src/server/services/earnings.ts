@@ -6,7 +6,7 @@ import { resolvePermissions } from "../auth/permissions";
 import type { RoleCode } from "@/lib/labels";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { isDemo } from "../demo";
-import { aiChat, aiConfigured, isAiQuotaError } from "../integrations/others";
+import { aiChat, aiConfigured, isAiQuotaError, recordAiUsage } from "../integrations/others";
 import { getSetting } from "./settings";
 import { serialize } from "./common";
 import type { Prisma } from "@/generated/prisma/client";
@@ -16,8 +16,8 @@ import { addDays, endOfMonth, parseDateOnly, startOfMonth, toDateOnly, todayMsk 
 import { formatRub } from "@/lib/money";
 import {
   aggregateReceipts, batchClean, boundReward, buildProfile, capToBudget, computeNorm, deliveryOnTime, emptyShiftData, forecastMonth,
-  generateGoals, goalProgress, metricsForRole, normBonus, profileText, recapText, recapTip, ROLE_METRICS, stocktakeClean, uniqueLiveGoals,
-  type GoalKind, type GoalParams, type Profile, type ShiftData, type ShiftStat,
+  generateGoals, goalProgress, metricsForRole, normBonus, profileText, readableCoachFacts, recapText, recapTip, ROLE_METRICS, stocktakeClean, uniqueLiveGoals,
+  type GoalKind, type GoalParams, type Profile, type RecapFacts, type ShiftData, type ShiftStat,
 } from "@/lib/calc/earnings";
 
 /** Роли без «Моего заработка»: собственники. */
@@ -218,38 +218,116 @@ async function coachAiBudget(today: string): Promise<boolean> {
 
 /**
  * Текст коуча: модель только переформулирует уже посчитанные факты (разбор смены и профиль).
- * На демо этот путь разрешён при наличии ключа (с лимитом, кэшем и таймаутом 8 с); прочий ИИ остаётся выключен.
- * В рабочей установке нужна настройка «разрешить внешнюю модель». Квота/429 — сразу шаблон, без повторов.
+ * Запрос пользователя не ждёт модель: сразу отдаём шаблон, формулировку считаем в фоне
+ * (after() на Vercel, иначе fire-and-forget) и сохраняем в кэш дня. Квота/429 — шаблон, без повторов.
+ * На демо путь разрешён при наличии ключа (лимит 200/день); в рабочей установке нужна настройка «разрешить внешнюю модель».
  */
-async function coachWording(template: string, facts: string): Promise<{ text: string; usedModel: boolean }> {
+const COACH_BG_TIMEOUT_MS = 15_000;
+const COACH_MIN_GAP_MS = 5_000;
+const coachJobs = new Map<string, Promise<void>>();
+let coachChain: Promise<void> = Promise.resolve();
+let lastCoachCallAt = 0;
+
+function deferCoachJob(job: () => Promise<void>) {
+  const run = () => { void job().catch((e) => { console.error("[earnings.coach] фоновая формулировка не удалась", e instanceof Error ? e.message : e); }); };
+  void import("next/server").then((m) => {
+    try { m.after(run); } catch { run(); }
+  }).catch(run);
+}
+
+function scheduleCoachJob(cacheKey: string, job: () => Promise<void>) {
+  if (coachJobs.has(cacheKey)) return;
+  const work = new Promise<void>((resolve) => {
+    deferCoachJob(async () => {
+      const run = async () => {
+        try {
+          const wait = COACH_MIN_GAP_MS - (Date.now() - lastCoachCallAt);
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          lastCoachCallAt = Date.now();
+          await job();
+        } finally {
+          coachJobs.delete(cacheKey);
+          resolve();
+        }
+      };
+      coachChain = coachChain.then(run, run);
+      await coachChain;
+    });
+  });
+  coachJobs.set(cacheKey, work);
+}
+
+type CoachSink = (text: string) => Promise<void>;
+
+async function coachWording(template: string, facts: string, sink?: CoachSink): Promise<{ text: string; usedModel: boolean }> {
   if (!aiConfigured()) return { text: template, usedModel: false };
   if (!isDemo() && !((await getSetting<boolean>("ai.allowExternal")) ?? false)) return { text: template, usedModel: false };
   const today = todayMsk();
-  const hash = createHash("sha256").update(`${template}
-${facts}`).digest("hex").slice(0, 24);
+  const factLine = readableCoachFacts(facts);
+  const hash = createHash("sha256").update(`${template}\n${factLine}`).digest("hex").slice(0, 24);
   const cacheKey = `coach-ai:${today}:${hash}`;
   const cached = await db.integrationLog.findUnique({ where: { dedupeKey: cacheKey } });
   if (cached?.status === "OK" && cached.message) return { text: cached.message, usedModel: true };
   if (cached?.status === "SKIPPED") return { text: template, usedModel: false };
   if (!(await coachAiBudget(today))) return { text: template, usedModel: false };
-  try {
-    const text = await aiChat([
-      { role: "system", content: "Ты дружелюбный коуч продавца пекарни ХЛЕБНО. Перефразируй текст по-русски, 2–3 коротких предложения, на «вы». Используй ТОЛЬКО числа из фактов, ничего не придумывай, не обещай денег сверх указанного." },
-      { role: "user", content: `Факты:\n${facts}\n\nЧерновик:\n${template}` },
-    ], { timeoutMs: 8_000, attempts: 1, maxTokens: 220 });
-    const out = text.trim().slice(0, 1200);
-    if (!out) return { text: template, usedModel: false };
-    await db.integrationLog.create({ data: { integration: "coach-ai", action: "wording", status: "OK", message: out, dedupeKey: cacheKey } }).catch(() => undefined);
-    return { text: out, usedModel: true };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : "";
-    if (isAiQuotaError(msg)) {
-      // Не кэшируем отказ: после пополнения квоты в тот же день формулировки снова можно запросить.
-      coachQuotaBlocked.day = today;
-      coachQuotaBlocked.until = Date.now() + 6 * 3600_000;
+  scheduleCoachJob(cacheKey, async () => {
+    if (!(await coachAiBudget(today))) return;
+    const again = await db.integrationLog.findUnique({ where: { dedupeKey: cacheKey } });
+    if (again?.status === "OK" && again.message) {
+      if (sink) await sink(again.message).catch(() => undefined);
+      return;
     }
-    return { text: template, usedModel: false };
-  }
+    try {
+      const chat = await aiChat([
+        { role: "system", content: "Ты дружелюбный коуч продавца пекарни ХЛЕБНО. Перефразируй текст по-русски, 2–3 коротких предложения, на «вы». Используй ТОЛЬКО числа из фактов, ничего не придумывай, не обещай денег сверх указанного." },
+        { role: "user", content: `Факты:\n${factLine}\n\nЧерновик:\n${template}` },
+      ], { timeoutMs: COACH_BG_TIMEOUT_MS, attempts: 1, maxTokens: 1500 });
+      const out = chat.text.trim().slice(0, 1200);
+      if (!out) return;
+      await recordAiUsage("coach", chat.usage);
+      await db.integrationLog.create({ data: { integration: "coach-ai", action: "wording", status: "OK", message: out, dedupeKey: cacheKey } }).catch(() => undefined);
+      if (sink) await sink(out).catch(() => undefined);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      if (isAiQuotaError(msg)) {
+        // Не кэшируем отказ: после пополнения квоты в тот же день формулировки снова можно запросить.
+        coachQuotaBlocked.day = today;
+        coachQuotaBlocked.until = Date.now() + 6 * 3600_000;
+      }
+    }
+  });
+  return { text: template, usedModel: false };
+}
+
+function recapFactsFromStored(recap: unknown): RecapFacts | null {
+  if (!recap || typeof recap !== "object") return null;
+  const o = recap as Record<string, unknown>;
+  if (typeof o.revenueKop !== "number" || typeof o.receipts !== "number") return null;
+  return {
+    revenueKop: o.revenueKop,
+    normKop: typeof o.normKop === "number" ? o.normKop : null,
+    receipts: o.receipts,
+    avgCheckKop: typeof o.avgCheckKop === "number" ? o.avgCheckKop : 0,
+    earnedKop: typeof o.earnedKop === "number" ? o.earnedKop : 0,
+    goals: Array.isArray(o.goals) ? o.goals as RecapFacts["goals"] : [],
+    bestHour: typeof o.bestHour === "number" ? o.bestHour : null,
+    tip: typeof o.tip === "string" ? o.tip : "",
+  };
+}
+
+/** Если разбор ещё шаблонный — поставить фоновую формулировку; первый ответ не ждёт модель. */
+async function enrichStoredRecap(row: { id: string; demo: boolean; date: Date; recap: unknown }) {
+  if (row.demo) return;
+  const date = toDateOnly(row.date);
+  if (!date || date < addDays(todayMsk(), -1)) return;
+  const recap = row.recap as { text?: string; usedModel?: boolean } | null;
+  if (!recap || recap.usedModel) return;
+  const facts = recapFactsFromStored(recap);
+  if (!facts) return;
+  const template = typeof recap.text === "string" && recap.text ? recap.text : recapText(facts);
+  await coachWording(template, readableCoachFacts(facts), async (text) => {
+    await db.cashierShiftStat.update({ where: { id: row.id }, data: { recap: { ...recap, text, usedModel: true } as never } });
+  });
 }
 
 function goalRules(s: SettingsRow, shiftBudgetKop: number | null) {
@@ -354,9 +432,16 @@ export async function processPendingStats(legalEntityId: string) {
     const tip = recapTip(evaluated, ownProfile.shifts ? ownProfile : null, { revenueKop: cur.revenueKop, normKop: norm.normKop, receipts: cur.receipts });
     const facts = { revenueKop: cur.revenueKop, normKop: norm.normKop, receipts: cur.receipts, avgCheckKop: cur.receipts ? Math.round(cur.revenueKop / cur.receipts) : 0, earnedKop: earned, goals: evaluated.map((e) => ({ title: e.title, done: e.done, rewardKop: e.rewardKop, label: e.progress.label })), bestHour: bestHourOf(cur.data), tip };
     const template = recapText(facts);
-    // Модель — только для свежих настоящих смен (не для массовой демо-истории).
-    const wording = !p.demo && date >= addDays(today, -1) ? await coachWording(template, JSON.stringify(facts)) : { text: template, usedModel: false };
-    statUpdates.push({ id: p.id, normKop: norm.normKop, recap: { ...facts, text: wording.text, usedModel: wording.usedModel, coldStart: norm.coldStart } });
+    const recap = { ...facts, text: template, usedModel: false, coldStart: norm.coldStart };
+    // Модель — только для свежих настоящих смен (не для массовой демо-истории); запрос не ждёт ответ модели.
+    if (!p.demo && date >= addDays(today, -1)) {
+      const wording = await coachWording(template, readableCoachFacts(facts), async (text) => {
+        await db.cashierShiftStat.update({ where: { id: p.id }, data: { recap: { ...facts, text, usedModel: true, coldStart: norm.coldStart } as never } });
+      });
+      recap.text = wording.text;
+      recap.usedModel = wording.usedModel;
+    }
+    statUpdates.push({ id: p.id, normKop: norm.normKop, recap });
   }
 
   if (newGoals.length) await db.coachGoal.createMany({ data: newGoals, skipDuplicates: true });
@@ -474,6 +559,7 @@ export async function recapAfterClose(legalEntityId: string, userId: string, shi
     const rows = await db.cashierShiftStat.findMany({ where: { posShiftId: shiftId, userId }, orderBy: { date: "desc" } });
     const today = todayMsk();
     const row = rows.find((r) => toDateOnly(r.date) === today) ?? rows[0];
+    if (row) await enrichStoredRecap(row);
     const recap = row?.recap as ShiftRecap | null;
     return recap && typeof recap.text === "string" ? recap : null;
   } catch {
@@ -656,7 +742,9 @@ async function personal(ctx: AuthCtx, opts: { full: boolean }) {
 
   const prof2 = buildProfile(own, d.stats.filter((x) => x.userId !== userId && x.outletId === outletId && x.date >= addDays(today, -180)));
   const summary = await coachSummary(prof, prof2, ctx.user.name.split(" ")[0]);
-  const recaps = (await db.cashierShiftStat.findMany({ where: { userId, normKop: { not: null } }, orderBy: { date: "desc" }, take: 7 })).map((r) => ({ date: toDateOnly(r.date), demo: r.demo, revenueKop: Number(r.revenueKop), normKop: num(r.normKop), recap: r.recap }));
+  const recapRows = await db.cashierShiftStat.findMany({ where: { userId, normKop: { not: null } }, orderBy: { date: "desc" }, take: 7 });
+  for (const r of recapRows) await enrichStoredRecap(r);
+  const recaps = recapRows.map((r) => ({ date: toDateOnly(r.date), demo: r.demo, revenueKop: Number(r.revenueKop), normKop: num(r.normKop), recap: r.recap }));
   const tasks = await db.workTask.findMany({ where: { assigneeId: userId, rewardKop: { not: null } }, orderBy: [{ status: "asc" }, { dueDate: "asc" }], take: 20 });
   const metrics = metricsForRole(ctx.user.role).map((m) => { const r = metricReward(d.s, m.key); return { ...m, enabled: r.enabled, rewardKop: r.rewardKop, countMonth: sm.entries.filter((e) => e.kind === "METRIC" && e.sourceType === m.key).length }; });
   return {
@@ -676,11 +764,21 @@ async function personal(ctx: AuthCtx, opts: { full: boolean }) {
 async function coachSummary(prof: ProfileRow, p: Profile, firstName: string) {
   const cached = prof.coachSummary as { text: string; usedModel: boolean; at: string; shifts: number } | null;
   const today = todayMsk();
-  if (cached && cached.shifts === p.shifts && cached.at === today) return { text: cached.text, usedModel: cached.usedModel };
+  if (cached && cached.shifts === p.shifts && cached.at === today && cached.usedModel) return { text: cached.text, usedModel: true };
   const template = profileText(p, firstName);
-  const w = p.coldStart ? { text: template, usedModel: false } : await coachWording(template, JSON.stringify({ strengths: p.strengths, weaknesses: p.weaknesses, avgRevenueKop: p.avgRevenueKop, avgCheckKop: p.avgCheckKop, shifts: p.shifts }));
-  await db.earningProfile.update({ where: { id: prof.id }, data: { coachSummary: { text: w.text, usedModel: w.usedModel, at: today, shifts: p.shifts } } });
-  return w;
+  if (p.coldStart) {
+    if (!cached || cached.at !== today || cached.shifts !== p.shifts) {
+      await db.earningProfile.update({ where: { id: prof.id }, data: { coachSummary: { text: template, usedModel: false, at: today, shifts: p.shifts } } });
+    }
+    return { text: template, usedModel: false };
+  }
+  const w = await coachWording(template, readableCoachFacts({ strengths: p.strengths, weaknesses: p.weaknesses, avgRevenueKop: p.avgRevenueKop, avgCheckKop: p.avgCheckKop, shifts: p.shifts }), async (text) => {
+    await db.earningProfile.update({ where: { id: prof.id }, data: { coachSummary: { text, usedModel: true, at: today, shifts: p.shifts } } });
+  });
+  if (!cached || cached.at !== today || cached.shifts !== p.shifts || (w.usedModel && !cached.usedModel)) {
+    await db.earningProfile.update({ where: { id: prof.id }, data: { coachSummary: { text: w.text, usedModel: w.usedModel, at: today, shifts: p.shifts } } });
+  }
+  return cached && !w.usedModel && cached.at === today && cached.shifts === p.shifts ? { text: cached.text, usedModel: cached.usedModel } : w;
 }
 
 export type MyEarnings = Extract<Awaited<ReturnType<typeof personal>>, { coach: unknown }>;

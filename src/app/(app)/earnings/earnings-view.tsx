@@ -153,6 +153,7 @@ export function EarningsView({ data }: { data: Data }) {
                       <CalendarDays className="size-3.5 text-muted-foreground" aria-hidden />
                       <span className="text-sm font-medium">{formatDate(r.date)}</span>
                       <Pill tone={r.revenueKop >= r.normKop ? "olive" : "neutral"}>{rub0(r.revenueKop)} / норма {rub0(r.normKop)}</Pill>
+                      {rc?.usedModel ? <Pill tone="info">Текст: ИИ</Pill> : rc?.text ? <Pill tone="neutral">Текст: шаблон</Pill> : null}
                       {r.demo && <Pill tone="warning">демо</Pill>}
                     </div>
                     {rc?.text && <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">{rc.text}</p>}
