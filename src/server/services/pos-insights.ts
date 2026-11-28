@@ -1,8 +1,8 @@
 import { db } from "../db";
-import { assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
+import { assertEntity, can, type AuthCtx } from "../auth/context";
 import { notFound } from "../errors";
 import { computeBalances } from "./ops/stock";
-import { atolSettings } from "./pos";
+import { atolSettings, resolveActor } from "./pos";
 import { addDays, toDateOnly, todayMsk } from "@/lib/dates";
 import { computeNorm, emptyShiftData, type ShiftStat } from "@/lib/calc/earnings";
 import { shiftTotals, type ShiftReceiptLite } from "@/lib/pos/calc";
@@ -78,12 +78,14 @@ async function personalNorm(legalEntityId: string, userId: string, outletId: str
  * Итоги точки (день, неделя, план) отдаём только с правом pos.outletStats.
  * Продавцу — личные цифры: текущая смена (обнуляется при новой смене), цель на день и неделя.
  */
-export async function posInsights(ctx: AuthCtx, outletId: string, now = new Date()) {
-  assertPerm(ctx, "pos.use");
+export async function posInsights(ctx: AuthCtx, outletId: string, now = new Date(), cashierCookie: string | null = null) {
+  const actor = await resolveActor(ctx, cashierCookie);
+  const cashier = actor.cashier;
   const outlet = await db.outlet.findUnique({ where: { id: outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
-  const showOutlet = can(ctx, "pos.outletStats");
+  assertEntity(cashier, outlet.legalEntityId);
+  // Итоги точки — только если кассир за кассой имеет право их видеть (не продавец).
+  const showOutlet = can(cashier, "pos.outletStats");
   const s = await atolSettings();
   const today = todayMsk(now);
   const since = mskStart(addDays(today, -56));
@@ -107,12 +109,12 @@ export async function posInsights(ctx: AuthCtx, outletId: string, now = new Date
     db.posReceipt.findMany({
       where: {
         outletId,
-        cashierId: ctx.user.id,
+        cashierId: cashier.user.id,
         OR: [{ soldAt: { gte: since, lte: now } }, ...(openShift ? [{ shiftId: openShift.id }] : [])],
       },
       select: RECEIPT_LITE,
     }),
-    personalNorm(outlet.legalEntityId, ctx.user.id, outletId, today),
+    personalNorm(outlet.legalEntityId, cashier.user.id, outletId, today),
   ]);
 
   const shiftReceipts = openShift ? myReceipts.filter((r) => r.shiftId === openShift.id) : [];
@@ -162,7 +164,7 @@ export async function posInsights(ctx: AuthCtx, outletId: string, now = new Date
   }
 
   // Подсказки: остатки и «до закрытия» — по точке. Популярное и «к чеку» у продавца — только по его чекам.
-  const tipSales = showOutlet ? sales : sales.filter((x) => x.posReceipt?.cashierId === ctx.user.id);
+  const tipSales = showOutlet ? sales : sales.filter((x) => x.posReceipt?.cashierId === cashier.user.id);
   const plain = tipSales.filter((x) => !x.isReturn).map((x) => ({ productIds: x.lines.map((l) => l.productId).filter((v): v is string => !!v), soldAt: x.soldAt, totalKop: Number(x.totalKop) }));
   const coStats = coPurchaseStats(plain);
   const products = await db.product.findMany({ where: { isActive: true, priceKop: { not: null } }, include: { category: true, stockItem: true } });

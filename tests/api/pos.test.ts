@@ -342,6 +342,30 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     expect((await a.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 580_000 })).status).toBe(200);
   });
 
+  it("умная касса: смена кассира по PIN переключает личные цифры; продавец не получает итоги точки", async () => {
+    const s = await setup();
+    const mgr = await manager();
+    const seller = await userClient("SELLER", { entities: [entityId] });
+    expect((await seller.c.call("POST", "/pos/pin", { pin: "2580" })).status).toBe(200);
+    const sh = await openShift(mgr.c, s.outlet.id);
+    expect((await mgr.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] })).status).toBe(201);
+    const asMgr = await mgr.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(asMgr.data.scope).toBe("outlet");
+    expect(asMgr.data.outlet.todayKop).toBe(16_000);
+    expect(asMgr.data.mine.shiftKop).toBe(16_000);
+    expect((await mgr.c.call("POST", "/pos/cashier", { outletId: s.outlet.id, userId: seller.user.id, pin: "2580" })).status).toBe(200);
+    const asSeller = await mgr.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(asSeller.data.scope).toBe("personal");
+    expect(asSeller.data.outlet).toBeUndefined();
+    expect(asSeller.data.mine.shiftKop).toBe(0);
+    expect((await mgr.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, cardKop: 32_000, lines: [{ productId: s.bread.id, qtyMilli: 2000, priceKop: 16000 }] })).status).toBe(201);
+    const after = await mgr.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
+    expect(after.data.outlet).toBeUndefined();
+    expect(after.data.mine.shiftKop).toBe(32_000);
+    expect(after.data.mine.shiftReceipts).toBe(1);
+    expect((await mgr.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 516_000 })).status).toBe(200);
+  });
+
   it("быстрая смена кассира по PIN: чек записывается на вошедшего кассира", async () => {
     const s = await setup();
     const terminal = await userClient("OUTLET_MANAGER", { entities: [entityId] });
