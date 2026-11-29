@@ -8,7 +8,7 @@ import { ResourceManager } from "@/components/kit/resource-manager";
 import { formatBp, formatRub } from "@/lib/money";
 import { addMonths, formatMonth } from "@/lib/dates";
 
-type Opt = { value: string; label: string };
+type Opt = { value: string; label: string; legalEntityId?: string };
 interface Report {
   month: string;
   rows: { categoryId: string; categoryName: string; kind: "INCOME" | "EXPENSE"; plannedKop: number; actualKop: number; varianceKop: number; completionBp: number | null; over: boolean }[];
@@ -83,7 +83,7 @@ export function BudgetView({ month, report, lines, opts, canEdit }: { month: str
           { name: "categoryId", label: "Статья", type: "select", required: true, options: opts.cats, wide: true },
           { name: "plannedKop", label: "Плановая сумма", type: "money", required: true },
           { name: "month", label: "Месяц (ГГГГ-ММ)", type: "text", required: true },
-          ...(opts.entities.length > 1 ? [{ name: "legalEntityId", label: "Юрлицо", type: "select" as const, required: true, options: opts.entities }] : []),
+          { name: "legalEntityId", label: "Юрлицо", type: "select", required: true, options: opts.entities, hidden: opts.entities.length <= 1 },
           { name: "outletId", label: "Точка", type: "select", options: opts.outlets, allowEmpty: true, emptyLabel: "Вся сеть" },
           { name: "comment", label: "Комментарий", type: "text", wide: true },
         ]}

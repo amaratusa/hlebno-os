@@ -5,6 +5,7 @@ import { assertAnyPerm, assertEntity, assertPerm, type AuthCtx } from "../auth/c
 import type { Permission } from "../auth/permissions";
 import { badRequest, conflict, notFound } from "../errors";
 import { asInput, diff, serialize, toDb } from "./common";
+import { resolveLegalEntityId } from "./legal-entity";
 
 /**
  * Универсальный CRUD-ресурс: проверка прав на сервере, изоляция юрлиц, журнал действий,
@@ -98,7 +99,10 @@ function uniqueError(e: unknown): never {
 
 export async function createResource(ctx: AuthCtx, def: ResourceDef, input: Record<string, unknown>) {
   assertPerm(ctx, def.edit);
-  const parsed = def.schema.parse(input) as Record<string, unknown>;
+  const resolved = def.entityScoped && !def.entityOptional
+    ? { ...input, legalEntityId: await resolveLegalEntityId(ctx, input) }
+    : input;
+  const parsed = def.schema.parse(resolved) as Record<string, unknown>;
   checkEntity(ctx, def, parsed);
   let data = toDb(parsed);
   if (def.prepare) data = await def.prepare(ctx, data, null);
@@ -112,7 +116,11 @@ export async function updateResource(ctx: AuthCtx, def: ResourceDef, id: string,
   assertPerm(ctx, def.edit);
   const before = await load(ctx, def, id);
   const keys = Object.keys(def.schema.shape);
-  const parsed = def.schema.parse({ ...asInput(before, keys), ...body }) as Record<string, unknown>;
+  const merged = { ...asInput(before, keys), ...body } as Record<string, unknown>;
+  const resolved = def.entityScoped && !def.entityOptional
+    ? { ...merged, legalEntityId: await resolveLegalEntityId(ctx, body, before) }
+    : merged;
+  const parsed = def.schema.parse(resolved) as Record<string, unknown>;
   checkEntity(ctx, def, parsed);
   let data = toDb(parsed);
   if (def.prepare) data = await def.prepare(ctx, data, before);

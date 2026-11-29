@@ -35,7 +35,7 @@ function crud(def: ResourceDef, tag: string): RouteDef[] {
   const p = `/${def.key}`;
   return [
     r({ method: "GET", path: p, tag, summary: `${def.label}: список`, handler: ({ ctx }) => listResource(ctx, def) }),
-    r({ method: "POST", path: p, tag, summary: `${def.label}: создать`, created: true, body: def.schema, handler: ({ ctx, body }) => createResource(ctx, def, body as Record<string, unknown>) }),
+    r({ method: "POST", path: p, tag, summary: `${def.label}: создать`, created: true, handler: ({ ctx, body }) => createResource(ctx, def, (body ?? {}) as Record<string, unknown>) }),
     r({ method: "GET", path: `${p}/:id`, tag, summary: `${def.label}: карточка`, handler: ({ ctx, params }) => getResource(ctx, def, params.id) }),
     r({ method: "PATCH", path: `${p}/:id`, tag, summary: `${def.label}: изменить`, patch: true, handler: ({ ctx, params, body }) => updateResource(ctx, def, params.id, body as Record<string, unknown>) }),
     r({ method: "DELETE", path: `${p}/:id`, tag, summary: `${def.label}: удалить`, handler: ({ ctx, params }) => deleteResource(ctx, def, params.id) }),

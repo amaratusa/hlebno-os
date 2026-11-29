@@ -9,8 +9,8 @@ export type Opt = { value: string; label: string };
 export async function legalEntityOptions(ctx: AuthCtx): Promise<Opt[]> {
   return (await db.legalEntity.findMany({ where: { id: { in: ctx.legalEntityIds } }, orderBy: { createdAt: "asc" } })).map((e) => ({ value: e.id, label: e.name }));
 }
-export async function outletOptions(ctx: AuthCtx): Promise<Opt[]> {
-  return (await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" } })).map((o) => ({ value: o.id, label: o.name }));
+export async function outletOptions(ctx: AuthCtx): Promise<(Opt & { legalEntityId: string })[]> {
+  return (await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" } })).map((o) => ({ value: o.id, label: o.name, legalEntityId: o.legalEntityId }));
 }
 export async function warehouseOptions(ctx: AuthCtx): Promise<(Opt & { legalEntityId: string })[]> {
   return (await db.warehouse.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, isArchived: false }, orderBy: { name: "asc" } })).map((w) => ({ value: w.id, label: w.name, legalEntityId: w.legalEntityId }));

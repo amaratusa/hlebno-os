@@ -338,6 +338,48 @@ describe("финплан", () => {
     expect(bs.status).toBe(200);
     expect(bs.data.equity).toBe(bs.data.assets - bs.data.liabilities);
   });
+
+  it("без legalEntityId берёт юрлицо из точки, иначе первое доступное; чужая точка отклоняется", async () => {
+    const cat = await db.financeCategory.findFirstOrThrow({ where: { name: "Упаковка", kind: "EXPENSE" } });
+    const month = "2026-11";
+
+    const byOutlet = await owner.call("POST", "/finance-budgets", {
+      categoryId: cat.id, month, plannedKop: 1_000_000, outletId, comment: `из точки ${RUN}`,
+    });
+    expect(byOutlet.status).toBe(201);
+    expect(byOutlet.data.legalEntityId).toBe(entityId);
+    expect(byOutlet.data.outletId).toBe(outletId);
+
+    const noOutlet = await owner.call("POST", "/finance-budgets", {
+      categoryId: cat.id, month, plannedKop: 500_000, comment: `без точки ${RUN}`,
+    });
+    expect(noOutlet.status).toBe(201);
+    expect(noOutlet.data.legalEntityId).toBe(entityId);
+    expect(noOutlet.data.outletId).toBeNull();
+
+    const other = await owner.call("POST", "/legal-entities", { name: `Юрлицо ${RUN}` });
+    expect(other.status).toBe(201);
+    const otherOutlet = await owner.call("POST", "/outlets", { legalEntityId: other.data.id, name: `Точка ${RUN}`, city: "Санкт-Петербург" });
+    expect(otherOutlet.status).toBe(201);
+    const derived = await owner.call("POST", "/finance-budgets", {
+      categoryId: cat.id, month, plannedKop: 700_000, outletId: otherOutlet.data.id, comment: `другое юрлицо ${RUN}`,
+    });
+    expect(derived.status).toBe(201);
+    expect(derived.data.legalEntityId).toBe(other.data.id);
+
+    const mismatch = await owner.call("POST", "/finance-budgets", {
+      legalEntityId: entityId, categoryId: cat.id, month, plannedKop: 100_000, outletId: otherOutlet.data.id,
+    });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.data.error.message).toMatch(/юрлиц/i);
+
+    const employee = await owner.call("POST", "/employees", {
+      fullName: `Кассир ${RUN}`, position: "Продавец-кассир", payType: "HOURLY", outletId,
+    });
+    expect(employee.status).toBe(201);
+    expect(employee.data.legalEntityId).toBe(entityId);
+    expect(employee.data.outletId).toBe(outletId);
+  });
 });
 
 describe("безопасность: восстановление, резервные коды, лимиты", () => {

@@ -8,7 +8,7 @@ import { formatRub } from "@/lib/money";
 import { formatDate, todayMsk, addDays } from "@/lib/dates";
 import { EMPLOYEE_STATUS_LABELS, options, PAY_TYPE_LABELS } from "@/lib/labels";
 
-type Opt = { value: string; label: string };
+type Opt = { value: string; label: string; legalEntityId?: string };
 interface Row {
   id: string; fullName: string; position: string; phone: string | null; email: string | null; hiredOn: string | null; firedOn: string | null; payType: keyof typeof PAY_TYPE_LABELS;
   rateKop: number | null; status: keyof typeof EMPLOYEE_STATUS_LABELS; medicalBookUntil: string | null; outletId: string | null; outlet: { name: string } | null; user: { email: string } | null; [k: string]: unknown;
@@ -21,7 +21,7 @@ export function EmployeesView({ rows, entities, outlets, users, canEdit, canPay 
   const fields: Field[] = [
     { name: "fullName", label: "ФИО", type: "text", required: true, wide: true },
     { name: "position", label: "Должность", type: "select", required: true, options: POSITIONS.map((p) => ({ value: p, label: p })) },
-    ...(entities.length > 1 ? [{ name: "legalEntityId", label: "Юрлицо (работодатель)", type: "select" as const, required: true, options: entities }] : []),
+    { name: "legalEntityId", label: "Юрлицо (работодатель)", type: "select", required: true, options: entities, hidden: entities.length <= 1 },
     { name: "outletId", label: "Точка", type: "select", options: outlets, allowEmpty: true, emptyLabel: "Не закреплён" },
     { name: "phone", label: "Телефон", type: "tel" },
     { name: "email", label: "Email", type: "email" },

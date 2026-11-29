@@ -21,7 +21,7 @@ export interface Field {
   name: string;
   label: string;
   type: FieldType;
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; legalEntityId?: string }[];
   required?: boolean;
   placeholder?: string;
   hint?: ReactNode;
@@ -34,6 +34,8 @@ export interface Field {
   signed?: boolean;
   /** Единица измерения справа в поле (кг, шт, мин). */
   suffix?: string;
+  /** Поле участвует в payload, но не показывается (скрытое значение, например единственное юрлицо). */
+  hidden?: boolean;
 }
 
 type Values = Record<string, unknown>;
@@ -150,7 +152,15 @@ export function EntityFormDialog({
     }
   }
 
-  const set = (name: string, v: unknown) => setValues((s) => ({ ...s, [name]: v }));
+  const set = (name: string, v: unknown) => setValues((s) => {
+    const next: Values = { ...s, [name]: v };
+    const field = fields.find((f) => f.name === name);
+    if (field?.type === "select" && typeof v === "string" && v) {
+      const opt = field.options?.find((o) => o.value === v);
+      if (opt?.legalEntityId && fields.some((f) => f.name === "legalEntityId")) next.legalEntityId = opt.legalEntityId;
+    }
+    return next;
+  });
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -183,7 +193,7 @@ export function EntityFormDialog({
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
           <div className="grid grid-cols-1 gap-x-4 gap-y-3 py-4 sm:grid-cols-2">
-            {fields.filter((f) => !f.showIf || f.showIf(values)).map((f) => (
+            {fields.filter((f) => !f.hidden && (!f.showIf || f.showIf(values))).map((f) => (
               <FieldInput key={f.name} field={f} value={values[f.name]} error={errors[f.name]} onChange={(v) => set(f.name, v)} />
             ))}
             {children}
