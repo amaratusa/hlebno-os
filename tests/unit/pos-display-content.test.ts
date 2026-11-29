@@ -48,6 +48,14 @@ describe("подсказка к чеку на экране покупателя"
   it("тот же объём побольше — приоритетнее", () => {
     expect(displaySuggestion(["c300"], stats, products)).toMatchObject({ eyebrow: "Можно взять побольше", name: "Латте 400 мл", priceKop: 30000 });
   });
+  it("весовой товар не предлагается: берётся следующий обычный", () => {
+    const withWeighted: ProductLite[] = [...products, { id: "cookie", name: "Печенье весовое", groupId: "b", groupName: "Выпечка", priceKop: 89000, isWeighted: true }];
+    const st = coPurchaseStats([
+      ...Array.from({ length: 8 }, () => ({ productIds: ["coffee", "cookie"], soldAt: new Date(), totalKop: 1 })),
+      ...Array.from({ length: 4 }, () => ({ productIds: ["coffee", "croissant"], soldAt: new Date(), totalKop: 1 })),
+    ]);
+    expect(displaySuggestion(["coffee"], st, withWeighted)).toMatchObject({ name: "Круассан", priceKop: 19000 });
+  });
   it("пустой чек и отсутствие статистики — без подсказки; товар уже в чеке не предлагается", () => {
     expect(displaySuggestion([], stats, products)).toBeNull();
     expect(displaySuggestion(["coffee"], undefined, products)).toBeNull();

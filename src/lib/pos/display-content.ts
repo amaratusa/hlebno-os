@@ -125,7 +125,8 @@ export function displaySuggestion(cartIds: string[], stats: CoStats | undefined,
     const to = byId.get(big.productId)!;
     return { eyebrow: "Можно взять побольше", name: to.name, priceKop: to.priceKop };
   }
-  const cross = crossSell(cartIds, stats, products, 1)[0];
+  // Весовой товар не предлагаем: цена за кг на экране выглядела бы ценой порции.
+  const cross = crossSell(cartIds, stats, products, 6).find((h) => h.productId && byId.get(h.productId) && !byId.get(h.productId)!.isWeighted);
   if (cross?.productId && byId.get(cross.productId)) {
     const to = byId.get(cross.productId)!;
     const from = cross.fromId ? byId.get(cross.fromId) : null;
