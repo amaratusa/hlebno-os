@@ -28,6 +28,7 @@ import { recomputeOrderPay } from "./order-pay";
 import { earningSettings, recapAfterClose, syncOutletCoach, type ShiftRecap } from "./earnings";
 import { outletExpiry } from "./coach-expiry";
 import { createFefoMovements } from "./stock-batches";
+import { computeBalances } from "./ops/stock";
 import { loadOptionsById, loadProductModifiers, groupsForPos } from "./modifiers";
 import { effectsOf, lineNameWith, selectedOptions, unitPriceWith, validateSelection, type ModOption } from "@/lib/pos/modifiers";
 import { linkPayLegs, linkRefundTxs, preparePayLegs, refundThroughProviders } from "./payment-legs";
@@ -247,14 +248,15 @@ export async function outletOf(ctx: AuthCtx, id: string) {
 
 export async function posCatalog(ctx: AuthCtx, outletId: string) {
   assertPerm(ctx, "pos.use");
-  await outletOf(ctx, outletId);
-  const [products, images] = await Promise.all([
+  const o = await outletOf(ctx, outletId);
+  const [products, images, stock] = await Promise.all([
     db.product.findMany({
       where: { isActive: true, priceKop: { not: null }, OR: [{ outletIds: { isEmpty: true } }, { outletIds: { has: outletId } }] },
       include: { category: true },
       orderBy: [{ posSort: "asc" }, { name: "asc" }],
     }),
     db.attachment.findMany({ where: { entityType: "product", mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true } }),
+    outletPosStock(o.legalEntityId, outletId),
   ]);
   const img = new Map<string, string>();
   for (const a of images) if (!img.has(a.entityId)) img.set(a.entityId, a.id);
@@ -262,21 +264,71 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
   // Подсказка «срок» на плитке: товары точки, которые не успеют разойтись до срока годности (по правилам коуча).
   const expiry = new Map<string, { until: string; daysLeft: number; units: number }>();
   try {
-    const o = await outletOf(ctx, outletId);
     const ex = await outletExpiry(await earningSettings(o.legalEntityId), outletId, todayMsk());
     for (const it of ex.plan) if (it.productId) expiry.set(it.productId, { until: it.until, daysLeft: it.daysAvail - 1, units: Math.ceil(it.riskUnits - 1e-9) });
   } catch { /* подсказка о сроках не должна мешать продаже */ }
   const groups = new Map<string, { id: string; name: string; sortOrder: number }>();
   for (const p of products) if (p.category) groups.set(p.category.id, { id: p.category.id, name: p.category.name, sortOrder: p.category.sortOrder });
+  const stockByProduct = new Map(stock.items.map((s) => [s.productId, s]));
   return {
     groups: [...groups.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ru")),
-    products: products.map((p) => ({
-      id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
-      isWeighted: p.isWeighted || p.unit === "кг", color: p.posColor, imageId: img.get(p.id) ?? null,
-      modifierGroups: groupsForPos(mods, p.id), expiry: expiry.get(p.id) ?? null,
-    })),
+    products: products.map((p) => {
+      const s = stockByProduct.get(p.id);
+      return {
+        id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
+        isWeighted: p.isWeighted || p.unit === "кг", color: p.posColor, imageId: img.get(p.id) ?? null,
+        modifierGroups: groupsForPos(mods, p.id), expiry: expiry.get(p.id) ?? null,
+        stock: s ? { onHandMilli: s.onHandMilli, unit: s.unit, minQtyMilli: s.minQtyMilli } : null,
+      };
+    }),
     loadedAt: new Date().toISOString(),
   };
+}
+
+/** Остатки готовых изделий на складе точки (витрина). Один агрегирующий запрос по складу, без N+1. */
+export async function outletPosStock(legalEntityId: string, outletId: string) {
+  const wh = await db.warehouse.findFirst({
+    where: { outletId, isArchived: false, legalEntityId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  if (!wh) return { warehouseId: null as string | null, items: [] as { productId: string; onHandMilli: number; unit: string; minQtyMilli: number | null; isWeighted: boolean }[] };
+  const items = await db.stockItem.findMany({
+    where: {
+      isArchived: false,
+      productId: { not: null },
+      product: {
+        isActive: true,
+        writeOffMode: "FINISHED_STOCK",
+        priceKop: { not: null },
+        OR: [{ outletIds: { isEmpty: true } }, { outletIds: { has: outletId } }],
+      },
+    },
+    select: { id: true, unit: true, minQtyMilli: true, productId: true, product: { select: { isWeighted: true, unit: true } } },
+  });
+  const bal = items.length ? await computeBalances([legalEntityId], wh.id) : [];
+  const qty = new Map(bal.map((b) => [b.itemId, b.qtyMilli]));
+  return {
+    warehouseId: wh.id as string | null,
+    items: items.flatMap((i) => {
+      if (!i.productId || !i.product) return [];
+      const isWeighted = i.product.isWeighted || i.product.unit === "кг" || i.unit === "кг";
+      return [{
+        productId: i.productId,
+        onHandMilli: qty.get(i.id) ?? 0,
+        unit: isWeighted ? "кг" : (i.product.unit || i.unit || "шт"),
+        minQtyMilli: i.minQtyMilli,
+        isWeighted,
+      }];
+    }),
+  };
+}
+
+export async function posStock(ctx: AuthCtx, outletId: string) {
+  assertPerm(ctx, "pos.use");
+  const o = await outletOf(ctx, outletId);
+  const stock = await outletPosStock(o.legalEntityId, outletId);
+  return { outletId, warehouseId: stock.warehouseId, products: stock.items, loadedAt: new Date().toISOString() };
 }
 
 // ───────────────────────── Смены ─────────────────────────

@@ -28,6 +28,7 @@ function withCookie(data: unknown, cookie: string, maxAgeSec: number) {
 export const posRoutes: RouteDef[] = [
   r({ method: "GET", path: "/pos/bootstrap", tag: "POS", summary: "Старт кассы: точки, смена, кассиры, каталог, режим ККТ", handler: async ({ ctx, req, query }) => pos.posBootstrap(await actor(ctx, req), query.get("outletId")) }),
   r({ method: "GET", path: "/pos/catalog", tag: "POS", summary: "Каталог кассы по точке", handler: ({ ctx, query }) => pos.posCatalog(ctx, outletParam(query)) }),
+  r({ method: "GET", path: "/pos/stock", tag: "POS", summary: "Остатки готовой продукции на витрине точки", handler: ({ ctx, query }) => pos.posStock(ctx, outletParam(query)) }),
   r({ method: "GET", path: "/pos/insights", tag: "POS", summary: "Помощник продавца: личные итоги смены или итоги точки (по праву кассира)", handler: ({ ctx, query, req }) => posInsights(ctx, outletParam(query), new Date(), readCookie(req.headers.get("cookie"), pos.POS_CASHIER_COOKIE)) }),
   r({ method: "GET", path: "/pos/cashiers", tag: "POS", summary: "Кассиры с PIN на точке", handler: ({ ctx, query }) => pos.listCashiers(ctx, outletParam(query)) }),
   r({
