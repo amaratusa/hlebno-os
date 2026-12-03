@@ -1468,6 +1468,11 @@ model Shift {
   breakMinutes Int         @default(0)
   status       ShiftStatus @default(PLANNED)
   comment      String?
+  /// Фактическая отметка прихода и ухода (для опозданий). Источник: SELF — сотрудник сам, MANAGER — руководитель, DEMO — демо-данные.
+  checkInAt     DateTime?
+  checkOutAt    DateTime?
+  checkInSource String?
+  checkInById   String?
   createdAt    DateTime    @default(now())
 
   @@index([date])
@@ -2148,6 +2153,14 @@ model EarningSettings {
   weakSpotStreak    Int      @default(3)
   /// Награды за показатели ролей: [{ key, rewardKop, enabled }].
   metricRewards     Json?
+  /// Коуч по должностям: нормы, заданные руководителем { "<метрика>": значение }. Без значения — стартовая норма или подстроенная по фактам.
+  roleNorms         Json?
+  /// Подстраивать стартовые нормы по фактическим сменам должности, когда база накоплена.
+  roleAutoTune      Boolean  @default(true)
+  /// Сколько смен должности нужно, чтобы показывать сравнение с коллегами (до этого — «накапливаем базу»).
+  peerMinShifts     Int      @default(30)
+  /// Включены ли задачи смены по должностям (пекарь, управляющий).
+  roleTasksEnabled  Boolean  @default(true)
   updatedById       String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -2408,4 +2421,35 @@ model PaymentTransaction {
   @@index([receiptId])
   @@index([parentId])
   @@index([status])
+}
+
+enum RoleTaskStatus {
+  ACTIVE
+  ACHIEVED
+  MISSED
+  DISABLED
+}
+
+/// Задача смены коуча по должности (пекарь, управляющий). Цели продавца-кассира — в CoachGoal.
+model RoleCoachTask {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  userId        String
+  role          String
+  date          DateTime       @db.Date
+  /// Показатель из каталога коуча по должностям (src/lib/calc/role-coach.ts).
+  metric        String
+  title         String
+  target        Float
+  rewardKop     BigInt         @default(0)
+  status        RoleTaskStatus @default(ACTIVE)
+  reason        String?
+  progress      Json?
+  demo          Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([userId, date, metric])
+  @@index([legalEntityId, date])
 }

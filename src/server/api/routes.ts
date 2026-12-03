@@ -25,6 +25,7 @@ import { posRoutes } from "./routes-pos";
 import { paymentRoutes } from "./routes-payments";
 import { terminalRoutes } from "./routes-terminal";
 import { earningsRoutes } from "./routes-earnings";
+import { coachRoutes } from "./routes-coach";
 import * as recovery from "../services/recovery";
 import { hit, LIMITS } from "../rate-limit";
 
@@ -215,4 +216,5 @@ export const routes: RouteDef[] = [
   ...paymentRoutes,
   ...terminalRoutes,
   ...earningsRoutes,
+  ...coachRoutes,
 ];

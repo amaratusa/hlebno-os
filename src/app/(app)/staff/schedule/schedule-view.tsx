@@ -16,13 +16,23 @@ import { shiftMinutes } from "@/lib/calc/payroll";
 import { cn } from "@/lib/utils";
 
 type Opt = { value: string; label: string };
-interface Shift { id: string; employeeId: string; outletId: string | null; date: string; startTime: string; endTime: string; breakMinutes: number; status: keyof typeof SHIFT_STATUS_LABELS; comment: string | null }
+interface Shift { id: string; employeeId: string; outletId: string | null; date: string; startTime: string; endTime: string; breakMinutes: number; status: keyof typeof SHIFT_STATUS_LABELS; comment: string | null; checkInAt?: string | null; checkOutAt?: string | null; checkInSource?: string | null }
+type FormShift = Partial<Shift> & { checkIn?: string | null; checkOut?: string | null };
+
+const hm = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" }) : null;
+/** Минуты опоздания относительно начала смены (МСК); null — нет отметки. */
+function lateMin(s: Shift) {
+  if (!s.checkInAt) return null;
+  const planned = new Date(`${s.date}T${s.startTime}:00+03:00`).getTime();
+  return Math.max(0, Math.round((new Date(s.checkInAt).getTime() - planned) / 60000));
+}
 const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
 export function ScheduleView({ from, shifts, employees, outlets, canEdit }: { from: string; shifts: Shift[]; employees: Opt[]; outlets: Opt[]; canEdit: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
-  const [form, setForm] = useState<Partial<Shift> | null>(null);
+  const [form, setForm] = useState<FormShift | null>(null);
+  const openShift = (s: Shift) => setForm({ ...s, checkIn: hm(s.checkInAt), checkOut: hm(s.checkOutAt) });
   const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
   const today = todayMsk();
   const hours = (e: string) => shifts.filter((s) => s.employeeId === e && s.status !== "ABSENT").reduce((m, s) => m + shiftMinutes(s.startTime, s.endTime, s.breakMinutes), 0) / 60;
@@ -31,7 +41,7 @@ export function ScheduleView({ from, shifts, employees, outlets, canEdit }: { fr
     <>
       <PageHeader
         title="График смен"
-        description={`Неделя ${formatDate(from)} — ${formatDate(days[6])}. Отметьте смену «отработана» — она попадёт в табель.`}
+        description={`Неделя ${formatDate(from)} — ${formatDate(days[6])}. Отметьте смену «отработана» — она попадёт в табель. Под временем смены — фактический приход: сотрудник отмечает его сам в «Мой заработок», руководитель может поправить.`}
         actions={
           <>
             <Button size="icon" variant="outline" aria-label="Предыдущая неделя" asChild><Link href={`/staff/schedule?week=${addDays(from, -7)}`}><ChevronLeft /></Link></Button>
@@ -64,9 +74,11 @@ export function ScheduleView({ from, shifts, employees, outlets, canEdit }: { fr
                         <td key={d} className="px-1 py-1 align-top">
                           <div className="flex min-h-10 flex-col gap-1">
                             {list.map((s) => (
-                              <button key={s.id} type="button" disabled={!canEdit} onClick={() => setForm(s)}
+                              <button key={s.id} type="button" disabled={!canEdit} onClick={() => openShift(s)}
                                 className={cn("num rounded-md border px-1.5 py-1 text-left text-xs", s.status === "DONE" ? "border-olive/40 bg-olive/10" : s.status === "ABSENT" ? "border-destructive/40 bg-destructive/10 line-through" : "bg-muted/50")}>
                                 {s.startTime}–{s.endTime}
+                                {s.checkInAt && (() => { const l = lateMin(s)!; return <div className={cn("text-[10px]", l > 5 ? "text-[color:var(--warning)]" : "text-muted-foreground")}>приход {hm(s.checkInAt)}{l > 5 ? ` · +${l} мин` : ""}{s.checkInSource === "DEMO" ? " · демо" : ""}</div>; })()}
+                                {!s.checkInAt && s.status !== "ABSENT" && s.date <= today && <div className="text-[10px] text-muted-foreground">без отметки</div>}
                               </button>
                             ))}
                             {canEdit && list.length === 0 && (
@@ -98,12 +110,21 @@ export function ScheduleView({ from, shifts, employees, outlets, canEdit }: { fr
           { name: "breakMinutes", label: "Перерыв, мин", type: "integer", suffix: "мин" },
           { name: "status", label: "Статус", type: "select", required: true, options: options(SHIFT_STATUS_LABELS) },
           { name: "comment", label: "Комментарий", type: "text", wide: true },
+          ...(form?.id ? [
+            { name: "checkIn", label: "Факт. приход", type: "time" as const, hint: "Опоздание — позже начала более чем на 5 мин" },
+            { name: "checkOut", label: "Факт. уход", type: "time" as const },
+          ] : []),
         ]}
         initial={(form ?? {}) as never}
         onSubmit={async (p) => {
-          const body = { ...p, breakMinutes: p.breakMinutes ?? 0 };
-          if (form?.id) await api("PATCH", `/shifts/${form.id}`, body);
-          else await api("POST", "/shifts", body);
+          const { checkIn, checkOut, ...rest } = p as FormShift;
+          const body = { ...rest, breakMinutes: rest.breakMinutes ?? 0 };
+          if (form?.id) {
+            await api("PATCH", `/shifts/${form.id}`, body);
+            if (body.status !== "ABSENT" && ((checkIn ?? null) !== (form.checkIn ?? null) || (checkOut ?? null) !== (form.checkOut ?? null))) {
+              await api("PATCH", `/attendance/shifts/${form.id}`, { checkIn: checkIn || null, checkOut: checkOut || null });
+            }
+          } else await api("POST", "/shifts", body);
           toast.success("Смена сохранена");
           router.refresh();
         }}
