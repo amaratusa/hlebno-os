@@ -199,7 +199,7 @@ function mergeData(stats: { revenueKop: number; receipts: number; data: ShiftDat
 
 // ───────────── Бюджет бонусов ─────────────
 
-class Budget {
+export class Budget {
   private used = new Map<string, number>();
   constructor(private s: SettingsRow) {}
   static async load(s: SettingsRow, months: string[]) {

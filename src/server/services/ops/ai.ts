@@ -17,9 +17,11 @@ import { participantFigures } from "@/lib/calc/investments";
 import { addDays, parseDateOnly, todayMsk } from "@/lib/dates";
 import { collectAnalytics, entityKey, type AnalyticsBundle } from "./ai-aggregates";
 import { badRequest, forbidden } from "../../errors";
+import { assignedOutlet } from "../../auth/outlet-scope";
+import { TOOL_INTENTS, analystSignals } from "./ai-tools";
 import { formatRub, toKop } from "@/lib/money";
 
-export interface Fact { label: string; value: string }
+export interface Fact { label: string; value: string; href?: string }
 export interface Insight {
   intent: string;
   title: string;
@@ -30,6 +32,8 @@ export interface Insight {
   /** Прогноз/рекомендация, а не факт. */
   forecast?: boolean;
   empty?: boolean;
+  /** Раздел, где видны исходные цифры. */
+  href?: string;
 }
 
 const fmtDate = (s: string) => s.split("-").reverse().join(".");
@@ -190,7 +194,21 @@ export const AI_EXAMPLES = [
   "Какие продажи за неделю?",
   "Какой прогноз выручки на неделю?",
   "Сколько выпечь завтра?",
+  "Что требует внимания?",
+  "Как с доставкой?",
+  "Что во входящих ЭДО?",
+  "Где выросли списания?",
+  "Как с опозданиями на смену?",
+  "Как команда против норм?",
 ];
+
+/** Ссылки на разделы с исходными цифрами для встроенных ответов. */
+const INTENT_HREF: Record<string, string> = {
+  profit_week: "/finance/reports", top_margin: "/recipes", cost_change: "/purchasing", purchase_needs: "/purchasing/recommendations",
+  budget_overrun: "/finance/budget", owners: "/investments", weekend_plan: "/production", sales: "/sales",
+};
+/** Эти ответы считаются по всей компании — управляющему точки они не показываются. */
+const COMPANY_ONLY = new Set(["profit_week", "budget_overrun", "owners", "purchase_needs", "weekend_plan"]);
 
 const DEMO_CHAT_CAP = 20;
 const DEMO_SUMMARY_CAP = 2;
@@ -253,18 +271,20 @@ type StoredSummary = {
   at: string;
 };
 
-function summaryKey(ctx: AuthCtx, day: string) {
-  return `ai-day-summary:${entityKey(ctx)}:${day}`;
+async function summaryKey(ctx: AuthCtx, day: string) {
+  // Сводка управляющего — по его точке, поэтому кэшируется отдельно от сводки по всей компании.
+  const point = await assignedOutlet(ctx);
+  return `ai-day-summary:${entityKey(ctx)}${point ? `:outlet:${point.id}` : ""}:${day}`;
 }
 
 async function readSummary(ctx: AuthCtx, day: string): Promise<StoredSummary | null> {
-  const row = await db.integrationLog.findUnique({ where: { dedupeKey: summaryKey(ctx, day) } });
+  const row = await db.integrationLog.findUnique({ where: { dedupeKey: await summaryKey(ctx, day) } });
   if (!row?.details || typeof row.details !== "object") return null;
   return row.details as unknown as StoredSummary;
 }
 
 async function writeSummary(ctx: AuthCtx, day: string, data: StoredSummary) {
-  const key = summaryKey(ctx, day);
+  const key = await summaryKey(ctx, day);
   await db.integrationLog.upsert({
     where: { dedupeKey: key },
     create: { integration: "ai", action: "day-summary", status: data.usedModel ? "OK" : "PENDING", message: data.text.slice(0, 4000), dedupeKey: key, details: data as never },
@@ -336,16 +356,24 @@ export async function refreshDaySummary(ctx: AuthCtx) {
 
 export async function askAi(ctx: AuthCtx, question: string) {
   assertPerm(ctx, "ai.use");
-  const matched = INTENTS.filter((i) => i.match.test(question));
+  const point = await assignedOutlet(ctx);
+  const matched = [...TOOL_INTENTS, ...INTENTS].filter((i) => i.match.test(question));
   const insights: Insight[] = [];
   const denied: string[] = [];
   for (const i of matched.slice(0, 3)) {
+    if (point && COMPANY_ONLY.has(i.key)) { denied.push("этот расчёт ведётся по всей компании и доступен собственнику"); continue; }
     try {
-      insights.push(await i.run(ctx));
+      const ins = await i.run(ctx);
+      insights.push({ ...ins, href: ins.href ?? INTENT_HREF[ins.intent] });
     } catch (e) {
       denied.push(e instanceof Error ? e.message : String(e));
     }
   }
+  let signalsText = "";
+  try {
+    const sg = await analystSignals(ctx);
+    if (sg.signals.length) signalsText = "Сигналы системы:\n" + sg.signals.map((x) => `- ${x.title}: ${x.detail} (${x.period}; что сделать: ${x.action})`).join("\n");
+  } catch { /* сигналы необязательны */ }
   const status = await aiStatus(ctx);
   let bundle: AnalyticsBundle | null = null;
   try { bundle = await collectAnalytics(ctx); } catch { bundle = null; }
@@ -354,13 +382,13 @@ export async function askAi(ctx: AuthCtx, question: string) {
   let model: string | null = null;
   let usage: { promptTokens: number; completionTokens: number; totalTokens: number } | null = null;
   const insightFacts = insights.map((s) => `${s.title} (${s.period ?? "—"}; источник: ${s.source}; методика: ${s.method}${s.forecast ? "; это прогноз/рекомендация" : ""}):\n${s.facts.map((f) => `- ${f.label}: ${f.value}`).join("\n") || "- данных нет"}`).join("\n\n");
-  const facts = [insightFacts, bundle ? `Сводка и прогноз системы:\n${bundle.factsText}` : ""].filter(Boolean).join("\n\n");
+  const facts = [insightFacts, signalsText, bundle ? `Сводка и прогноз системы:\n${bundle.factsText}` : ""].filter(Boolean).join("\n\n");
   const overCap = status.mode === "model" && !!status.caps && status.caps.chatUsed >= status.caps.chatLimit;
   if (status.mode === "model" && facts && !overCap) {
     model = analyticsModelName();
     try {
       const chat = await aiChat([
-        { role: "system", content: "Ты помощник управляющего пекарней ХЛЕБНО. Отвечай по-русски, кратко. Используй ТОЛЬКО факты и уже посчитанный прогноз из сообщения, не придумывай чисел. Указывай период и источник. Прогнозы явно отделяй от фактов. Если данных нет — так и скажи. Не предлагай выполнять платежи или отправку заявок без подтверждения ответственного. Не упоминай сотрудников поимённо." },
+        { role: "system", content: "Ты помощник управляющего пекарней ХЛЕБНО. Отвечай по-русски, кратко. Используй ТОЛЬКО факты и уже посчитанный прогноз из сообщения, не придумывай чисел. Указывай период и источник. Прогнозы явно отделяй от фактов. Если данных нет — так и скажи. Не предлагай выполнять платежи или отправку заявок без подтверждения ответственного. Не упоминай сотрудников поимённо. Давай 1–3 конкретных совета и для каждого называй раздел, где видны цифры." },
         { role: "user", content: `Вопрос: ${question}\n\nФакты из ХЛЕБНО OS:\n${facts}` },
       ], { timeoutMs: 20_000, attempts: 1, maxTokens: 1200, model });
       answer = chat.text;
@@ -381,7 +409,7 @@ export async function askAi(ctx: AuthCtx, question: string) {
   } else if (denied.length) {
     answer = `Недостаточно прав: ${denied.join("; ")}.`;
   } else {
-    answer = "Пока я отвечаю на вопросы о прибыли, продажах, маржинальности, себестоимости, закупках, бюджете, вложениях собственников, плане выпуска и прогнозе выручки. Попробуйте один из примеров ниже.";
+    answer = "Пока я отвечаю на вопросы о прибыли, продажах, маржинальности, себестоимости, закупках, бюджете, вложениях собственников, плане выпуска, прогнозе выручки, доставке, ЭДО, списаниях, опозданиях и нормах команды. Попробуйте один из примеров ниже.";
   }
   if (denied.length && (insights.length || bundle)) answer += ` Часть данных скрыта: ${denied.join("; ")}.`;
   await db.aiQuery.create({ data: { userId: ctx.user.id, question: question.slice(0, 1000), intent: insights.map((i) => i.intent).join(",") || null, answer: answer.slice(0, 4000), usedModel } });

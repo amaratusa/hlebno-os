@@ -10,8 +10,9 @@ import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/dates";
 import { formatRub } from "@/lib/money";
+import { SignalsPanel, WhatIfPanel } from "./ai-panels";
 
-interface Insight { intent: string; title: string; period: string | null; source: string; method: string; facts: { label: string; value: string }[]; forecast?: boolean; empty?: boolean }
+interface Insight { intent: string; title: string; period: string | null; source: string; method: string; facts: { label: string; value: string; href?: string }[]; forecast?: boolean; empty?: boolean; href?: string }
 interface Usage { promptTokens: number; completionTokens: number; totalTokens: number }
 interface Caps { chatUsed: number; chatLimit: number; summariesUsed: number; summaryLimit: number }
 interface UsageTotals { today: { calls: number; promptTokens: number; completionTokens: number; totalTokens: number }; week: { calls: number; promptTokens: number; completionTokens: number; totalTokens: number }; model: string | null; analyticsModel?: string | null }
@@ -99,6 +100,8 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
         <p className="mb-3 text-xs text-muted-foreground">Расход токенов сегодня: {st.usage.today.calls} запр. · вход {tok(st.usage.today.promptTokens)} · выход {tok(st.usage.today.completionTokens)} · всего {tok(st.usage.today.totalTokens)}. За 7 дней: {tok(st.usage.week.totalTokens)} токенов.</p>
       )}
 
+      <div className="mb-4"><SignalsPanel /></div>
+
       <Section
         padded
         title="Сводка дня"
@@ -162,6 +165,7 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
               </div>
             </form>
           </Section>
+          <WhatIfPanel />
           {replies.length === 0 && (
             <Section padded><div className="flex items-center gap-3 text-sm text-muted-foreground"><Sparkles className="size-5" /> Задайте вопрос или выберите пример выше.</div></Section>
           )}
@@ -174,10 +178,10 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
                   <div className="flex flex-wrap items-center gap-2 text-sm font-medium">{ins.title}{ins.forecast && <Pill tone="warning">прогноз / рекомендация</Pill>}</div>
                   {ins.empty || ins.facts.length === 0 ? <p className="mt-1 text-sm text-muted-foreground">Данных пока нет.</p> : (
                     <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
-                      {ins.facts.map((f, j) => <div key={j} className="flex justify-between gap-2 border-b border-dashed py-1"><dt className="text-muted-foreground">{f.label}</dt><dd className="num text-right">{f.value}</dd></div>)}
+                      {ins.facts.map((f, j) => <div key={j} className="flex justify-between gap-2 border-b border-dashed py-1"><dt className="text-muted-foreground">{f.href ? <Link className="hover:underline" href={f.href}>{f.label}</Link> : f.label}</dt><dd className="num text-right">{f.value}</dd></div>)}
                     </dl>
                   )}
-                  <p className="mt-2 text-xs text-muted-foreground">Период: {ins.period ?? "—"} · Источник: {ins.source} · Методика: {ins.method}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">Период: {ins.period ?? "—"} · Источник: {ins.source} · Методика: {ins.method}{ins.href && <> · <Link className="text-olive hover:underline" href={ins.href}>Открыть цифры</Link></>}</p>
                 </div>
               ))}
             </Section>

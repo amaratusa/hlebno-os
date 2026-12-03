@@ -5,6 +5,7 @@ import { db } from "../../db";
 import { can, type AuthCtx } from "../../auth/context";
 import { loadTxInputs } from "../finance";
 import { computeBalances } from "./stock";
+import { assignedOutlet } from "../../auth/outlet-scope";
 import { salesLite } from "./insights";
 import { mskParts, summarize } from "@/lib/calc/sales";
 import { bakeRecommendations, forecastHorizon, type ProductHistory } from "@/lib/calc/forecast";
@@ -40,7 +41,9 @@ export async function collectAnalytics(ctx: AuthCtx): Promise<AnalyticsBundle> {
   const from14 = addDays(today, -13);
   const from7 = addDays(today, -6);
   const lines: string[] = [];
-  lines.push(`Сегодня ${today.split("-").reverse().join(".")} (МСК). Период фактов: ${from.split("-").reverse().join(".")} — ${today.split("-").reverse().join(".")}. Числа посчитаны системой, не моделью.`);
+  // Управляющий видит только свою точку: остатки, списания и смены фильтруются по ней (продажи — уже в salesLite).
+  const point = await assignedOutlet(ctx);
+  lines.push(`Сегодня ${today.split("-").reverse().join(".")} (МСК). Период фактов: ${from.split("-").reverse().join(".")} — ${today.split("-").reverse().join(".")}. Числа посчитаны системой, не моделью.${point ? " Данные только по точке управляющего." : ""}`);
 
   let byDay: { date: string; kop: number }[] = [];
   const productHist = new Map<string, ProductHistory>();
@@ -84,7 +87,7 @@ export async function collectAnalytics(ctx: AuthCtx): Promise<AnalyticsBundle> {
   if (can(ctx, "warehouse.view") || can(ctx, "purchasing.view")) {
     const [items, bal] = await Promise.all([
       db.stockItem.findMany({ where: { isArchived: false }, select: { id: true, name: true, unit: true, minQtyMilli: true } }),
-      computeBalances(ctx.legalEntityIds),
+      computeBalances(ctx.legalEntityIds, undefined, point?.id),
     ]);
     const byItem = new Map<string, number>();
     for (const b of bal) byItem.set(b.itemId, (byItem.get(b.itemId) ?? 0) + b.qtyMilli);
@@ -106,7 +109,7 @@ export async function collectAnalytics(ctx: AuthCtx): Promise<AnalyticsBundle> {
 
   if (can(ctx, "warehouse.view") || can(ctx, "warehouse.writeoff")) {
     const acts = await db.writeOffAct.findMany({
-      where: { legalEntityId: { in: ctx.legalEntityIds }, status: "POSTED", date: { gte: mskStart(from14), lt: mskStart(addDays(today, 1)) } },
+      where: { legalEntityId: { in: ctx.legalEntityIds }, ...(point ? { OR: [{ outletId: point.id }, { warehouse: { outletId: point.id } }] } : {}), status: "POSTED", date: { gte: mskStart(from14), lt: mskStart(addDays(today, 1)) } },
       select: { totalCostKop: true, reason: true, lines: { select: { qtyMilli: true, amountKop: true, item: { select: { name: true, unit: true } } } } },
     });
     const byName = new Map<string, { qty: number; amount: number }>();
@@ -132,7 +135,7 @@ export async function collectAnalytics(ctx: AuthCtx): Promise<AnalyticsBundle> {
 
   if (can(ctx, "earnings.manage") || can(ctx, "staff.view") || can(ctx, "sales.view")) {
     const stats = await db.cashierShiftStat.findMany({
-      where: { legalEntityId: { in: ctx.legalEntityIds }, date: { gte: mskStart(from7), lt: mskStart(addDays(today, 1)) } },
+      where: { legalEntityId: { in: ctx.legalEntityIds }, ...(point ? { outletId: point.id } : {}), date: { gte: mskStart(from7), lt: mskStart(addDays(today, 1)) } },
       select: { revenueKop: true, receipts: true, date: true },
     });
     const n = stats.length;
@@ -143,7 +146,7 @@ export async function collectAnalytics(ctx: AuthCtx): Promise<AnalyticsBundle> {
       : "Закрытых смен за 7 дней нет.");
   }
 
-  if (can(ctx, "finance.view")) {
+  if (can(ctx, "finance.view") && !point) {
     const p = profitAndLoss(await loadTxInputs(ctx, { from: from7, to: today }), from7, today);
     lines.push(`Финансы за 7 дней: выручка ${formatRub(p.revenue)}, операционная прибыль ${formatRub(p.operatingProfit)}, чистая прибыль ${formatRub(p.netProfit)}.`);
   }

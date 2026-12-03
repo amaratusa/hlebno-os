@@ -11,6 +11,7 @@ import { formatRub } from "@/lib/money";
 import { WORK_TASK_STATUS_LABELS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { MyEarnings } from "@/server/services/earnings";
+import { AttendanceWidget, MyRoleCoach } from "@/components/coach/role-coach";
 
 type Data = MyEarnings;
 const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
@@ -104,6 +105,8 @@ export function EarningsView({ data }: { data: Data }) {
         description="Сколько вы уже заработали в этом месяце, сколько выйдет к концу месяца и как заработать больше."
         actions={data.demo ? <Pill tone="warning">Демо-данные</Pill> : undefined}
       />
+
+      <div className="mb-4"><AttendanceWidget /></div>
 
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-5">
@@ -220,6 +223,8 @@ export function EarningsView({ data }: { data: Data }) {
           ) : <EmptyState icon={<CalendarDays />} title="Разборов пока нет" description="Разбор появится после первой закрытой смены в кассе." />}
         </Section>
       </div>
+
+      <div className="mt-4"><MyRoleCoach /></div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Section title="Задачи с наградой" description="Отметьте задачу «Готово» в разделе «Задачи» — после подтверждения руководителем сумма попадёт в заработок.">
