@@ -1,7 +1,4 @@
 import { assertUploadsAllowed } from "../demo";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, can, type AuthCtx } from "../auth/context";
@@ -10,6 +7,7 @@ import { badRequest, forbidden, notFound } from "../errors";
 import { publish } from "../messenger-bus";
 import { notify } from "../integrations";
 import { safeFileName } from "./attachments";
+import { readStoredFile, writeStoredFile } from "./media-storage";
 import { todayMsk } from "@/lib/dates";
 import type { RoleCode } from "@/lib/labels";
 import type { Prisma } from "@/generated/prisma/client";
@@ -22,10 +20,6 @@ import {
 
 function ruleUser(ctx: AuthCtx): RuleUser {
   return { id: ctx.user.id, role: ctx.user.role, moderator: can(ctx, "messenger.moderate") };
-}
-
-function uploadDir() {
-  return path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR ?? "./storage/uploads");
 }
 
 const memberUser = { select: { id: true, name: true, role: true, isActive: true } } as const;
@@ -290,16 +284,14 @@ export async function sendMessage(ctx: AuthCtx, id: string, input: { body: strin
     if (f.size > MAX_FILE_BYTES) throw badRequest(`Файл больше 10 МБ: ${f.name}`);
     const mime = sniffMime(f.data.subarray(0, 16));
     if (!mime) throw badRequest(`Можно прикреплять только фото (JPG, PNG, WebP, GIF) и PDF: ${f.name}`);
-    prepared.push({ fileName: safeFileName(f.name), mimeType: mime, sizeBytes: f.size, storageKey: `messenger/${new Date().toISOString().slice(0, 7)}/${randomUUID()}`, data: f.data });
+    prepared.push({ fileName: safeFileName(f.name), mimeType: mime, sizeBytes: f.size, storageKey: "", data: f.data });
   }
   if (input.replyToId) {
     const r = await db.message.findFirst({ where: { id: input.replyToId, conversationId: id } });
     if (!r) throw badRequest("Сообщение для ответа не найдено в этом чате");
   }
   for (const p of prepared) {
-    const dest = path.join(/*turbopackIgnore: true*/ uploadDir(), p.storageKey);
-    await mkdir(path.dirname(dest), { recursive: true });
-    await writeFile(dest, p.data);
+    p.storageKey = await writeStoredFile("messenger", p.data, p.mimeType);
   }
   const now = new Date();
   const msg = await db.message.create({
@@ -434,9 +426,7 @@ export async function downloadAttachment(ctx: AuthCtx, id: string) {
   const a = await db.messageAttachment.findUnique({ where: { id }, include: { message: { select: { conversationId: true, deletedAt: true } } } });
   if (!a || a.message.deletedAt) throw notFound("Файл не найден");
   await loadMembership(ctx, a.message.conversationId);
-  const full = path.join(/*turbopackIgnore: true*/ uploadDir(), a.storageKey);
-  if (!full.startsWith(uploadDir() + path.sep)) throw notFound();
-  const data = await readFile(full).catch(() => null);
+  const data = await readStoredFile(a.storageKey);
   if (!data) throw notFound("Файл отсутствует в хранилище");
   return { attachment: a, data };
 }

@@ -1,9 +1,10 @@
 import { forbidden } from "./errors";
 import type { AuthCtx } from "./auth/context";
+import { hasPersistentStorage } from "./services/media-storage";
 
 /**
  * Режим публичного демо-стенда (DEMO_MODE=1). Локально и в рабочей установке выключен.
- * - файлы не сохраняются: на serverless-хостинге нет постоянного диска;
+ * - файлы не сохраняются, пока нет постоянного хранилища (Vercel Blob);
  * - мгновенная доставка (SSE) выключена, мессенджер обновляется опросом;
  * - гостевым учёткам (DEMO_GUEST_EMAIL и фиксированные демо-логины) запрещены действия, которые помешают другим.
  */
@@ -15,7 +16,9 @@ const DEMO_SHARED_LOGINS = ["seller@hlebno.local"];
 export const DEMO_UPLOAD_MESSAGE = "В демо-версии загрузка файлов отключена";
 
 export function assertUploadsAllowed() {
-  if (isDemo()) throw forbidden(DEMO_UPLOAD_MESSAGE);
+  // В демо запрещаем запись на эфемерный диск. Если подключено постоянное
+  // хранилище (BLOB_READ_WRITE_TOKEN), загрузка разрешена и владельцу стенда.
+  if (isDemo() && !hasPersistentStorage()) throw forbidden(DEMO_UPLOAD_MESSAGE);
 }
 
 export function isDemoGuest(email: string | undefined | null) {

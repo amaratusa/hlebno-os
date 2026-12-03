@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
-import { uploadDir, safeFileName, MAX_UPLOAD_BYTES } from "../attachments";
+import { safeFileName, MAX_UPLOAD_BYTES } from "../attachments";
+import { readStoredFile, writeStoredFile } from "../media-storage";
+import { assertUploadsAllowed } from "../../demo";
 import { todayMsk, parseDateOnly } from "@/lib/dates";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { distanceMeters, pickZoneForPoint } from "@/lib/delivery/geo";
@@ -246,10 +246,8 @@ export async function addPhoto(ctx: AuthCtx, id: string, file: File) {
   if (d.carrier !== "OWN") throw conflict("Фотоотчёт нужен только для своей доставки");
   if (!PHOTO_MIME.has(file.type)) throw badRequest("Нужна фотография (JPEG, PNG, WebP или HEIC)");
   if (file.size > MAX_UPLOAD_BYTES) throw badRequest("Файл больше 15 МБ");
-  const key = `delivery/${id}/${randomUUID()}-${safeFileName(file.name)}`;
-  const dest = path.join(uploadDir(), key);
-  await mkdir(path.dirname(dest), { recursive: true });
-  await writeFile(dest, Buffer.from(await file.arrayBuffer()));
+  assertUploadsAllowed();
+  const key = await writeStoredFile("delivery", new Uint8Array(await file.arrayBuffer()), file.type);
   const row = await db.deliveryPhoto.create({
     data: { deliveryId: id, fileName: safeFileName(file.name), mimeType: file.type, sizeBytes: file.size, storageKey: key, createdById: ctx.user.id },
   });
@@ -263,9 +261,8 @@ export async function readPhoto(ctx: AuthCtx, photoId: string) {
   if (!p) throw notFound("Фото не найдено");
   assertEntity(ctx, p.delivery.order.legalEntityId);
   if (!can(ctx, "delivery.view") && !can(ctx, "orders.view") && p.delivery.courierId !== ctx.user.id) throw forbidden();
-  const full = path.join(uploadDir(), p.storageKey);
-  if (!full.startsWith(uploadDir() + path.sep)) throw notFound();
-  const buf = await readFile(full);
+  const buf = await readStoredFile(p.storageKey);
+  if (!buf) throw notFound("Файл отсутствует в хранилище");
   return { buf, mimeType: p.mimeType, fileName: p.fileName };
 }
 
