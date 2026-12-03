@@ -28,6 +28,7 @@ import {
   BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, lineOptions, lineTitle, lineUnitPrice, TERMINAL_CART_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
   type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
 } from "./lib";
+import { applyStockDeltas, mergeOutletStock, stockLabel, stockTone, type OutletStockRow } from "@/lib/pos/stock";
 import { ModifierSheet } from "./parts/modifiers";
 import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
 import { DisplayPairDialog, type DisplaySession } from "./parts/display-pair";
@@ -155,6 +156,26 @@ export function PosApp() {
     } catch (e) { if (isNetworkError(e)) setOnline(false); }
   }, [outletId]);
 
+  const patchCatalog = useCallback((next: (products: PosProduct[]) => PosProduct[]) => {
+    setBoot((b) => {
+      if (!b) return b;
+      const products = next(b.catalog.products);
+      const catalog = { ...b.catalog, products };
+      const updated = { ...b, catalog };
+      try { window.localStorage.setItem(BOOT_CACHE, JSON.stringify(updated)); } catch { /* квота или режим инкогнито */ }
+      return updated;
+    });
+  }, []);
+
+  const refreshStock = useCallback(async () => {
+    if (!outletId) return;
+    try {
+      const res = await api<{ products: OutletStockRow[] }>("GET", `/pos/stock?outletId=${outletId}`);
+      patchCatalog((products) => mergeOutletStock(products, res.products));
+      setOnline(true);
+    } catch (e) { if (isNetworkError(e)) setOnline(false); }
+  }, [outletId, patchCatalog]);
+
   const loadInsights = useCallback(async () => {
     if (!outletId) return;
     try { setInsights(await api<Insights>("GET", `/pos/insights?outletId=${outletId}`)); } catch { /* подсказки необязательны */ }
@@ -166,6 +187,12 @@ export function PosApp() {
     const t = setInterval(() => void loadInsights(), 5 * 60_000);
     return () => { clearTimeout(first); clearInterval(t); };
   }, [loadInsights, cashierId, shiftKey]);
+  useEffect(() => {
+    if (!outletId) return;
+    const first = setTimeout(() => void refreshStock(), 0);
+    const t = setInterval(() => void refreshStock(), 30_000);
+    return () => { clearTimeout(first); clearInterval(t); };
+  }, [outletId, refreshStock, cashierId, shiftKey]);
 
   // ── Офлайн-очередь ──
   const syncQueue = useCallback(async () => {
@@ -181,9 +208,9 @@ export function PosApp() {
     });
     const items = q.list();
     setQueue({ count: items.length, rejected: items.filter((x) => x.rejected).length });
-    if (r.sent) { toast.success(`Отправлено чеков из очереди: ${r.sent}`); setOnline(true); void refreshShift(); setReceiptsKey((k) => k + 1); }
+    if (r.sent) { toast.success(`Отправлено чеков из очереди: ${r.sent}`); setOnline(true); void refreshShift(); void refreshStock(); setReceiptsKey((k) => k + 1); }
     if (r.failed) toast.error("Часть чеков из очереди сервер не принял — откройте очередь");
-  }, [q, refreshShift]);
+  }, [q, refreshShift, refreshStock]);
 
   useEffect(() => {
     if (!q) return;
@@ -429,6 +456,9 @@ export function PosApp() {
     post({ type: "paid", totalKop: r.totalKop, changeKop: r.changeKop, qr, emulated: r.emulated, receiptId: rc?.id ?? null }, true);
     void refreshShift();
     void loadInsights();
+    patchCatalog((products) => applyStockDeltas(products, cart.map((l) => ({ productId: l.product.id, qtyMilli: -l.qtyMilli }))));
+    // Без связи сервер ещё не списал остаток — не затираем локальный сдвиг устаревшим ответом.
+    if (!r.offline) void refreshStock();
     setReceiptsKey((k) => k + 1);
   }
 
@@ -446,6 +476,7 @@ export function PosApp() {
       }
       toast.success(`Возврат ${formatRub(res.receipt.totalKop)}${res.receipt.cashKop ? ` · выдайте наличными ${formatRub(res.receipt.cashKop)}` : ""}${res.receipt.cardKop - (res.receipt.sbpKop ?? 0) > 0 ? ` · на карту ${formatRub(res.receipt.cardKop - (res.receipt.sbpKop ?? 0))}` : ""}${res.receipt.sbpKop ? ` · по СБП ${formatRub(res.receipt.sbpKop)}` : ""}`);
       void refreshShift();
+      void refreshStock();
       return true;
     } catch (e) {
       setBusy(null);
@@ -469,6 +500,7 @@ export function PosApp() {
       if (!res) return false;
       toast.success("Чек аннулирован, продажа и списание отменены");
       void refreshShift();
+      void refreshStock();
       return true;
     } catch (e) { toast.error(e instanceof ApiError ? e.message : "Нет связи"); return false; }
   }
@@ -850,7 +882,7 @@ export function PosApp() {
         onRotate={() => { setDisplayBusy(true); void ensureDisplay(true).catch((e) => toast.error(e instanceof Error ? e.message : "Не удалось обновить код")).finally(() => setDisplayBusy(false)); }}
       />
       <PaymentDialog open={payOpen} totalKop={priced.totalKop} pay={payApi} onClose={() => setPayOpen(false)} onPay={checkout} />
-      {outletId && <PreordersSheet open={ordersOpen} onOpenChange={setOrdersOpen} outletId={outletId} onChanged={() => { void refreshShift(); setReceiptsKey((k) => k + 1); }} />}
+      {outletId && <PreordersSheet open={ordersOpen} onOpenChange={setOrdersOpen} outletId={outletId} onChanged={() => { void refreshShift(); void refreshStock(); setReceiptsKey((k) => k + 1); }} />}
       <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
       <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />
       {closeOpen && shift && <CloseShiftDialog shift={shift} onClose={() => setCloseOpen(false)} onConfirm={closeShift} />}
@@ -919,10 +951,12 @@ function GroupChip({ label, active, onClick, color }: { label: string; active: b
 }
 
 function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inCart: number; onClick: () => void }) {
+  const stock = p.stock ?? null;
+  const tone = stock ? stockTone({ ...stock, isWeighted: p.isWeighted || stock.unit === "кг" }) : null;
   return (
     <button
       type="button" onClick={onClick}
-      className="group relative flex h-32 flex-col overflow-hidden rounded-xl border text-left transition-transform active:scale-[0.97] sm:h-36"
+      className={cn("group relative flex h-32 flex-col overflow-hidden rounded-xl border text-left transition-transform active:scale-[0.97] sm:h-36", tone === "out" && "opacity-55")}
       style={{ background: `color-mix(in oklch, ${color} 14%, var(--card))`, borderColor: `color-mix(in oklch, ${color} 35%, var(--border))` }}
     >
       {p.imageId ? (
@@ -937,6 +971,18 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
           {!!p.modifierGroups?.length && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">+ добавки</span>}
         </span>
       </span>
+      {stock && (
+        <span
+          className={cn(
+            "absolute top-1 left-1.5 z-[1] rounded-md px-1.5 py-0.5 text-[11px] leading-tight font-semibold whitespace-nowrap shadow-sm",
+            tone === "low" ? "bg-warning text-black" : "bg-background/80 text-muted-foreground",
+          )}
+          data-testid="tile-stock"
+          title={tone === "out" ? "Нет на витрине по учёту — продажа не блокируется" : `Остаток на витрине точки: ${stockLabel({ ...stock, isWeighted: p.isWeighted || stock.unit === "кг" })}`}
+        >
+          {stockLabel({ ...stock, isWeighted: p.isWeighted || stock.unit === "кг" })}
+        </span>
+      )}
       {(p.expiry || inCart > 0) && (
         // Правый верхний угол: метка срока и счётчик в корзине в один ряд (счётчик — у самого края), имя не перекрывают.
         <span className="absolute top-1 right-1.5 flex items-center gap-1" data-testid="tile-corner">
