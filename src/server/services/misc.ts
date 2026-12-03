@@ -41,7 +41,7 @@ export async function search(ctx: AuthCtx, q: string): Promise<SearchResult[]> {
     out.push(...t.map((x) => ({ type: "Операция", id: x.id, title: x.description, subtitle: `${x.date.toISOString().slice(0, 10)} · ${formatRub(toKop(x.amountKop))}`, href: `/finance?q=${encodeURIComponent(x.description)}` })));
   }
   const [products, items, recipes, customers, employees, documents, tasks] = await Promise.all([
-    can(ctx, "assortment.view") ? db.product.findMany({ where: { OR: [{ name: contains }, { sku: contains }] }, take: 6 }) : [],
+    can(ctx, "assortment.view") ? db.product.findMany({ where: { OR: [{ name: contains }, { sku: contains }, { prevSku: contains }, { pluCode: contains }] }, take: 6 }) : [],
     can(ctx, "warehouse.view") || can(ctx, "purchasing.view") ? db.stockItem.findMany({ where: { OR: [{ name: contains }, { sku: contains }] }, take: 6 }) : [],
     can(ctx, "recipes.view") ? db.recipe.findMany({ where: { name: contains }, take: 5 }) : [],
     can(ctx, "customers.view") ? db.customer.findMany({ where: { OR: [{ name: contains }, { phone: contains }, { email: contains }] }, take: 5 }) : [],

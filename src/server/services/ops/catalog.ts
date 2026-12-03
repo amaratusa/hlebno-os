@@ -6,11 +6,14 @@ import type { ResourceDef } from "../resource";
 import { costOf, recipeInclude } from "./recipes";
 import { marginBp, markupBp } from "@/lib/calc/recipe";
 import { productCategorySchema, productSchema } from "@/lib/schemas-ops";
+import { prepareCategoryPrefix, prepareProductSku } from "./sku";
 
 export const productCategoryDef: ResourceDef = {
   key: "product-categories", model: "productCategory", label: "Категория", titleField: "name", schema: productCategorySchema,
   view: ["assortment.view", "sales.view", "orders.view"], edit: "assortment.edit", orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   include: { _count: { select: { products: true } } },
+  // Префикс артикулов: пусто — подбирается по названию; смена префикса не трогает уже выданные артикулы.
+  prepare: (_ctx, data, before) => prepareCategoryPrefix(data, before),
   beforeDelete: async (_c, row) => {
     if (await db.product.count({ where: { categoryId: row.id as string } })) throw conflict("В категории есть товары");
   },
@@ -20,11 +23,12 @@ export const productDef: ResourceDef = {
   key: "products", model: "product", label: "Товар", titleField: "name", schema: productSchema,
   view: ["assortment.view", "sales.view", "orders.view"], edit: "assortment.edit",
   include: { category: { select: { id: true, name: true } }, supplier: { select: { id: true, name: true } } }, orderBy: { name: "asc" },
-  prepare: async (_ctx, data) => {
+  prepare: async (_ctx, data, before) => {
     // Доступность по точкам: только существующие точки.
     const ids = (data.outletIds as string[]) ?? [];
     if (ids.length) data.outletIds = (await db.outlet.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((o) => o.id);
-    return data;
+    // Артикул присваивается при создании и не меняется при переименовании или смене категории.
+    return prepareProductSku(data, before);
   },
   beforeDelete: async (_c, row) => {
     const id = row.id as string;
@@ -37,7 +41,7 @@ export const productDef: ResourceDef = {
 export async function listProducts(ctx: AuthCtx) {
   assertPerm(ctx, "assortment.view");
   const [products, recipes] = await Promise.all([
-    db.product.findMany({ include: { category: { select: { id: true, name: true } }, supplier: { select: { id: true, name: true } }, stockItem: { select: { id: true } } }, orderBy: { name: "asc" } }),
+    db.product.findMany({ include: { category: { select: { id: true, name: true, skuPrefix: true } }, supplier: { select: { id: true, name: true } }, stockItem: { select: { id: true } } }, orderBy: { name: "asc" } }),
     db.recipe.findMany({ where: { status: "ACTIVE", productId: { not: null } }, include: recipeInclude }),
   ]);
   const byProduct = new Map(recipes.map((r) => [r.productId!, r]));
@@ -81,7 +85,7 @@ export async function publicCatalog() {
     currency: "RUB",
     outlets,
     products: rows.map((p) => ({
-      id: p.id, sku: p.sku, barcode: p.barcode, name: p.name, category: p.category?.name ?? null, description: p.description,
+      id: p.id, sku: p.sku, pluCode: p.pluCode, barcode: p.barcode, name: p.name, category: p.category?.name ?? null, description: p.description,
       composition: p.composition, allergens: p.allergens, nutrition: p.nutrition, unit: p.unit, weightGrams: p.weightGrams, isWeighted: p.isWeighted,
       priceKop: p.priceKop === null ? null : Number(p.priceKop), shelfLifeHours: p.shelfLifeHours, storage: p.storage, outletIds: p.outletIds,
     })),

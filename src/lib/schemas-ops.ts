@@ -21,10 +21,17 @@ const optCoord = z.preprocess((v) => {
 }, z.number().optional());
 
 // ── Ассортимент ──
-export const productCategorySchema = z.object({ name: reqText(100), sortOrder: z.number().int().min(0).max(10000).default(0) });
+export const productCategorySchema = z.object({
+  name: reqText(100),
+  /** Префикс артикулов: 2–4 заглавные буквы или цифры. Пусто — подберётся по названию. */
+  skuPrefix: z.string().trim().transform((v) => v.toUpperCase().replace(/[\s-]/g, "")).pipe(z.string().regex(/^([A-ZА-ЯЁ0-9]{2,4})?$/, "Префикс — 2–4 буквы или цифры, например ХЛ")).nullish().transform((v) => (v ? v : null)),
+  sortOrder: z.number().int().min(0).max(10000).default(0),
+});
 export const productSchema = z.object({
   name: reqText(200),
+  /** Пусто — артикул присвоится автоматически по категории (ПРЕФИКС-0001). */
   sku: optText(60),
+  pluCode: z.string().trim().regex(/^\d{1,6}$/, "PLU — до 6 цифр").nullish().or(z.literal("")).transform((v) => (v ? v : null)),
   barcode: z.string().trim().regex(/^\d{8,14}$/, "Штрихкод — 8–14 цифр").nullish().or(z.literal("")).transform((v) => (v ? v : null)),
   categoryId: optId,
   description: optText(4000),

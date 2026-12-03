@@ -11,7 +11,7 @@ import { productDefaults, productFields } from "./fields";
 
 export interface ProductRow {
   id: string; name: string; sku: string | null; unit: string; priceKop: number | null; costKop: number | null; costSource: "recipe" | "manual" | null;
-  marginBp: number | null; markupBp: number | null; isActive: boolean; showOnSite: boolean; category: { id: string; name: string } | null; categoryId: string | null;
+  marginBp: number | null; markupBp: number | null; isActive: boolean; showOnSite: boolean; category: { id: string; name: string; skuPrefix?: string | null } | null; categoryId: string | null;
   weightGrams: number | null; recipeId: string | null; [k: string]: unknown;
 }
 type Opt = { value: string; label: string };
@@ -31,7 +31,7 @@ export function ProductsView({ rows, options, canEdit, canExport }: { rows: Prod
       createInitial={productDefaults}
       onRowClick={(r) => router.push(`/assortment/${r.id}`)}
       onCreated={(r) => router.push(`/assortment/${r.id}`)}
-      search={(r) => `${r.name} ${r.sku ?? ""} ${r.category?.name ?? ""}`}
+      search={(r) => `${r.name} ${r.sku ?? ""} ${(r.sku ?? "").replace(/-/g, "")} ${r.prevSku ?? ""} ${r.pluCode ?? ""} ${r.category?.name ?? ""}`}
       searchPlaceholder="Название, артикул, категория"
       filters={[
         { key: "cat", label: "Категория", options: options.categories, get: (r) => r.categoryId },
@@ -43,7 +43,7 @@ export function ProductsView({ rows, options, canEdit, canExport }: { rows: Prod
             <ImportDialog
               title="Импорт товаров"
               url="/import/products"
-              description="CSV или Excel. Колонки: название, артикул, штрихкод, категория, единица, цена, себестоимость, вес, срок годности. Существующие товары (по артикулу или названию) обновляются."
+              description="CSV или Excel. Колонки: название, артикул, PLU, штрихкод, категория, единица, цена, себестоимость, вес. Существующие товары (по артикулу, прежнему коду или названию) обновляются, их артикул не меняется. Новым товарам без артикула он присвоится по категории."
             />
           )}
           {canExport && <ExportMenu kind="products" />}
@@ -51,10 +51,11 @@ export function ProductsView({ rows, options, canEdit, canExport }: { rows: Prod
       }
       empty={{ icon: <Croissant />, title: "Ассортимент пока пуст", description: "Добавьте товары вручную или загрузите список из Excel. Себестоимость подтянется из техкарты." }}
       columns={[
+        { key: "sku", header: "Артикул", sort: (r) => r.sku ?? "", cell: (r) => <span className="num text-xs font-semibold whitespace-nowrap" data-testid="product-sku">{r.sku ?? "—"}</span> },
         { key: "name", header: "Товар", sort: (r) => r.name, cell: (r) => (
           <div className="min-w-0">
             <div className="truncate font-medium">{r.name}</div>
-            <div className="truncate text-xs text-muted-foreground">{[r.category?.name, r.sku, r.weightGrams ? `${r.weightGrams} г` : null, r.writeOffMode === "TECH_CARD" ? "списание по техкарте" : null].filter(Boolean).join(" · ") || "—"}</div>
+            <div className="truncate text-xs text-muted-foreground">{[r.category?.name, r.weightGrams ? `${r.weightGrams} г` : null, r.writeOffMode === "TECH_CARD" ? "списание по техкарте" : null].filter(Boolean).join(" · ") || "—"}</div>
           </div>
         ) },
         { key: "price", header: "Цена", align: "right", sort: (r) => r.priceKop, cell: (r) => <span className="num">{r.priceKop === null ? "—" : formatRub(r.priceKop)}</span> },

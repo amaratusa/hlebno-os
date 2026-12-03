@@ -28,7 +28,7 @@ import { earningsRoutes } from "./routes-earnings";
 import { edoRoutes } from "./routes-edo";
 import { coachRoutes } from "./routes-coach";
 import * as recovery from "../services/recovery";
-import { hit, LIMITS } from "../rate-limit";
+import { hitShared, LIMITS } from "../rate-limit";
 
 const ok = { ok: true };
 
@@ -37,7 +37,7 @@ export const routes: RouteDef[] = [
   r({
     method: "POST", path: "/auth/login", tag: "Auth", summary: "Вход по email и паролю", auth: false, limit: "login", body: S.loginSchema,
     handler: async ({ req, body }) => {
-      const wait = hit(`loginEmail:${body.email}`, LIMITS.loginEmail);
+      const wait = await hitShared(`loginEmail:${body.email}`, LIMITS.loginEmail);
       if (wait !== null) throw badRequest(`Слишком много попыток входа для этого адреса. Повторите через ${Math.ceil(wait / 60)} мин`);
       const terminal = await readTerminal(readCookie(req.headers.get("cookie"), TERMINAL_COOKIE));
       const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent"), terminalId: terminal?.id ?? null, previousSessionToken: readCookie(req.headers.get("cookie"), SESSION_COOKIE) });

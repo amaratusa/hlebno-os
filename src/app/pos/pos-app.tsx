@@ -333,12 +333,13 @@ export function PosApp() {
     const products = boot?.catalog.products ?? [];
     const w = parseWeightBarcode(code);
     if (w) {
-      // Весовой код: 2X + код товара (PLU) + вес. PLU ищем в артикуле или штрихкоде товара.
+      // Весовой код: 2X + код товара (PLU) + вес. PLU ищем в коде весов, затем в артикуле или штрихкоде товара.
       const plu = [w.productCode, w.productCode.slice(2), String(Number(w.productCode.slice(2)))];
-      const p = products.find((x) => x.barcode === code || (x.sku && plu.includes(x.sku)) || (x.barcode && plu.includes(x.barcode)));
+      const p = products.find((x) => x.barcode === code || (x.pluCode && plu.includes(x.pluCode)) || (x.sku && plu.includes(x.sku)) || (x.barcode && plu.includes(x.barcode)));
       if (p) { addProduct(p, p.isWeighted ? w.grams : 1000); return; }
     }
-    const p = products.find((x) => x.barcode === code) ?? products.find((x) => x.sku === code);
+    const up = code.trim().toUpperCase();
+    const p = products.find((x) => x.barcode === code) ?? products.find((x) => x.sku?.toUpperCase() === up);
     if (p) addProduct(p);
     else toast.error(`Товар со штрихкодом ${code} не найден`);
   }, [boot, addProduct]);
@@ -364,7 +365,9 @@ export function PosApp() {
   const visible = useMemo(() => {
     const all = boot?.catalog.products ?? [];
     const s = search.trim().toLowerCase();
-    if (s) return all.filter((p) => p.name.toLowerCase().includes(s) || p.barcode?.includes(s) || p.sku?.toLowerCase().includes(s));
+    // Артикул ищем и без дефиса: «хл0003» и «ХЛ-0003» находят один товар.
+    const flat = s.replace(/[\s-]/g, "");
+    if (s) return all.filter((p) => p.name.toLowerCase().includes(s) || p.barcode?.includes(s) || p.pluCode === s || (!!flat && !!p.sku?.toLowerCase().replace(/-/g, "").includes(flat)));
     return group ? all.filter((p) => p.groupId === group) : all;
   }, [boot, group, search]);
   const groupIndex = useMemo(() => new Map((boot?.catalog.groups ?? []).map((g, i) => [g.id, i])), [boot]);
@@ -831,7 +834,7 @@ export function PosApp() {
               <p className="p-8 text-center text-sm text-muted-foreground">{boot.catalog.products.length ? "Ничего не найдено." : "В ассортименте нет активных товаров с ценой. Добавьте их в разделе «Ассортимент»."}</p>
             ) : (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-                {visible.map((p) => <Tile key={p.id} p={p} color={posColor(p.color, groupIndex.get(p.groupId ?? "") ?? 0)} inCart={cart.filter((l) => l.product.id === p.id).reduce((a, l) => a + (p.isWeighted ? 1 : l.qtyMilli / 1000), 0)} onClick={() => addProduct(p)} />)}
+                {visible.map((p) => <Tile key={p.id} p={p} showSku={!!search.trim()} color={posColor(p.color, groupIndex.get(p.groupId ?? "") ?? 0)} inCart={cart.filter((l) => l.product.id === p.id).reduce((a, l) => a + (p.isWeighted ? 1 : l.qtyMilli / 1000), 0)} onClick={() => addProduct(p)} />)}
               </div>
             )}
           </div>
@@ -950,7 +953,7 @@ function GroupChip({ label, active, onClick, color }: { label: string; active: b
   );
 }
 
-function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inCart: number; onClick: () => void }) {
+function Tile({ p, color, inCart, onClick, showSku }: { p: PosProduct; color: string; inCart: number; onClick: () => void; showSku?: boolean }) {
   const stock = p.stock ?? null;
   const tone = stock ? stockTone({ ...stock, isWeighted: p.isWeighted || stock.unit === "кг" }) : null;
   return (
@@ -964,7 +967,10 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
         <img src={`/api/v1/attachments/${p.imageId}`} alt="" className="h-16 w-full object-cover sm:h-20" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} />
       ) : <span className="h-6 w-full shrink-0 border-t-[6px]" style={{ borderColor: color }} aria-hidden />}
       <span className="flex min-h-0 flex-1 flex-col justify-between p-2.5">
-        <span className="line-clamp-2 text-sm leading-tight font-medium">{p.name}</span>
+        <span className="min-w-0">
+          <span className="line-clamp-2 text-sm leading-tight font-medium">{p.name}</span>
+          {showSku && p.sku && <span className="num block truncate text-[11px] text-muted-foreground" data-testid="tile-sku">{p.sku}</span>}
+        </span>
         <span className="flex items-end justify-between gap-1">
           <span className="num text-base font-semibold">{formatRub(p.priceKop)}</span>
           {p.isWeighted && <span className="rounded-md bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">за кг</span>}

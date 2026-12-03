@@ -630,6 +630,8 @@ model Transaction {
   @@index([legalEntityId, date])
   @@index([status])
   @@index([source, sourceId])
+  @@index([outletId, date])
+  @@index([categoryId])
 }
 
 model ImportBatch {
@@ -758,15 +760,39 @@ enum WriteOffMode {
 model ProductCategory {
   id        String    @id @default(cuid())
   name      String    @unique
+  /// Префикс артикулов категории (2–4 заглавные буквы/цифры, например ХЛ, ВЫП). Уникален.
+  skuPrefix String?   @unique
   sortOrder Int       @default(0)
   createdAt DateTime  @default(now())
   products  Product[]
 }
 
+/// Атомарный счётчик номеров артикулов по префиксу (ХЛ → 7 значит следующий ХЛ-0008).
+/// Ключ — префикс, а не категория: при смене префикса или категории номера не повторяются.
+model SkuCounter {
+  prefix    String   @id
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+/// Общие для всех экземпляров сервера окна ограничения попыток (PIN, вход, сопряжение касс).
+model RateLimitBucket {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
 model Product {
   id              String           @id @default(cuid())
   name            String
+  /// Артикул: ПРЕФИКС-0001, присваивается автоматически, не меняется при переименовании и смене категории.
   sku             String?          @unique
+  /// Прежний код товара (до перехода на артикулы категорий или до переприсвоения).
+  prevSku         String?
+  /// Код PLU для весов и весовых этикеток (только цифры).
+  pluCode         String?
   barcode         String?
   categoryId      String?
   category        ProductCategory? @relation(fields: [categoryId], references: [id])
@@ -799,6 +825,10 @@ model Product {
   stockItem  StockItem?
   saleLines  SaleLine[]
   orderLines OrderLine[]
+  @@index([categoryId])
+  @@index([barcode])
+  @@index([prevSku])
+  @@index([pluCode])
 }
 
 // ───────────────────────── Склад ─────────────────────────
@@ -858,6 +888,7 @@ model StockItem {
   edoMappings    EdoItemMapping[]
 
   @@index([name])
+  @@index([sku])
 }
 
 enum MovementType {
@@ -911,6 +942,8 @@ model StockMovement {
   @@index([posReceiptLineId])
   @@index([writeOffActId])
   @@index([itemId, date])
+  @@index([purchaseOrderId])
+  @@index([productionTaskId])
 }
 
 enum StocktakeStatus {
@@ -930,6 +963,7 @@ model Stocktake {
   postedAt      DateTime?
   createdAt     DateTime        @default(now())
   lines         StocktakeLine[]
+  @@index([warehouseId, date])
 }
 
 model StocktakeLine {
@@ -942,6 +976,7 @@ model StocktakeLine {
   actualMilli   Int?
 
   @@unique([stocktakeId, itemId])
+  @@index([itemId])
 }
 
 
@@ -1010,6 +1045,7 @@ model WriteOffActLine {
   sort        Int         @default(0)
 
   @@index([actId])
+  @@index([itemId])
 }
 
 // ───────────────────────── Закупки ─────────────────────────
@@ -1048,6 +1084,8 @@ model PurchaseOrder {
   edoDocuments EdoDocument[]
 
   @@unique([number])
+  @@index([supplierId, date])
+  @@index([warehouseId])
 }
 
 model PurchaseOrderLine {
@@ -1059,6 +1097,8 @@ model PurchaseOrderLine {
   qtyMilli      Int
   priceKop      BigInt
   receivedMilli Int           @default(0)
+  @@index([orderId])
+  @@index([itemId])
 }
 
 // ───────────────────────── Технологические карты ─────────────────────────
@@ -1108,6 +1148,7 @@ model Recipe {
   tasks       ProductionTask[]
 
   @@unique([familyId, version])
+  @@index([productId])
 }
 
 model RecipeIngredient {
@@ -1121,6 +1162,8 @@ model RecipeIngredient {
   role      IngredientRole @default(OTHER)
   sortOrder Int            @default(0)
   comment   String?
+  @@index([recipeId])
+  @@index([itemId])
 }
 
 // ───────────────────────── Производство ─────────────────────────
@@ -1157,6 +1200,8 @@ model ProductionTask {
   movements StockMovement[]
 
   @@index([date])
+  @@index([warehouseId, date])
+  @@index([recipeId])
 }
 
 // ───────────────────────── Продажи ─────────────────────────
@@ -1213,6 +1258,8 @@ model SaleLine {
   qtyMilli  Int
   amountKop BigInt
   costKop   BigInt?
+  @@index([saleId])
+  @@index([productId])
 }
 
 // ───────────────────────── Клиенты, заказы, доставка, маркетинг ─────────────────────────
@@ -1311,6 +1358,9 @@ model Order {
 
   @@unique([number])
   @@index([status])
+  @@index([outletId, createdAt])
+  @@index([customerId])
+  @@index([createdAt])
 }
 
 model OrderLine {
@@ -1326,6 +1376,8 @@ model OrderLine {
   packedQtyMilli Int?
   priceKop  BigInt
   amountKop BigInt
+  @@index([orderId])
+  @@index([productId])
 }
 
 /// Платежи по заказу: предоплата, окончательный расчёт, возврат предоплаты. Каждый связан с чеком кассы и сменой.
@@ -1423,6 +1475,8 @@ model Delivery {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
   photos      DeliveryPhoto[]
+
+  @@index([courierId, status])
 }
 
 /// Условия оплаты курьеров на точке: смена, заказ, километр, чаевые и бонусы включают отдельно.
@@ -1552,6 +1606,7 @@ model Employee {
   updatedAt        DateTime       @updatedAt
 
   shifts Shift[]
+  @@index([outletId])
 }
 
 enum ShiftStatus {
@@ -1579,6 +1634,8 @@ model Shift {
   createdAt    DateTime    @default(now())
 
   @@index([date])
+  @@index([employeeId, date])
+  @@index([outletId, date])
 }
 
 // ───────────────────────── Документы и задачи ─────────────────────────
@@ -1655,6 +1712,7 @@ model WorkTask {
   metricKey   String?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
+  @@index([assigneeId, status])
 }
 
 // ───────────────────────── Бюджеты ─────────────────────────
@@ -1845,6 +1903,7 @@ model PosShift {
 
   @@unique([outletId, number])
   @@index([outletId, status])
+  @@index([outletId, openedAt])
 }
 
 enum PosReceiptType {
@@ -1942,6 +2001,8 @@ model PosReceipt {
   @@index([outletId, soldAt])
   @@index([status])
   @@index([orderId])
+  @@index([cashierId, soldAt])
+  @@index([refundOfId])
 }
 
 /// Группа модификаторов товара (молоко, сироп, дополнительно): правила выбора на кассе.
@@ -2025,6 +2086,8 @@ model PosReceiptLine {
   sort           Int        @default(0)
   movements      StockMovement[]
   modifiers      PosReceiptLineModifier[]
+  @@index([receiptId])
+  @@index([productId])
 }
 
 enum PosCashOpType {
@@ -2043,6 +2106,7 @@ model PosCashOp {
   fiscalStatus FiscalStatus  @default(PENDING)
   fiscalError  String?
   createdAt    DateTime      @default(now())
+  @@index([shiftId])
 }
 
 

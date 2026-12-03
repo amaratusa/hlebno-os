@@ -22,7 +22,8 @@
     "db:demo-writeoff-finance": "tsx prisma/demo-writeoff-finance.ts",
     "db:demo-sale-consumption": "tsx prisma/demo-sale-consumption.ts",
     "db:demo-modifiers": "tsx prisma/demo-modifiers.ts",
-    "db:demo-payments": "tsx prisma/demo-payments.ts"
+    "db:demo-payments": "tsx prisma/demo-payments.ts",
+    "db:backfill-sku": "tsx prisma/backfill-sku.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

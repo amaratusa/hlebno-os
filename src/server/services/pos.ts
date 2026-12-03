@@ -282,7 +282,7 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
     products: products.map((p) => {
       const s = stockByProduct.get(p.id);
       return {
-        id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
+        id: p.id, name: p.name, sku: p.sku, pluCode: p.pluCode, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
         isWeighted: p.isWeighted || p.unit === "кг", color: p.posColor, imageId: img.get(p.id) ?? null,
         modifierGroups: groupsForPos(mods, p.id), expiry: expiry.get(p.id) ?? null,
         stock: s ? { onHandMilli: s.onHandMilli, unit: s.unit, minQtyMilli: s.minQtyMilli } : null,
