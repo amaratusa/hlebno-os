@@ -1,6 +1,9 @@
-import { app, BrowserWindow, ipcMain, screen, session, shell, dialog, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, screen, session, shell, dialog, type WebContents } from "electron";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { Journal } from "./journal";
+import { KeyStore } from "./keystore";
+import { checkKey, checkServer, exchangeCode, type Fetch } from "./server";
 import { checkPin, hashPin, loadConfig, normalizeServerUrl, publicConfig, saveConfig, validatePin, type KassaConfig } from "./config";
 import { queueCounts, statusText } from "./sync";
 import { createHardware, describe } from "./hardware";
@@ -16,6 +19,7 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 let cfgFile = "";
 let cfg: KassaConfig;
 let journal: Journal;
+let keys: KeyStore;
 let hw: ReturnType<typeof createHardware>;
 let main: BrowserWindow | null = null;
 let customer: BrowserWindow | null = null;
@@ -23,9 +27,30 @@ let panel: BrowserWindow | null = null;
 let quitting = false;
 let online = true;
 let failedExitPins = 0;
+let keyTick = 0;
+let failedPair = 0;
+let lockedPair = 0;
 let lockedUntil = 0;
 
 const origin = () => normalizeServerUrl(cfg.serverUrl);
+
+/** Запросы программы к серверу идут через сессию кассы, в которой лежит cookie ключа кассы. */
+const kassaFetch: Fetch = (url, init) => session.fromPartition(PARTITION).fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(8000) });
+const bareFetch: Fetch = (url, init) => session.fromPartition(PARTITION).fetch(url, { ...init, cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(8000) });
+
+/** Кладём ключ кассы в cookie `hos_terminal` сессии программы (как у браузерной кассы). */
+async function applyKeyCookie(key: string | null) {
+  const ses = session.fromPartition(PARTITION);
+  const url = origin();
+  if (!key) { await ses.cookies.remove(url, "hos_terminal").catch(() => undefined); return; }
+  await ses.cookies.set({ url, name: "hos_terminal", value: key, httpOnly: true, secure: url.startsWith("https:"), sameSite: "lax", expirationDate: Math.floor(Date.now() / 1000) + 400 * 86400 });
+}
+
+const pairPage = (mode: "pair" | "offline") => ({ file: join(__dirname, "../panel/panel.html"), query: { mode } });
+async function showPairing() {
+  if (main && !main.isDestroyed()) await main.loadFile(pairPage("pair").file, { query: { mode: "pair" } });
+  pushStatus();
+}
 
 function status(): QueueStatus { return { online, ...queueCounts(journal) }; }
 function pushStatus() {
@@ -65,7 +90,7 @@ function lockDown(w: BrowserWindow, allowOrigin: () => string) {
     if (i.type !== "keyDown") return;
     if (k === "f11" || k === "f12" || (i.control && (k === "w" || k === "r" && i.shift)) || (i.control && i.shift && k === "i") || (i.alt && k === "f4")) e.preventDefault();
     // Ctrl+Shift+Alt+Q — окно выхода (нужен PIN выхода).
-    if (i.control && i.shift && i.alt && k === "q") { e.preventDefault(); openPanel("exit"); }
+    if (i.control && i.shift && i.alt && k === "q") { e.preventDefault(); openPanel("menu"); }
   });
 }
 
@@ -89,11 +114,18 @@ function kioskWindow(display = screen.getPrimaryDisplay(), preload?: string) {
 async function loadPos() {
   if (!main) return;
   online = await probe();
+  const key = keys.load();
+  if (!key) { await showPairing(); return; }
+  await applyKeyCookie(key);
+  if (online && (await checkKey(kassaFetch, origin())) === "revoked") {
+    // Кассу отключили в кабинете: стираем ключ и возвращаемся к вводу кода.
+    keys.clear(); await applyKeyCookie(null); await showPairing(); return;
+  }
   try {
     await main.loadURL(`${origin()}/pos`);
     // Сервер не отвечает, но оболочка кассы открылась из кэша (service worker) — работаем офлайн.
   } catch {
-    await main.loadFile(join(__dirname, "../panel/panel.html"), { query: { mode: "offline" } });
+    await main.loadFile(pairPage("offline").file, { query: { mode: "offline" } });
   }
   pushStatus();
 }
@@ -109,7 +141,7 @@ function openCustomerDisplay() {
   void customer.loadURL(`${origin()}/pos/display`).catch(() => customer?.loadFile(join(__dirname, "../panel/panel.html"), { query: { mode: "offline" } }));
 }
 
-function openPanel(mode: "setup" | "exit" | "settings") {
+function openPanel(mode: "setup" | "menu") {
   if (panel && !panel.isDestroyed()) { panel.focus(); return; }
   panel = new BrowserWindow({
     parent: mode === "setup" ? undefined : main ?? undefined, modal: mode !== "setup" && !!main,
@@ -133,29 +165,82 @@ function applyAutostart() {
 }
 
 function registerIpc() {
-  ipcMain.handle("panel:state", (e) => (e.senderFrame?.url.startsWith("file:") ? publicConfig(cfg) : null));
-  ipcMain.handle("panel:setup", (e, d: { serverUrl: string; pin: string }) => {
+  const local = (e: { senderFrame?: { url: string } | null }) => !!e.senderFrame?.url.startsWith("file:");
+  const deny = { error: "Запрещено" };
+  ipcMain.handle("panel:state", (e) => (local(e) ? { ...publicConfig(cfg), paired: !!keys.load(), keyEncrypted: keys.encrypted() } : null));
+  ipcMain.handle("panel:setup", async (e, d: { serverUrl: string; pin: string; autostart?: boolean; customerDisplay?: boolean }) => {
+    if (!local(e)) return deny;
     if (cfg.exitPin) return { error: "Касса уже настроена" };
-    try { validatePin(d.pin); cfg = { ...cfg, serverUrl: normalizeServerUrl(d.serverUrl), exitPin: hashPin(d.pin) }; } catch (x) { return { error: (x as Error).message }; }
+    let url: string;
+    try { validatePin(d.pin); url = normalizeServerUrl(d.serverUrl); } catch (x) { return { error: (x as Error).message }; }
+    const chk = await checkServer(bareFetch, url);
+    if (!chk.ok) return { error: chk.error };
+    cfg = { ...cfg, serverUrl: url, exitPin: hashPin(d.pin), autostart: d.autostart ?? cfg.autostart, customerDisplay: d.customerDisplay ?? cfg.customerDisplay };
     saveConfig(cfgFile, cfg); applyAutostart();
     panel?.destroy(); panel = null; void start();
     return { ok: true };
   });
-  ipcMain.handle("panel:save", (_e, d: { pin: string; serverUrl?: string; autostart?: boolean; customerDisplay?: boolean }) => {
+  // Ввод 6-значного кода из кабинета (Настройки → Кассы → «Добавить кассу»): код меняется на ключ кассы.
+  ipcMain.handle("panel:pair", async (e, code: string) => {
+    if (!local(e)) return deny;
+    const wait = Date.now() < lockedPair ? Math.ceil((lockedPair - Date.now()) / 1000) : 0;
+    if (wait) return { error: `Слишком много попыток. Подождите ${wait} с` };
+    const r = await exchangeCode(bareFetch, origin(), String(code), hostname());
+    if (!r.ok) {
+      if (!r.network && ++failedPair >= 5) { failedPair = 0; lockedPair = Date.now() + 60_000; }
+      return { error: r.error };
+    }
+    failedPair = 0;
+    keys.save(r.key);
+    await loadPos();
+    return { ok: true, terminal: r.terminalName, outlet: r.outletName };
+  });
+  // Исправить адрес сервера (например, опечатку) — нужен PIN выхода.
+  ipcMain.handle("panel:changeUrl", async (e, d: { serverUrl: string; pin: string }) => {
+    if (!local(e)) return deny;
     const bad = pinGate(d.pin); if (bad) return { error: bad };
-    try { cfg = { ...cfg, serverUrl: d.serverUrl ? normalizeServerUrl(d.serverUrl) : cfg.serverUrl, autostart: d.autostart ?? cfg.autostart, customerDisplay: d.customerDisplay ?? cfg.customerDisplay }; } catch (x) { return { error: (x as Error).message }; }
-    saveConfig(cfgFile, cfg); applyAutostart();
-    panel?.destroy(); panel = null;
-    app.relaunch(); quitting = true; app.exit(0);
+    let url: string;
+    try { url = normalizeServerUrl(d.serverUrl); } catch (x) { return { error: (x as Error).message }; }
+    const chk = await checkServer(bareFetch, url);
+    if (!chk.ok) return { error: chk.error };
+    if (url !== cfg.serverUrl) { keys.clear(); await applyKeyCookie(null); } // ключ выдан другим сервером
+    cfg = { ...cfg, serverUrl: url }; saveConfig(cfgFile, cfg);
+    quitting = true; app.relaunch(); app.exit(0);
     return { ok: true };
   });
-  ipcMain.handle("panel:exit", (_e, pin: string) => {
+  ipcMain.handle("panel:save", async (e, d: { pin: string; serverUrl?: string; autostart?: boolean; customerDisplay?: boolean }) => {
+    if (!local(e)) return deny;
+    const bad = pinGate(d.pin); if (bad) return { error: bad };
+    let url = cfg.serverUrl;
+    try { if (d.serverUrl) url = normalizeServerUrl(d.serverUrl); } catch (x) { return { error: (x as Error).message }; }
+    if (url !== cfg.serverUrl) {
+      const chk = await checkServer(bareFetch, url);
+      if (!chk.ok) return { error: chk.error };
+      keys.clear(); await applyKeyCookie(null);
+    }
+    cfg = { ...cfg, serverUrl: url, autostart: d.autostart ?? cfg.autostart, customerDisplay: d.customerDisplay ?? cfg.customerDisplay };
+    saveConfig(cfgFile, cfg); applyAutostart();
+    panel?.destroy(); panel = null;
+    quitting = true; app.relaunch(); app.exit(0);
+    return { ok: true };
+  });
+  // «Привязать заново»: стираем ключ этого компьютера и просим новый код. Старая касса в кабинете остаётся — её можно там отключить.
+  ipcMain.handle("panel:repair", async (e, pin: string) => {
+    if (!local(e)) return deny;
+    const bad = pinGate(pin); if (bad) return { error: bad };
+    keys.clear(); await applyKeyCookie(null);
+    panel?.destroy(); panel = null;
+    await showPairing();
+    return { ok: true };
+  });
+  ipcMain.handle("panel:exit", (e, pin: string) => {
+    if (!local(e)) return deny;
     const bad = pinGate(pin); if (bad) return { error: bad };
     quitting = true; app.quit();
     return { ok: true };
   });
-  ipcMain.handle("panel:retry", async () => { if (await probe()) { online = true; await loadPos(); } });
-  ipcMain.handle("panel:cancel", () => { panel?.destroy(); panel = null; });
+  ipcMain.handle("panel:retry", async (e) => { if (!local(e)) return; if (await probe()) { online = true; await loadPos(); } });
+  ipcMain.handle("panel:cancel", (e) => { if (!local(e)) return; panel?.destroy(); panel = null; });
   ipcMain.handle("kassa:status-request", () => { pushStatus(); });
 
   // Мост кассы: только со страницы адреса сервера из настроек.
@@ -178,7 +263,10 @@ async function start() {
   if (smoke) void smokeReport();
   setInterval(async () => {
     const was = online; online = await probe(); pushStatus();
-    if (online && !was) main?.webContents.reload();
+    if (online && !was) { void loadPos(); return; }
+    if (online && keys.load() && ++keyTick % 3 === 0 && (await checkKey(kassaFetch, origin())) === "revoked") {
+      keys.clear(); await applyKeyCookie(null); await showPairing();
+    }
   }, 10_000);
   if (app.isPackaged && !smoke && process.env.KASSA_NO_UPDATE !== "1") {
     try {
@@ -216,6 +304,7 @@ app.whenReady().then(async () => {
   if (process.env.KASSA_SERVER_URL) cfg.serverUrl = process.env.KASSA_SERVER_URL;
   journal = new Journal(join(dir, "queue-journal.json"));
   hw = createHardware(dir, { fiscal: cfg.fiscal });
+  keys = new KeyStore(join(dir, "terminal-key.json"), { available: () => safeStorage.isEncryptionAvailable(), encrypt: (x) => safeStorage.encryptString(x), decrypt: (b) => safeStorage.decryptString(b) });
   registerIpc();
   session.fromPartition(PARTITION).setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   if (!cfg.exitPin) {

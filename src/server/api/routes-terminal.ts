@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineRoute as r, type RouteDef } from "./router";
 import * as terminal from "../services/terminal";
 import * as pos from "../services/pos";
+import * as pairing from "../services/terminal-pairing";
 import { clientIp, cookieOptions, ctxFromRequest, readCookie, SESSION_COOKIE } from "../auth/context";
 import { pinSchema } from "@/lib/schemas-pos";
 import { IDLE_LOCK_OPTIONS, TERMINAL_COOKIE, TERMINAL_COOKIE_DAYS } from "@/lib/pos/terminal";
@@ -54,6 +55,22 @@ export const terminalRoutes: RouteDef[] = [
     handler: ({ req, body }) => turnOff(req, body),
   }),
 
+  r({
+    method: "POST", path: "/terminal/pair", tag: "POS", summary: "Программа «Хлебно Касса»: обмен одноразового кода на ключ кассы", auth: false, limit: "login",
+    body: z.object({ code: z.string().trim().min(1).max(12), deviceName: z.string().trim().max(80).nullish() }),
+    handler: async ({ req, body }) => {
+      const res = await pairing.exchangePairing(body, { ip: clientIp(req) });
+      return new Response(JSON.stringify({ terminalKey: res.token, terminal: res.terminal }), { status: 201, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    },
+  }),
+  r({ method: "GET", path: "/pos/terminals/pairings", tag: "POS", summary: "Действующие коды привязки программы кассы", handler: ({ ctx }) => pairing.listPairings(ctx) }),
+  r({
+    method: "POST", path: "/pos/terminals/pairings", tag: "POS", summary: "Выпустить одноразовый код привязки программы «Хлебно Касса»", created: true,
+    body: z.object({ outletId: id, name: z.string().trim().max(80).nullish() }),
+    handler: ({ ctx, body }) => pairing.createPairing(ctx, body),
+  }),
+  r({ method: "POST", path: "/pos/terminals/pairings/:id/regenerate", tag: "POS", summary: "Отменить код и выпустить новый", created: true, handler: ({ ctx, params }) => pairing.regeneratePairing(ctx, params.id) }),
+  r({ method: "DELETE", path: "/pos/terminals/pairings/:id", tag: "POS", summary: "Отменить код привязки", handler: ({ ctx, params }) => pairing.cancelPairing(ctx, params.id) }),
   r({ method: "GET", path: "/pos/terminals", tag: "POS", summary: "Кассовые компьютеры точек", handler: ({ ctx, req }) => terminal.listTerminals(ctx, terminalToken(req)) }),
   r({
     method: "POST", path: "/pos/terminals", tag: "POS", summary: "Сделать этот браузер кассой точки", created: true,

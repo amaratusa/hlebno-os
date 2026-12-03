@@ -108,8 +108,8 @@ export function canManagerLoginOnTerminal(role: RoleCode, overrides: { permissio
 
 // ───────────────────────── Управление кассами ─────────────────────────
 
-function dto(t: { id: string; name: string; outletId: string; idleLockMin: number; createdAt: Date; lastSeenAt: Date; outlet: { name: string }; createdBy: { name: string } | null }, currentId: string | null) {
-  return { id: t.id, name: t.name, outletId: t.outletId, outletName: t.outlet.name, idleLockMin: t.idleLockMin, createdAt: t.createdAt, lastSeenAt: t.lastSeenAt, createdBy: t.createdBy?.name ?? null, current: t.id === currentId };
+function dto(t: { id: string; name: string; outletId: string; idleLockMin: number; kind?: string; createdAt: Date; lastSeenAt: Date; outlet: { name: string }; createdBy: { name: string } | null }, currentId: string | null) {
+  return { id: t.id, name: t.name, kind: t.kind === "DESKTOP" ? "DESKTOP" : "BROWSER", outletId: t.outletId, outletName: t.outlet.name, idleLockMin: t.idleLockMin, createdAt: t.createdAt, lastSeenAt: t.lastSeenAt, createdBy: t.createdBy?.name ?? null, current: t.id === currentId };
 }
 
 export async function listTerminals(ctx: AuthCtx, currentToken: string | null) {

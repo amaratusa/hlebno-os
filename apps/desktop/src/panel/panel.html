@@ -13,9 +13,12 @@ button.sec{background:#e8dccb;color:#2b1d12;margin-left:8px}.err{color:#b91c1c;f
 </style></head><body><div class="card">
 <h1 id="title">Хлебно Касса</h1><p id="lead"></p>
 <div id="f-url" class="hidden"><label>Адрес сервера ХЛЕБНО OS</label><input id="url" type="url"></div>
+<div id="f-code" class="hidden"><label for="code">Код привязки</label><input id="code" type="text" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="000 000" style="font-size:30px;letter-spacing:.2em;text-align:center;font-family:ui-monospace,monospace"></div>
 <div id="f-opts" class="hidden"><div class="row"><input id="auto" type="checkbox"><label for="auto" style="margin:0">Запускать при входе в Windows</label></div>
 <div class="row"><input id="disp" type="checkbox"><label for="disp" style="margin:0">Экран покупателя на втором мониторе</label></div></div>
 <div id="f-pin" class="hidden"><label id="pin-l">PIN выхода</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>
 <div class="err" id="err"></div>
 <div><button id="ok">OK</button><button id="cancel" class="sec hidden">Назад в кассу</button></div>
+<div id="extra" class="hidden" style="margin-top:14px"><button id="repair" class="sec" style="margin:0 8px 8px 0">Привязать заново</button><button id="exit" class="sec" style="margin:0 0 8px 0;color:#b91c1c">Выйти из программы</button></div>
+<div id="srv" class="hidden" style="margin-top:12px;font-size:13px;color:#6b5846"></div>
 </div><script src="panel.js"></script></body></html>

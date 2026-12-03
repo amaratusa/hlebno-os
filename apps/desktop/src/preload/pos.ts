@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { panelApi } from "./panel-api";
 import type { KassaBridge, QueueStatus } from "../shared/hardware";
 
 /**
@@ -50,12 +51,5 @@ if (origin && location.origin === origin) {
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", mount); else mount();
 }
 
-// Страница «Нет связи» (file://) — тот же набор вызовов, что у окна настроек.
-if (location.protocol === "file:") {
-  contextBridge.exposeInMainWorld("panel", {
-    state: () => ipcRenderer.invoke("panel:state"),
-    retry: () => ipcRenderer.invoke("panel:retry"),
-    cancel: () => ipcRenderer.invoke("panel:cancel"),
-    onStatus: (cb: (t: string | null) => void) => ipcRenderer.on("kassa:status-text", (_e, t: { text: string | null }) => cb(t.text)),
-  });
-}
+// Страницы программы (file://): «Нет связи», ввод кода привязки.
+if (location.protocol === "file:") contextBridge.exposeInMainWorld("panel", panelApi);
