@@ -1197,9 +1197,15 @@ export async function teamEarnings(ctx: AuthCtx, monthArg?: string | null) {
   const weak = await teamWeakSpots(legalEntityId, d, users, today, ownOutlet);
   for (const r of rows) r.weak = weak.byUser.get(r.userId) ?? null;
   const expiry = await expiryReport(legalEntityId, month, outlets, d.s, today, names, live, ownOutlet);
+  const pointBudget = ownOutlet ? Number((d.s.outletBudgets as Record<string, number> | null)?.[ownOutlet] ?? 0) : Number(d.s.monthlyBudgetKop);
+  const settings = settingsDto(d.s);
+  if (ownOutlet) {
+    settings.monthlyBudgetKop = pointBudget;
+    settings.outletBudgets = pointBudget > 0 ? { [ownOutlet]: pointBudget } : {};
+  }
   return {
-    month, today, demo: isDemo(), outlets, settings: settingsDto(d.s), metrics: ROLE_METRICS, expiry, weakMastered: weak.mastered,
-    budget: { budgetKop: Number(d.s.monthlyBudgetKop), usedKop: used, leftKop: Math.max(0, Number(d.s.monthlyBudgetKop) - used), byKind, revenueKop: revenue, bonusShareBp: revenue ? Math.round((used / revenue) * 10_000) : null },
+    month, today, demo: isDemo(), outlets, settings, metrics: ROLE_METRICS, expiry, weakMastered: weak.mastered,
+    budget: { budgetKop: pointBudget, usedKop: used, leftKop: Math.max(0, pointBudget - used), byKind, revenueKop: revenue, bonusShareBp: revenue ? Math.round((used / revenue) * 10_000) : null },
     rows,
     goals: uniqueLiveGoals(goals).map((g) => ({ ...goalDto(g, live.get(g.userId) ?? null), userId: g.userId, userName: names.get(g.userId) ?? "—" })),
     pendingTasks: serialize(pendingTasks.map((t) => ({ id: t.id, title: t.title, rewardKop: t.rewardKop, metricKey: t.metricKey, completedAt: t.completedAt, assignee: t.assignee }))),

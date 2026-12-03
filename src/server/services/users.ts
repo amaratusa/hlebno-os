@@ -1,3 +1,4 @@
+import { assignedOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, type AuthCtx } from "../auth/context";
@@ -25,7 +26,8 @@ export async function listUsers(ctx: AuthCtx) {
 /** Список сотрудников для выбора ответственных: доступен всем, кто редактирует данные. */
 export async function listAssignees(ctx: AuthCtx) {
   assertPerm(ctx, "dashboard.view");
-  return db.user.findMany({ where: { isActive: true }, select: { id: true, name: true, role: true }, orderBy: { name: "asc" } });
+  const point = await assignedOutlet(ctx);
+  return db.user.findMany({ where: { isActive: true, ...(point ? { employee: { outletId: point.id, legalEntityId: point.legalEntityId, status: "ACTIVE" } } : {}) }, select: { id: true, name: true, role: true }, orderBy: { name: "asc" } });
 }
 
 export async function createUser(ctx: AuthCtx, input: z.infer<typeof userCreateSchema>) {
