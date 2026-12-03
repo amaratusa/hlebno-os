@@ -255,7 +255,7 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
   return {
     groups: [...groups.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "ru")),
     products: products.map((p) => ({
-      id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
+      id: p.id, name: p.name, sku: p.sku, pluCode: p.pluCode, barcode: p.barcode, groupId: p.categoryId, priceKop: Number(p.priceKop), unit: p.unit,
       isWeighted: p.isWeighted || p.unit === "кг", color: p.posColor, imageId: img.get(p.id) ?? null,
       modifierGroups: groupsForPos(mods, p.id), expiry: expiry.get(p.id) ?? null,
     })),

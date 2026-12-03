@@ -9,6 +9,7 @@ import * as purch from "../services/ops/purchasing";
 import * as rec from "../services/ops/recipes";
 import * as prod from "../services/ops/production";
 import * as cat from "../services/ops/catalog";
+import * as sku from "../services/ops/sku";
 import * as sales from "../services/ops/sales";
 import * as modifiers from "../services/modifiers";
 import * as com from "../services/ops/commerce";
@@ -65,6 +66,7 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "POST", path: "/modifier-groups", tag: "Assortment", summary: "Группа модификаторов: создать", created: true, body: O.modifierGroupSchema, handler: ({ ctx, body }) => modifiers.saveModifierGroup(ctx, null, body) }),
   r({ method: "PATCH", path: "/modifier-groups/:id", tag: "Assortment", summary: "Группа модификаторов: изменить", body: O.modifierGroupSchema, handler: ({ ctx, params, body }) => modifiers.saveModifierGroup(ctx, params.id, body) }),
   r({ method: "DELETE", path: "/modifier-groups/:id", tag: "Assortment", summary: "Группа модификаторов: удалить", handler: ({ ctx, params }) => modifiers.deleteModifierGroup(ctx, params.id) }),
+  r({ method: "POST", path: "/products/:id/reassign-sku", tag: "Assortment", summary: "Переприсвоить артикул по текущей категории (прежний сохраняется)", handler: ({ ctx, params }) => sku.reassignSku(ctx, params.id) }),
   r({ method: "POST", path: "/products/:id/stock-item", tag: "Assortment", summary: "Создать складскую позицию готовой продукции", handler: ({ ctx, params }) => cat.linkProductStock(ctx, params.id) }),
   ...crud(cat.productCategoryDef, "Assortment"),
   r({ method: "POST", path: "/import/:kind", tag: "Assortment", summary: "Импорт товаров или номенклатуры (multipart: file, commit)", multipart: true, handler: async ({ ctx, req, params }) => {

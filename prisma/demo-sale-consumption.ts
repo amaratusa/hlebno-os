@@ -85,7 +85,7 @@ async function main() {
   const cappuccino = await db.product.findFirst({ where: { name: "Капучино 300 мл" } });
   let n = 0;
   for (const d of NEW_DRINKS) {
-    if (await db.product.findUnique({ where: { sku: d.sku } })) continue;
+    if (await db.product.findFirst({ where: { OR: [{ sku: d.sku }, { prevSku: d.sku }] } })) continue;
     n++;
     await db.product.create({
       data: {

@@ -6,7 +6,7 @@ import { hashToken, randomToken } from "../auth/crypto";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
 import { verifyPassword } from "../auth/password";
 import { AppError, badRequest, forbidden, notFound, unauthorized } from "../errors";
-import { hit } from "../rate-limit";
+import { hitShared } from "../rate-limit";
 import { isDemo } from "../demo";
 import { checkPin } from "./pos";
 import { DEFAULT_IDLE_LOCK_MIN, PIN_SESSION_TTL_MS } from "@/lib/pos/terminal";
@@ -60,7 +60,7 @@ export async function terminalState(token: string | null | undefined) {
 export async function pinLogin(token: string | null | undefined, userId: string, pin: string, meta: { ip: string | null; userAgent: string | null; previousSessionToken?: string | null }) {
   const t = await readTerminal(token);
   if (!t) throw unauthorized("Этот компьютер не отмечен как касса точки");
-  const wait = hit(`terminal-pin:${t.id}`, TERMINAL_PIN_LIMIT);
+  const wait = await hitShared(`terminal-pin:${t.id}`, TERMINAL_PIN_LIMIT);
   if (wait !== null) throw new AppError(429, `Слишком много попыток с этой кассы. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
   const cashiers = await terminalCashiers(t);
   const c = cashiers.find((x) => x.id === userId);
@@ -87,7 +87,7 @@ export async function unlock(ctx: AuthCtx, input: { pin?: string | null; passwor
   if (input.pin) {
     await checkPin(ctx.user.id, input.pin);
   } else if (input.password) {
-    const wait = hit(`unlock-pass:${ctx.user.id}`, { limit: 8, windowMs: 5 * 60_000 });
+    const wait = await hitShared(`unlock-pass:${ctx.user.id}`, { limit: 8, windowMs: 5 * 60_000 });
     if (wait !== null) throw new AppError(429, `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
     const u = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
     if (!(await verifyPassword(input.password, u.passwordHash))) throw badRequest("Неверный пароль");
@@ -180,7 +180,7 @@ const TERMINAL_OFF_LIMIT = { limit: 10, windowMs: 5 * 60_000 };
 
 /** Проверка email и пароля руководителя прямо на экране кассы (без входа в его кабинет). */
 async function verifyManager(t: TerminalRecord, email: string, password: string, ip: string | null) {
-  const wait = hit(`terminal-off:${t.id}`, TERMINAL_OFF_LIMIT) ?? hit(`loginEmail:${email.toLowerCase()}`, { limit: 10, windowMs: 15 * 60_000 });
+  const wait = (await hitShared(`terminal-off:${t.id}`, TERMINAL_OFF_LIMIT)) ?? (await hitShared(`loginEmail:${email.toLowerCase()}`, { limit: 10, windowMs: 15 * 60_000 }));
   if (wait !== null) throw new AppError(429, `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
   const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() }, include: { permissions: true, memberships: true } });
   const ok = !!user && user.isActive && !(user.lockedUntil && user.lockedUntil.getTime() > Date.now()) && (await verifyPassword(password, user.passwordHash));

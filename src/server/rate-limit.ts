@@ -51,3 +51,33 @@ export function hit(key: string, l: Limit, now = Date.now()): number | null {
 export function resetRateLimits() {
   buckets.clear();
 }
+
+/**
+ * Окно, общее для всех экземпляров сервера (таблица RateLimitBucket). Для попыток входа, PIN касс и паролей:
+ * на serverless каждый экземпляр держит свою память, и без общей таблицы лимит умножается на число экземпляров.
+ * Сначала срабатывает локальное окно (без запроса к базе); если база недоступна — действует только оно.
+ * Ключ хранится в виде хэша, чтобы в таблице не оседали email.
+ */
+export async function hitShared(key: string, l: Limit, now = Date.now()): Promise<number | null> {
+  if (!rateLimitEnabled()) return null;
+  const local = hit(key, l, now);
+  if (local !== null) return local;
+  try {
+    const [{ db }, { createHash }] = await Promise.all([import("./db"), import("node:crypto")]);
+    const k = createHash("sha256").update(key).digest("hex");
+    const at = new Date(now);
+    const reset = new Date(now + l.windowMs);
+    const rows = await db.$queryRaw<{ count: number; resetAt: Date }[]>`
+      INSERT INTO "RateLimitBucket" ("key", "count", "resetAt") VALUES (${k}, 1, ${reset})
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE WHEN "RateLimitBucket"."resetAt" <= ${at} THEN 1 ELSE "RateLimitBucket"."count" + 1 END,
+        "resetAt" = CASE WHEN "RateLimitBucket"."resetAt" <= ${at} THEN ${reset} ELSE "RateLimitBucket"."resetAt" END
+      RETURNING "count", "resetAt"`;
+    if (Math.random() < 0.02) await db.$executeRaw`DELETE FROM "RateLimitBucket" WHERE "resetAt" < ${new Date(now - 3_600_000)}`;
+    const row = rows[0];
+    if (row && Number(row.count) > l.limit) return Math.max(1, Math.ceil((new Date(row.resetAt).getTime() - now) / 1000));
+    return null;
+  } catch {
+    return null;
+  }
+}

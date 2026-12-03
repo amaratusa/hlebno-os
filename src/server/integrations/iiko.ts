@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { nextSku } from "../services/ops/sku";
 import { json, logSync, request } from "./http";
 
 /**
@@ -46,7 +47,7 @@ export async function iikoSyncCatalog(organizationId: string) {
     if (existing.has(p.name.toLowerCase().trim())) continue;
     const price = p.sizePrices?.[0]?.price?.currentPrice;
     await db.product.create({
-      data: { name: p.name, sku: null, description: p.description ?? null, weightGrams: p.weight ? Math.round(p.weight * 1000) : null, priceKop: typeof price === "number" ? BigInt(Math.round(price * 100)) : null, isActive: true },
+      data: { name: p.name, sku: await nextSku(null), description: p.description ?? null, weightGrams: p.weight ? Math.round(p.weight * 1000) : null, priceKop: typeof price === "number" ? BigInt(Math.round(price * 100)) : null, isActive: true },
     });
     existing.add(p.name.toLowerCase().trim());
     created++;

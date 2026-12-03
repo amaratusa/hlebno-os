@@ -7,6 +7,7 @@ import { MAX_IMPORT_BYTES, readTable } from "../import";
 import { listSales } from "./sales";
 import { stockOverview } from "./stock";
 import { listProducts } from "./catalog";
+import { nextSku } from "./sku";
 import { listPurchaseOrders } from "./purchasing";
 import { listOrders } from "./commerce";
 import { timesheet } from "./people";
@@ -56,8 +57,8 @@ export async function buildOpsExport(ctx: AuthCtx, kind: OpsExportKind, q: URLSe
         fileName: `Ассортимент ${today}`,
         doc: {
           title: "Ассортимент",
-          columns: [{ key: "name", header: "Наименование", width: 26 }, { key: "sku", header: "Артикул", width: 10 }, { key: "barcode", header: "Штрихкод", width: 14 }, { key: "category", header: "Категория", width: 14 }, { key: "unit", header: "Ед.", width: 6 }, { key: "weightGrams", header: "Вес, г", type: "number" }, { key: "costKop", header: "Себестоимость", type: "money" }, { key: "priceKop", header: "Цена", type: "money" }, { key: "marginBp", header: "Маржа", type: "percent" }],
-          rows: rows.map((p) => ({ name: p.name, sku: p.sku, barcode: p.barcode, category: p.category?.name ?? null, unit: p.unit, weightGrams: p.weightGrams, costKop: p.costKop, priceKop: p.priceKop, marginBp: p.marginBp === null ? null : p.marginBp / 100 })),
+          columns: [{ key: "name", header: "Наименование", width: 26 }, { key: "sku", header: "Артикул", width: 10 }, { key: "pluCode", header: "PLU", width: 8 }, { key: "barcode", header: "Штрихкод", width: 14 }, { key: "category", header: "Категория", width: 14 }, { key: "unit", header: "Ед.", width: 6 }, { key: "weightGrams", header: "Вес, г", type: "number" }, { key: "costKop", header: "Себестоимость", type: "money" }, { key: "priceKop", header: "Цена", type: "money" }, { key: "marginBp", header: "Маржа", type: "percent" }],
+          rows: rows.map((p) => ({ name: p.name, sku: p.sku, pluCode: p.pluCode, barcode: p.barcode, category: p.category?.name ?? null, unit: p.unit, weightGrams: p.weightGrams, costKop: p.costKop, priceKop: p.priceKop, marginBp: p.marginBp === null ? null : p.marginBp / 100 })),
         },
       };
     }
@@ -112,6 +113,7 @@ export async function buildOpsExport(ctx: AuthCtx, kind: OpsExportKind, q: URLSe
 // ── Импорт справочников из XLSX/CSV ──
 const COLS: Record<string, string[]> = {
   name: ["наименование", "название", "товар", "позиция", "name"],
+  plu: ["plu", "код plu", "код весов", "plu-код"],
   sku: ["артикул", "код", "sku"],
   barcode: ["штрихкод", "штрих-код", "barcode", "ean"],
   category: ["категория", "группа", "category"],
@@ -127,7 +129,8 @@ function header(row: Cell[]) {
   const map: Record<string, number> = {};
   row.forEach((h, i) => {
     const n = norm(h);
-    for (const [k, syn] of Object.entries(COLS)) if (map[k] === undefined && syn.some((s) => n === s || n.startsWith(s + " ") || n.startsWith(s + ","))) map[k] = i;
+    // Одна колонка — одно поле: «Код PLU» не должен заодно стать артикулом.
+    for (const [k, syn] of Object.entries(COLS)) if (map[k] === undefined && syn.some((s) => n === s || n.startsWith(s + " ") || n.startsWith(s + ","))) { map[k] = i; break; }
   });
   return map;
 }
@@ -144,7 +147,7 @@ export async function importCatalog(ctx: AuthCtx, kind: "products" | "stock-item
   for (let i = 0; i < Math.min(10, table.length); i++) { const h = header(table[i]); if (h.name !== undefined) { hi = i; c = h; break; } }
   if (hi < 0) throw badRequest("Не найдена колонка «Наименование»");
   const errors: { line: number; message: string }[] = [];
-  const rows: { name: string; sku: string | null; barcode: string | null; category: string | null; priceKop: number | null; costKop: number | null; weight: number | null; unit: string | null; minMilli: number | null; kind: string | null }[] = [];
+  const rows: { name: string; sku: string | null; plu: string | null; barcode: string | null; category: string | null; priceKop: number | null; costKop: number | null; weight: number | null; unit: string | null; minMilli: number | null; kind: string | null }[] = [];
   for (let i = hi + 1; i < table.length; i++) {
     const r = table[i];
     const name = String(r?.[c.name] ?? "").trim();
@@ -157,16 +160,23 @@ export async function importCatalog(ctx: AuthCtx, kind: "products" | "stock-item
     const weight = w ? Number(w.replace(",", ".")) : null;
     const minV = mn ? Number(mn.replace(",", ".")) : null;
     if ((weight !== null && !Number.isFinite(weight)) || (minV !== null && !Number.isFinite(minV))) { errors.push({ line: i + 1, message: "Некорректное число" }); continue; }
-    rows.push({ name: name.slice(0, 200), sku: s("sku"), barcode: s("barcode")?.replace(/\D/g, "") || null, category: s("category"), priceKop: price, costKop: cost, weight, unit: s("unit"), minMilli: minV === null ? null : Math.round(minV * 1000), kind: s("kind") });
+    const plu = s("plu")?.replace(/\D/g, "") || null;
+    if (plu && plu.length > 6) { errors.push({ line: i + 1, message: "PLU — до 6 цифр" }); continue; }
+    rows.push({ name: name.slice(0, 200), sku: s("sku"), plu, barcode: s("barcode")?.replace(/\D/g, "") || null, category: s("category"), priceKop: price, costKop: cost, weight, unit: s("unit"), minMilli: minV === null ? null : Math.round(minV * 1000), kind: s("kind") });
   }
   if (!commit) return { total: rows.length, errors, preview: rows.slice(0, 30) };
   let created = 0, updated = 0;
   for (const r of rows) {
     if (kind === "products") {
       const cat = r.category ? await db.productCategory.upsert({ where: { name: r.category }, create: { name: r.category }, update: {} }) : null;
-      const existing = (r.sku ? await db.product.findUnique({ where: { sku: r.sku } }) : null) ?? (await db.product.findFirst({ where: { name: r.name } }));
+      // Ищем по артикулу, затем по прежнему коду (файлы до перехода на артикулы категорий), затем по названию.
+      const bySku = r.sku ? await db.product.findUnique({ where: { sku: r.sku } }) : null;
+      const byPrev = !bySku && r.sku ? await db.product.findFirst({ where: { prevSku: r.sku } }) : null;
+      const existing = bySku ?? byPrev ?? (await db.product.findFirst({ where: { name: r.name } }));
+      // Действующий артикул импорт не меняет; товару без артикула — код из файла или новый по категории.
+      const sku = existing ? (existing.sku ? undefined : (!byPrev && r.sku) || (await nextSku(cat?.id ?? existing.categoryId))) : r.sku ?? (await nextSku(cat?.id));
       const data = {
-        name: r.name, sku: r.sku, barcode: r.barcode && /^\d{8,14}$/.test(r.barcode) ? r.barcode : null, categoryId: cat?.id ?? undefined,
+        name: r.name, sku, pluCode: r.plu ?? undefined, barcode: r.barcode && /^\d{8,14}$/.test(r.barcode) ? r.barcode : null, categoryId: cat?.id ?? undefined,
         priceKop: r.priceKop === null ? undefined : BigInt(r.priceKop), manualCostKop: r.costKop === null ? undefined : BigInt(r.costKop),
         weightGrams: r.weight === null ? undefined : Math.round(r.weight), unit: r.unit && ["шт", "кг", "г", "л", "упак"].includes(r.unit) ? r.unit : undefined,
       };
