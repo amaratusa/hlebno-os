@@ -343,7 +343,7 @@ export async function roleNorms(ctx: AuthCtx) {
     out.push({
       role, label: COACH_ROLE_LABELS[role], shifts: d.shifts,
       metrics: metricsOfRole(role).map((def) => {
-        const n = resolveNorm(def, { manual: manual[def.key], autoTune: s.roleAutoTune, team: aggregate(def, team), teamShifts: d.shifts, tuneMinShifts: tuneMinShifts(s.peerMinShifts) });
+        const n = resolveNorm(def, { manual: manual[def.key], autoTune: s.roleAutoTune, team: aggregate(def, team), teamShifts: d.shifts, tuneMinShifts: tuneMinShifts(s.peerMinShifts), teamPeople: d.users.filter((u) => list(d.obs, u.id).length > 0).length });
         return { key: def.key, label: def.label, unit: def.unit, down: def.down, start: def.start, tuned: n.tuned, manual: manual[def.key] ?? null, value: n.value, source: n.source, note: n.note, valueLabel: fmtMetric(def.unit, n.value), startLabel: fmtMetric(def.unit, def.start), tunedLabel: n.tuned === null ? null : fmtMetric(def.unit, n.tuned) };
       }),
     });

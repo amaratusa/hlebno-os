@@ -93,16 +93,27 @@ export interface NormInfo { value: number; source: NormSource; start: number; tu
  * Норма показателя: заданная руководителем → подстроенная по фактам должности (когда база накоплена и включена подстройка) → стартовая.
  * Подстройка — чуть лучше обычного уровня должности (+3% или −3% для «меньше — лучше»).
  */
-export function resolveNorm(def: RoleMetricDef, a: { manual?: number | null; autoTune: boolean; team: Agg; teamShifts: number; tuneMinShifts: number }): NormInfo {
+export function resolveNorm(def: RoleMetricDef, a: { manual?: number | null; autoTune: boolean; team: Agg; teamShifts: number; tuneMinShifts: number; teamPeople?: number }): NormInfo {
   let tuned: number | null = null;
-  if (a.team.value !== null && a.teamShifts >= a.tuneMinShifts && a.team.n >= def.minN) {
+  // Дисциплина (приход вовремя) — правило, а не среднее: её не подстраиваем.
+  const fixed = def.key.endsWith("on_time");
+  // Один человек в должности — подстройка по нему самому бессмысленна: ждём хотя бы двоих.
+  const people = a.teamPeople ?? 2;
+  if (!fixed && people >= 2 && a.team.value !== null && a.teamShifts >= a.tuneMinShifts && a.team.n >= def.minN) {
     const raw = def.down ? a.team.value * 0.97 : a.team.value * 1.03;
-    tuned = roundStep(def.unit === "pct" && def.key !== "manager.revenue_plan" && def.key !== "baker.plan" ? Math.min(100, raw) : raw, def.step);
+    const capped = def.unit === "pct" && def.key !== "manager.revenue_plan" ? Math.min(100, raw) : raw;
+    // Для «меньше — лучше» норма не опускается до нуля: минимум — один шаг.
+    tuned = def.down ? Math.max(def.step, roundStep(capped, def.step)) : roundStep(capped, def.step);
   }
   if (a.manual != null && Number.isFinite(a.manual)) return { value: a.manual, source: "manual", start: def.start, tuned, note: "Норма задана руководителем" };
   if (a.autoTune && tuned !== null) return { value: tuned, source: "tuned", start: def.start, tuned, note: `Подстроена по фактам должности: ${a.teamShifts} смен` };
   const need = Math.max(0, a.tuneMinShifts - a.teamShifts);
-  return { value: def.start, source: "start", start: def.start, tuned, note: a.autoTune ? `Стартовое значение. Подстроим по фактам, когда наберётся ещё ${need} смен должности` : "Стартовое значение" };
+  const note = !a.autoTune ? "Стартовое значение"
+    : fixed ? "Правило дисциплины: не подстраивается, меняет руководитель"
+    : people < 2 ? "Стартовое значение. Подстроим по фактам, когда в должности будет хотя бы двое сотрудников"
+    : need > 0 ? `Стартовое значение. Подстроим по фактам, когда наберётся ещё ${need} смен должности`
+    : "Стартовое значение: данных по показателю пока мало";
+  return { value: def.start, source: "start", start: def.start, tuned, note };
 }
 
 export type MetricStatus = "good" | "near" | "below" | "nodata";
@@ -185,7 +196,7 @@ export function buildRoleCard(i: CardInput): RoleCard {
   const team = [...i.own, ...i.peers];
   const rows: MetricRow[] = defs.map((def) => {
     const own = aggregate(def, i.own);
-    const norm = resolveNorm(def, { manual: i.manual[def.key], autoTune: i.autoTune, team: aggregate(def, team), teamShifts: i.roleShifts, tuneMinShifts: tuneMinShifts(i.peerMinShifts) });
+    const norm = resolveNorm(def, { manual: i.manual[def.key], autoTune: i.autoTune, team: aggregate(def, team), teamShifts: i.roleShifts, tuneMinShifts: tuneMinShifts(i.peerMinShifts), teamPeople: i.peerShifts > 0 ? 2 : 1 });
     const cur = aggregate(def, i.own.filter((d) => d.date >= mid));
     const prev = aggregate(def, i.own.filter((d) => d.date < mid));
     const curV = cur.n >= Math.max(1, Math.ceil(def.minN / 2)) ? cur.value : null;

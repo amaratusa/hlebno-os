@@ -37,6 +37,9 @@ describe("role coach norms", () => {
     expect(tuned.value).toBe(520);
     expect(resolveNorm(def, { autoTune: false, team, teamShifts: 20, tuneMinShifts: 15 }).source).toBe("start");
     expect(resolveNorm(def, { manual: 480, autoTune: true, team, teamShifts: 20, tuneMinShifts: 15 })).toMatchObject({ source: "manual", value: 480 });
+    expect(resolveNorm(def, { autoTune: true, team, teamShifts: 20, tuneMinShifts: 15, teamPeople: 1 }).source).toBe("start");
+    expect(resolveNorm(metricDef("seller.on_time")!, { autoTune: true, team: { value: 70, n: 40 }, teamShifts: 40, tuneMinShifts: 15 })).toMatchObject({ source: "start", value: 95 });
+    expect(resolveNorm(metricDef("manager.writeoff")!, { autoTune: true, team: { value: 0.1, n: 40 }, teamShifts: 40, tuneMinShifts: 15 }).value).toBe(0.5);
     expect(tuneMinShifts(30)).toBe(15);
     expect(tuneMinShifts(4)).toBe(10);
   });
