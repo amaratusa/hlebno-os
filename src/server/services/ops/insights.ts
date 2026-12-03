@@ -50,7 +50,7 @@ export async function opsDashboard(ctx: AuthCtx) {
   }
   if (can(ctx, "delivery.view") || can(ctx, "delivery.own")) {
     out.deliveries = await db.delivery.count({
-      where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, status: { in: ["PLANNED", "ASSIGNED", "IN_TRANSIT"] }, ...(can(ctx, "delivery.view") ? {} : { courierId: ctx.user.id }) },
+      where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, status: { in: ["PLANNED", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"] }, ...(can(ctx, "delivery.view") ? {} : { courierId: ctx.user.id }) },
     });
   }
   if (can(ctx, "production.view")) {

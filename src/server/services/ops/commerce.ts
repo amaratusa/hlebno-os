@@ -10,6 +10,9 @@ import { deliveryFee } from "@/lib/pos/preorder";
 import { orderPayInclude, orderView, payOf, recomputeOrderPay } from "../order-pay";
 import { campaignSchema, customerSchema, deliveryUpdateSchema, deliveryZoneSchema, orderSchema, promoCodeSchema } from "@/lib/schemas-ops";
 import type { z } from "zod";
+import { newTrackingToken } from "@/lib/delivery/nav-link";
+import { isZoneGeometry } from "@/lib/delivery/geo";
+import * as deliv from "./delivery-ops";
 
 // ── Клиенты (персональные данные — 152-ФЗ) ──
 export const customerDef: ResourceDef = {
@@ -32,6 +35,17 @@ export const customerDef: ResourceDef = {
 export const deliveryZoneDef: ResourceDef = {
   key: "delivery-zones", model: "deliveryZone", label: "Зона доставки", titleField: "name", schema: deliveryZoneSchema,
   view: ["delivery.view", "delivery.own", "orders.view"], edit: "delivery.edit", orderBy: { name: "asc" },
+  prepare: (_c, data) => {
+    const lat = data.circleLat, lng = data.circleLng, r = data.radiusMeters;
+    delete data.circleLat; delete data.circleLng; delete data.radiusMeters;
+    if (lat != null && lng != null && r != null) data.geometry = { type: "Circle", center: [lng, lat], radiusMeters: r };
+    if (typeof data.geometry === "string" && data.geometry.trim()) {
+      try { data.geometry = JSON.parse(data.geometry); } catch { throw badRequest("Границы зоны: некорректный JSON"); }
+    }
+    if (data.geometry == null || data.geometry === "") { data.geometry = null; return data; }
+    if (!isZoneGeometry(data.geometry)) throw badRequest("Границы зоны: полигон или круг с радиусом в метрах");
+    return data;
+  },
 };
 
 // ── Маркетинг ──
@@ -129,6 +143,10 @@ async function orderData(ctx: AuthCtx | null, input: z.infer<typeof orderSchema>
   const promo = await applyPromo(input.promoCode, subtotal, excludeOrderId);
   const discount = promo.promoCodeId ? promo.discountKop : input.discountKop;
   let fee = input.isDelivery ? input.deliveryFeeKop : 0;
+  if (input.isDelivery && !input.zoneId && input.addressLat != null && input.addressLng != null) {
+    const found = await deliv.resolveZone({ outletId: input.outletId, lat: input.addressLat, lng: input.addressLng });
+    if (found) input = { ...input, zoneId: found.id };
+  }
   if (input.isDelivery && input.zoneId) {
     const z = await db.deliveryZone.findUnique({ where: { id: input.zoneId } });
     if (!z) throw badRequest("Зона доставки не найдена");
@@ -143,6 +161,8 @@ async function orderData(ctx: AuthCtx | null, input: z.infer<typeof orderSchema>
       dueAt: input.dueAt ? new Date(input.dueAt) : null, isDelivery: input.isDelivery, address: input.isDelivery ? input.address : null,
       zoneId: input.isDelivery ? input.zoneId : null, deliveryFeeKop: BigInt(fee), discountKop: BigInt(discount), totalKop: BigInt(total),
       promoCodeId: promo.promoCodeId, comment: input.comment,
+      addressLat: input.isDelivery ? (input.addressLat ?? null) : null,
+      addressLng: input.isDelivery ? (input.addressLng ?? null) : null,
     },
     lines: lines.map((l) => ({ productId: l.productId, name: l.name, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), amountKop: BigInt(l.amountKop) })),
   };
@@ -152,7 +172,10 @@ export async function createOrder(ctx: AuthCtx, input: z.infer<typeof orderSchem
   assertPerm(ctx, "orders.edit");
   const d = await orderData(ctx, input);
   const o = await db.order.create({
-    data: { ...d.scalar, createdById: ctx.user.id, lines: { create: d.lines }, ...(input.isDelivery ? { delivery: { create: { scheduledAt: d.scalar.dueAt } } } : {}) },
+    data: {
+      ...d.scalar, createdById: ctx.user.id, lines: { create: d.lines },
+      ...(input.isDelivery ? { trackingToken: newTrackingToken(), delivery: { create: { scheduledAt: d.scalar.dueAt, carrier: input.carrier ?? "OWN", cashToCollectKop: BigInt(input.cashToCollectKop ?? 0) } } } : {}),
+    },
     include: orderInclude,
   });
   await audit(ctx, "order.created", "order", o.id, { summary: `Заказ №${o.number} на ${Number(o.totalKop) / 100} ₽`, after: o });
@@ -171,8 +194,9 @@ export async function updateOrder(ctx: AuthCtx, id: string, input: z.infer<typeo
     await tx.order.update({ where: { id }, data: { ...d.scalar, assembledAt: null, assembledById: null, orderedTotalKop: null, lines: { create: d.lines } } });
     await recomputeOrderPay(tx, id);
     const upd = await tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
-    if (input.isDelivery && !upd.delivery) await tx.delivery.create({ data: { orderId: id, scheduledAt: d.scalar.dueAt } });
+    if (input.isDelivery && !upd.delivery) await tx.delivery.create({ data: { orderId: id, scheduledAt: d.scalar.dueAt, carrier: input.carrier ?? "OWN", cashToCollectKop: BigInt(input.cashToCollectKop ?? 0) } });
     if (input.isDelivery && upd.delivery && before.dueAt?.getTime() !== d.scalar.dueAt?.getTime()) await tx.delivery.update({ where: { orderId: id }, data: { scheduledAt: d.scalar.dueAt } });
+    if (input.isDelivery && !upd.trackingToken) await tx.order.update({ where: { id }, data: { trackingToken: newTrackingToken() } });
     if (!input.isDelivery && upd.delivery) await tx.delivery.delete({ where: { orderId: id } });
     return tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
   });
@@ -190,16 +214,17 @@ const ORDER_FLOW: Record<string, string[]> = {
   CANCELLED: ["NEW"],
 };
 
-export async function setOrderStatus(ctx: AuthCtx, id: string, status: string) {
+export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, reason?: string | null) {
   assertPerm(ctx, "orders.edit");
   const o = await loadOrder(ctx, id);
   if (!ORDER_FLOW[o.status]?.includes(status)) throw conflict(`Нельзя перевести заказ из «${o.status}» в «${status}»`);
+  if (status === "CANCELLED" && !reason && !o.cancelReason) throw conflict("Укажите причину отмены");
   // Деньги по заказу проходят через кассу: с предоплатой заказ отменяется (возврат) и выдаётся (расчёт) только на ней.
   const pay = payOf(o);
   if (status === "CANCELLED" && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — отмените его на кассе («Заказы» → заказ → «Отменить с возвратом»), чтобы вернуть деньги чеком");
   if ((status === "DONE") && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — выдайте его окончательным расчётом на кассе («Заказы» → заказ → «Выдать и рассчитать»)");
   await db.$transaction(async tx => {
-    const u = await tx.order.updateMany({ where: { id, status: o.status }, data: { status: status as never } });
+    const u = await tx.order.updateMany({ where: { id, status: o.status }, data: { status: status as never, ...(status === "CANCELLED" ? { cancelReason: reason ?? o.cancelReason } : {}) } });
     if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
     await recomputeOrderPay(tx, id);
     if (o.delivery) {
@@ -236,7 +261,7 @@ export async function createSiteOrder(input: z.infer<typeof orderSchema> & { ext
   }
   const d = await orderData(null, { ...input, source: "SITE", customerId });
   const o = await db.order.create({
-    data: { ...d.scalar, externalId: input.externalId, lines: { create: d.lines }, ...(input.isDelivery ? { delivery: { create: { scheduledAt: d.scalar.dueAt } } } : {}) },
+    data: { ...d.scalar, externalId: input.externalId, trackingToken: input.isDelivery ? newTrackingToken() : undefined, lines: { create: d.lines }, ...(input.isDelivery ? { delivery: { create: { scheduledAt: d.scalar.dueAt, carrier: input.carrier ?? "OWN", cashToCollectKop: BigInt(input.cashToCollectKop ?? 0) } } } : {}) },
   });
   await audit(null, "order.site", "order", o.id, { summary: `Заказ с сайта №${o.number} (${input.externalId})` });
   return { id: o.id, number: o.number, status: o.status, totalKop: Number(o.totalKop), duplicate: false };
@@ -254,10 +279,10 @@ export async function listDeliveries(ctx: AuthCtx) {
   const point = await assignedOutlet(ctx);
   const own = !can(ctx, "delivery.view");
   const rows = await db.delivery.findMany({
-    where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id } : {}) },
+    where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id, carrier: "OWN" } : {}) },
     include: {
       courier: { select: { id: true, name: true } },
-      order: { select: { id: true, number: true, address: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, status: true, zone: { select: { name: true } }, customer: { select: { name: true, phone: true } } } },
+      order: { select: { id: true, number: true, address: true, addressLat: true, addressLng: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, status: true, source: true, trackingToken: true, zone: { select: { name: true } }, customer: { select: { name: true, phone: true } }, outlet: { select: { id: true, name: true, lat: true, lng: true, address: true } } } },
     },
     orderBy: [{ scheduledAt: "asc" }, { createdAt: "desc" }],
     take: 2000,
@@ -272,9 +297,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
-    // Курьер меняет только статус своих доставок.
-    if (d.courierId !== ctx.user.id) throw forbidden("Это не ваша доставка");
-    if (!["IN_TRANSIT", "DELIVERED", "FAILED"].includes(input.status)) throw forbidden("Курьер может отметить только «в пути», «доставлено» или «не доставлено»");
+    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason, distanceMeters: input.distanceMeters });
   }
   if (full && input.courierId) {
     const u = await db.user.findUnique({ where: { id: input.courierId } });
@@ -289,7 +312,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   data.comment = input.comment;
   if (input.status === "DELIVERED") data.deliveredAt = new Date();
   const upd = await db.$transaction(async tx => {
-    const next = input.status === "IN_TRANSIT" && ["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status) ? "DELIVERING"
+    const next = (input.status === "IN_TRANSIT" || input.status === "PICKED_UP") && ["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status) ? "DELIVERING"
       : input.status === "DELIVERED" && d.order.status !== "CANCELLED" && !(Number(d.order.prepaidKop) > 0 && !d.order.settledAt) ? "DONE"
       : null;
     if (next) {
@@ -298,6 +321,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
     }
     return tx.delivery.update({ where: { id }, data });
   });
+  if (input.status === "DELIVERED") await deliv.accrueDeliveryPay(id);
   await audit(ctx, "delivery.updated", "delivery", id, { summary: `Заказ №${d.order.number}: ${d.status} → ${upd.status}`, before: d, after: upd });
   return serialize(upd);
 }

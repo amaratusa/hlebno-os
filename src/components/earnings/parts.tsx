@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 export const GOAL_KIND_LABELS: Record<string, string> = { EXPIRY_SELL: "Срок годности", WEAK_SPOT: "Слабое место", PRODUCT_QTY: "Товар", AVG_CHECK: "Средний чек", RECEIPTS: "Чеки", CATEGORY_REVENUE: "Категория" };
 export const EARNING_KIND_LABELS: Record<string, string> = {
-  NORM: "Норма смены", NORM_TIER: "Перевыполнение нормы", GOAL: "Цель коуча", TASK: "Задача", METRIC: "Показатель роли", PENALTY: "Штраф", ADJUST: "Корректировка",
+  NORM: "Норма смены", NORM_TIER: "Перевыполнение нормы", GOAL: "Цель коуча", TASK: "Задача", METRIC: "Показатель роли", PENALTY: "Штраф", ADJUST: "Корректировка", TIP: "Чаевые", DELIVERY_SHIFT: "Смена курьера", DELIVERY_ORDER: "За доставку", DELIVERY_KM: "За километры",
 };
 export const GOAL_STATUS_LABELS: Record<string, string> = { PROPOSED: "Ждёт одобрения", ACTIVE: "Активна", DISABLED: "Отключена", ACHIEVED: "Выполнена", MISSED: "Не выполнена" };
 

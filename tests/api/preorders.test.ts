@@ -224,7 +224,7 @@ describe("предзаказ: отмена и возврат предоплат�
     await prepay(seller.c, o.id, s.outlet.id, { amountKop: 10_000, cardKop: 10_000 });
     await prepay(seller.c, o.id, s.outlet.id, { amountKop: 5_000, tenderedKop: 5_000 });
     // ручная смена статуса на «отменён» с предоплатой запрещена
-    const manual = await owner.call("POST", `/orders/${o.id}/status`, { status: "CANCELLED" });
+    const manual = await owner.call("POST", `/orders/${o.id}/status`, { status: "CANCELLED", reason: "Тест" });
     expect(manual.status).toBe(409);
     expect(manual.data.error.message).toContain("предоплата");
     const done = await owner.call("POST", `/orders/${o.id}/status`, { status: "DONE" });

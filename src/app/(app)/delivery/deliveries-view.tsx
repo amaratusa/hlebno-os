@@ -13,15 +13,17 @@ import { api } from "@/lib/api-client";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, options, ORDER_PAYMENT_LABELS } from "@/lib/labels";
+import { CarrierBadge, SourceBadge } from "@/components/delivery/source-badge";
 
 type Opt = { value: string; label: string };
 type St = keyof typeof DELIVERY_STATUS_LABELS;
 interface Row {
   id: string; status: St; scheduledAt: string | null; deliveredAt: string | null; comment: string | null; courierId: string | null; courier: { name: string } | null;
-  order: { id: string; number: number; address: string | null; dueAt: string | null; totalKop: number; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; comment: string | null; zone: { name: string } | null; customer: { name: string; phone: string | null } | null };
+  carrier?: "OWN" | "AGGREGATOR";
+  order: { id: string; number: number; address: string | null; dueAt: string | null; totalKop: number; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; comment: string | null; source?: string; zone: { name: string } | null; customer: { name: string; phone: string | null } | null };
 }
-const TONE: Record<St, Tone> = { PLANNED: "warning", ASSIGNED: "info", IN_TRANSIT: "info", DELIVERED: "olive", FAILED: "danger", CANCELLED: "neutral" };
-const ACTIVE: St[] = ["PLANNED", "ASSIGNED", "IN_TRANSIT"];
+const TONE: Record<St, Tone> = { PLANNED: "warning", ASSIGNED: "info", PICKED_UP: "info", IN_TRANSIT: "info", DELIVERED: "olive", FAILED: "danger", PROBLEM: "danger", CANCELLED: "neutral" };
+const ACTIVE: St[] = ["PLANNED", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"];
 
 export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; couriers: Opt[]; full: boolean; own: boolean }) {
   const router = useRouter();
@@ -86,7 +88,8 @@ export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; cou
             { key: "n", header: "Заказ", sort: (r) => r.order.number, cell: (r) => <Link className="num font-medium hover:underline" href={`/orders/${r.order.id}`} onClick={(e) => e.stopPropagation()}>№{r.order.number}</Link> },
             { key: "when", header: "Когда", sort: (r) => r.scheduledAt ?? r.order.dueAt, cell: (r) => <span className="num">{r.scheduledAt ? formatDateTime(r.scheduledAt) : r.order.dueAt ? formatDateTime(r.order.dueAt) : "—"}</span> },
             { key: "addr", header: "Адрес", cell: (r) => <div className="min-w-0 max-w-[320px]"><div className="truncate">{r.order.address ?? "—"}</div><div className="truncate text-xs text-muted-foreground">{[r.order.zone?.name, r.order.customer?.name, r.order.customer?.phone].filter(Boolean).join(" · ")}</div></div> },
-            { key: "c", header: "Курьер", hideSm: true, cell: (r) => r.courier?.name ?? <span className="text-muted-foreground">не назначен</span> },
+            { key: "src", header: "Канал", hideSm: true, cell: (r) => <div className="flex flex-wrap gap-1">{r.order.source && <SourceBadge source={r.order.source} />}<CarrierBadge carrier={r.carrier} /></div> },
+            { key: "c", header: "Курьер", hideSm: true, cell: (r) => r.carrier === "AGGREGATOR" ? <span className="text-muted-foreground">курьер агрегатора</span> : (r.courier?.name ?? <span className="text-muted-foreground">не назначен</span>) },
             { key: "st", header: "Статус", cell: (r) => <Pill tone={TONE[r.status]}>{DELIVERY_STATUS_LABELS[r.status]}</Pill> },
           ]}
         />
