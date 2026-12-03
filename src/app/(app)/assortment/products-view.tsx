@@ -51,11 +51,11 @@ export function ProductsView({ rows, options, canEdit, canExport }: { rows: Prod
       }
       empty={{ icon: <Croissant />, title: "Ассортимент пока пуст", description: "Добавьте товары вручную или загрузите список из Excel. Себестоимость подтянется из техкарты." }}
       columns={[
-        { key: "sku", header: "Артикул", sort: (r) => r.sku ?? "", cell: (r) => <span className="num text-xs font-semibold whitespace-nowrap" data-testid="product-sku">{r.sku ?? "—"}</span> },
+        { key: "sku", header: "Артикул", hideSm: true, sort: (r) => r.sku ?? "", cell: (r) => <span className="num text-xs font-semibold whitespace-nowrap" data-testid="product-sku">{r.sku ?? "—"}</span> },
         { key: "name", header: "Товар", sort: (r) => r.name, cell: (r) => (
           <div className="min-w-0">
             <div className="truncate font-medium">{r.name}</div>
-            <div className="truncate text-xs text-muted-foreground">{[r.category?.name, r.weightGrams ? `${r.weightGrams} г` : null, r.writeOffMode === "TECH_CARD" ? "списание по техкарте" : null].filter(Boolean).join(" · ") || "—"}</div>
+            <div className="truncate text-xs text-muted-foreground">{r.sku && <span className="num font-semibold text-foreground md:hidden">{r.sku} · </span>}{[r.category?.name, r.weightGrams ? `${r.weightGrams} г` : null, r.writeOffMode === "TECH_CARD" ? "списание по техкарте" : null].filter(Boolean).join(" · ") || "—"}</div>
           </div>
         ) },
         { key: "price", header: "Цена", align: "right", sort: (r) => r.priceKop, cell: (r) => <span className="num">{r.priceKop === null ? "—" : formatRub(r.priceKop)}</span> },

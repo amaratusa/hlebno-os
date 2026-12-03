@@ -25,7 +25,7 @@ export function CategoriesView({ rows, canEdit }: { rows: Row[]; canEdit: boolea
       empty={{ icon: <FolderTree />, title: "Категорий нет" }}
       columns={[
         { key: "name", header: "Категория", sort: (r) => r.name, cell: (r) => <span className="font-medium">{r.name}</span> },
-        { key: "prefix", header: "Префикс", sort: (r) => r.skuPrefix ?? "", cell: (r) => r.skuPrefix ? <span className="num rounded bg-muted px-1.5 py-0.5 text-xs font-semibold">{r.skuPrefix}-0001</span> : <span className="text-muted-foreground">—</span> },
+        { key: "prefix", header: "Префикс", sort: (r) => r.skuPrefix ?? "", cell: (r) => r.skuPrefix ? <span className="num rounded bg-muted px-1.5 py-0.5 text-xs font-semibold" title={`Артикулы: ${r.skuPrefix}-0001, ${r.skuPrefix}-0002…`}>{r.skuPrefix}</span> : <span className="text-muted-foreground">—</span> },
         { key: "count", header: "Товаров", align: "right", sort: (r) => r._count.products, cell: (r) => <span className="num">{r._count.products}</span> },
         { key: "order", header: "Порядок", align: "right", sort: (r) => r.sortOrder, cell: (r) => <span className="num text-muted-foreground">{r.sortOrder}</span> },
       ]}
