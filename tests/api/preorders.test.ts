@@ -105,7 +105,7 @@ describe("предзаказ: предоплата", () => {
     const other = await setup();
     const o2 = await newOrder(other);
     const wrong = await prepay(seller.c, o2.id, s.outlet.id, { amountKop: 1000, tenderedKop: 1000 });
-    expect(wrong.status).toBe(409);
+    expect(wrong.status).toBe(403);
   });
 });
 

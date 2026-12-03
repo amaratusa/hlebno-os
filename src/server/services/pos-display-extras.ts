@@ -1,3 +1,4 @@
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
@@ -7,7 +8,7 @@ import {
   type DisplayContent, type DisplaySettings, type ProductSlide,
 } from "@/lib/pos/display-content";
 import { db } from "../db";
-import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
+import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../auth/context";
 import { audit } from "../audit";
 import { badRequest, forbidden, notFound } from "../errors";
 import { uploadDir } from "./attachments";
@@ -29,7 +30,7 @@ function parseSettings(row: { slideshowEnabled: boolean; slideSeconds: number; n
 async function outletOf(ctx: AuthCtx, outletId: string) {
   const o = await db.outlet.findUnique({ where: { id: outletId } });
   if (!o) throw notFound("Точка не найдена");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.id, o.legalEntityId);
   return o;
 }
 
@@ -197,10 +198,12 @@ export async function ratingsReport(ctx: AuthCtx, opts: { outletId?: string | nu
   const to = opts.to && /^\d{4}-\d{2}-\d{2}$/.test(opts.to) ? opts.to : today;
   const from = opts.from && /^\d{4}-\d{2}-\d{2}$/.test(opts.from) ? opts.from : addDays(to, -29);
   if (opts.outletId) await outletOf(ctx, opts.outletId);
+  const point = await assignedOutlet(ctx);
+  const outletId = point?.id ?? ctx.terminal?.outletId ?? opts.outletId ?? undefined;
   const rows = await db.posRating.findMany({
     where: {
       legalEntityId: { in: ctx.legalEntityIds },
-      ...(opts.outletId ? { outletId: opts.outletId } : {}),
+      outletId,
       ...(wide ? {} : { cashierId: ctx.user.id }),
       createdAt: { gte: mskStart(from), lt: mskStart(addDays(to, 1)) },
     },

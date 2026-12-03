@@ -1,8 +1,9 @@
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { PAIR_TTL_MS, CODE_ALPHABET, idleMsg, parseDisplayMsg, normalizePairCode, type DisplayMsg } from "@/lib/pos/display";
 import { db } from "../db";
-import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
+import { assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest, notFound } from "../errors";
 
 const keyRe = /^[\w-]{8,64}$/;
@@ -31,7 +32,7 @@ async function outletFor(ctx: AuthCtx, outletId: string) {
   assertPerm(ctx, "pos.use");
   const outlet = await db.outlet.findUnique({ where: { id: outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
   return outlet;
 }
 
@@ -75,7 +76,7 @@ export async function ensurePosDisplay(ctx: AuthCtx, outletId: string, terminalK
     });
     return dto(row, { includePair: true });
   }
-  assertEntity(ctx, existing.legalEntityId);
+  await assertOutlet(ctx, existing.outletId, existing.legalEntityId);
   const needNew = rotate || existing.pairExpiresAt <= now;
   const row = await db.posDisplay.update({
     where: { id: existing.id },
@@ -114,22 +115,24 @@ export async function getPosDisplay(ctx: AuthCtx, outletId?: string | null, term
   if (terminalKey && keyRe.test(terminalKey)) {
     const row = await db.posDisplay.findUnique({ where: { terminalKey }, include: { outlet: true } });
     if (row && (!outletId || row.outletId === outletId)) {
-      assertEntity(ctx, row.legalEntityId);
+      await assertOutlet(ctx, row.outletId, row.legalEntityId);
       return dto(row, { includePair: true });
     }
   }
   if (outletId) {
     const outlet = await outletFor(ctx, outletId);
     const row = await db.posDisplay.findFirst({ where: { outletId: outlet.id }, orderBy: { updatedAt: "desc" }, include: { outlet: true } });
-    if (row) { assertEntity(ctx, row.legalEntityId); return dto(row, { includePair: true }); }
+    if (!row) throw notFound("Экран покупателя ещё не связан с этой точкой");
+    return dto(row, { includePair: true });
   }
+  const point = await assignedOutlet(ctx);
   const row = await db.posDisplay.findFirst({
-    where: { legalEntityId: { in: ctx.legalEntityIds } },
+    where: { legalEntityId: { in: ctx.legalEntityIds }, outletId: point?.id ?? ctx.terminal?.outletId },
     orderBy: { updatedAt: "desc" },
     include: { outlet: true },
   });
   if (!row) throw notFound("Экран покупателя ещё не связан с этой кассой");
-  assertEntity(ctx, row.legalEntityId);
+  await assertOutlet(ctx, row.outletId, row.legalEntityId);
   return dto(row, { includePair: true });
 }
 

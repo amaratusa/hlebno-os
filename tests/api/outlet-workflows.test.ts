@@ -53,6 +53,12 @@ describe("Связки складов, кассы, заказов и финан�
     const txs = await db.transaction.findMany({ where: { accountId: account.id } });
     expect(txs).toHaveLength(2);
     expect(txs.every(t => t.outletId === a.id && t.amountKop === BigInt(45000))).toBe(true);
+    await db.stockMovement.create({ data: { legalEntityId: org.id, itemId: item.id, warehouseId: wb.id, type: "RECEIPT", qtyMilli: 50_000, date: new Date(day) } });
+    const recipe = await db.recipe.create({ data: { familyId: randomUUID(), name: "План по складу", yieldQty: 1, ingredients: { create: [{ itemId: item.id, qtyMilli: 2500 }] } } });
+    await db.productionTask.create({ data: { legalEntityId: org.id, warehouseId: wa.id, recipeId: recipe.id, plannedQty: 1, date: new Date(day) } });
+    const needs = await owner.call("GET", `/production/needs?from=${day}&to=${day}`);
+    expect(needs.data.find((x: { itemId: string }) => x.itemId === item.id)).toMatchObject({ warehouse: { id: wa.id }, onHandMilli: 1850, shortageMilli: 650 });
+
   });
 
   it("управляющему доступна своя касса, чек нельзя удалить из журнала, возврат уменьшает финансы", async () => {
@@ -66,6 +72,12 @@ describe("Связки складов, кассы, заказов и финан�
     expect(boot.data.outletId).toBe(a.id);
     const ownerBoot = await owner.call("GET", `/pos/bootstrap?outletId=${b.id}`);
     expect(ownerBoot.data.outlets.map((o: { id: string }) => o.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect((await owner.call("POST", "/pos/display/session", { outletId: a.id, terminalKey: randomUUID() })).status).toBe(200);
+    expect((await owner.call("POST", "/pos/display/session", { outletId: b.id, terminalKey: randomUUID() })).status).toBe(200);
+    const screen = await manager.c.call("GET", "/pos/display");
+    expect(screen.status).toBe(200);
+    expect(screen.data.outletId).toBe(a.id);
+
     const loggedIn = await manager.c.call("POST", "/pos/pin", { pin: "529614" });
     expect(loggedIn.status).toBe(200);
     expect((await manager.c.call("POST", "/pos/cashier", { outletId: a.id, userId: manager.user.id, pin: "529614" })).status).toBe(200);
@@ -87,6 +99,24 @@ describe("Связки складов, кассы, заказов и финан�
     expect(closed.data.finance).toMatchObject({ ok: true, posted: 1 });
     const out = await db.transaction.findFirst({ where: { accountId: cash.id, sourceId: next.data.shift.id } });
     expect(out).toMatchObject({ kind: "EXPENSE", amountKop: BigInt(16000), status: "COMPLETED" });
+  });
+
+  it("ночная смена попадает ровно в один московский день", async () => {
+    const owner = await ownerClient();
+    const cashier = await db.user.findUniqueOrThrow({ where: { email: "owner@test.local" } });
+    const { org, a } = await locations();
+    const cash = await db.account.create({ data: { legalEntityId: org.id, outletId: a.id, name: "Касса точки", type: "CASH", openingDate: new Date(day) } });
+    const card = await db.account.create({ data: { legalEntityId: org.id, outletId: a.id, name: "Эквайринг", type: "BANK", openingDate: new Date(day) } });
+    expect((await owner.call("PATCH", "/finance/pos-revenue", { outletId: a.id, mode: "DAY", cashAccountId: cash.id, cardAccountId: card.id, enabled: true })).status).toBe(200);
+    for (const [i, stamp, amount] of [[1, "2026-12-01T22:35:00+03:00", 10000], [2, "2026-12-02T00:30:00+03:00", 20000]] as const) {
+      const dt = new Date(stamp);
+      const shift = await db.posShift.create({ data: { legalEntityId: org.id, outletId: a.id, number: i, status: "CLOSED", openedAt: dt, closedAt: dt, openedById: cashier.id } });
+      await db.posReceipt.create({ data: { clientId: randomUUID(), legalEntityId: org.id, outletId: a.id, shiftId: shift.id, number: 1, cashierId: cashier.id, soldAt: dt, status: "FISCALIZED", fiscalMode: "emulator", subtotalKop: BigInt(amount), totalKop: BigInt(amount), cashKop: BigInt(amount) } });
+    }
+    const backfill = await owner.call("POST", "/finance/pos-revenue/backfill", { outletId: a.id });
+    expect(backfill.status).toBe(200);
+    const txs = await db.transaction.findMany({ where: { accountId: cash.id, source: "POS_DAY", status: "COMPLETED" }, orderBy: { date: "asc" } });
+    expect(txs.map(t => [t.date.toISOString().slice(0,10), Number(t.amountKop)])).toEqual([["2026-12-01", 10000], ["2026-12-02", 20000]]);
   });
 
   it("перенос и восстановление заказа синхронизируют доставку; будущая цена поставщика не подменяет текущую", async () => {

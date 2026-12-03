@@ -21,8 +21,8 @@ async function setupTerminal(idleLockMin = 5) {
   return { outlet, admin, terminalId: r.data.terminal.id as string, device };
 }
 
-async function cashier(role: "SELLER" | "OUTLET_MANAGER", pin: string) {
-  const u = await userClient(role, { entities: [entityId] });
+async function cashier(role: "SELLER" | "OUTLET_MANAGER", pin: string, outletId?: string) {
+  const u = await userClient(role, { entities: [entityId], outletId });
   await db.user.update({ where: { id: u.user.id }, data: { posPinHash: await hashPassword(pin) } });
   return u.user;
 }
@@ -66,7 +66,7 @@ describe("касса точки: включение", () => {
 describe("касса точки: вход по PIN", () => {
   it("верный PIN — сессия с кассовыми правами, сразу в кассу; неверный — отказ", async () => {
     const t = await setupTerminal();
-    const anna = await cashier("OUTLET_MANAGER", "2468");
+    const anna = await cashier("OUTLET_MANAGER", "2468", t.outlet.id);
     const dev = t.device();
     expect((await dev.call("POST", "/terminal/login", { userId: anna.id, pin: "1357" })).status).toBe(400);
     const r = await dev.call("POST", "/terminal/login", { userId: anna.id, pin: "2468" });
@@ -111,7 +111,7 @@ describe("касса точки: вход по PIN", () => {
 
   it("кассир по PIN не может управлять кассами и пользователями", async () => {
     const t = await setupTerminal();
-    const m = await cashier("OUTLET_MANAGER", "2468");
+    const m = await cashier("OUTLET_MANAGER", "2468", t.outlet.id);
     const dev = t.device();
     await dev.call("POST", "/terminal/login", { userId: m.id, pin: "2468" });
     expect((await dev.call("GET", "/pos/terminals")).status).toBe(403);
@@ -204,7 +204,7 @@ describe("касса точки: вход руководителя и отклю
 
   it("кассир по PIN не выключает режим кассы ни кнопкой, ни прямым запросом", async () => {
     const t = await setupTerminal();
-    const m = await cashier("OUTLET_MANAGER", "2468");
+    const m = await cashier("OUTLET_MANAGER", "2468", t.outlet.id);
     const dev = t.device();
     await dev.call("POST", "/terminal/login", { userId: m.id, pin: "2468" });
     // Даже у управляющей вход по PIN не даёт прав на режим кассы.
