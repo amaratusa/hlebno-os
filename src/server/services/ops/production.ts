@@ -153,22 +153,26 @@ export async function productionNeeds(ctx: AuthCtx, q: { from: string; to: strin
   const point = await assignedOutlet(ctx);
   const tasks = await db.productionTask.findMany({
     where: { warehouse: point ? { outletId: point.id } : undefined, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: parseDateOnly(q.from), lte: parseDateOnly(q.to) } },
-    include: { recipe: { include: { ingredients: { include: { item: true } } } } },
+    include: { warehouse: { select: { id: true, name: true } }, recipe: { include: { ingredients: { include: { item: true } } } } },
   });
-  const need = new Map<string, { itemId: string; name: string; unit: string; qtyMilli: number }>();
+  const need = new Map<string, { itemId: string; name: string; unit: string; qtyMilli: number; warehouse: { id: string; name: string } }>();
   for (const t of tasks) {
     const scaled = scaleIngredients(
       { yieldQty: t.recipe.yieldQty, ingredients: t.recipe.ingredients.map((i) => ({ itemId: i.itemId, name: i.item.name, unit: i.item.unit, qtyMilli: i.qtyMilli, role: i.role, unitCostKop: null })) },
       t.plannedQty,
     );
     for (const s of scaled) {
-      const cur = need.get(s.itemId) ?? { ...s, qtyMilli: 0 };
+      const key = `${t.warehouseId}:${s.itemId}`;
+      const cur = need.get(key) ?? { ...s, warehouse: t.warehouse, qtyMilli: 0 };
       cur.qtyMilli += s.qtyMilli;
-      need.set(s.itemId, cur);
+      need.set(key, cur);
     }
   }
   const bal = await computeBalances(ctx.legalEntityIds, undefined, point?.id);
   const have = new Map<string, number>();
-  for (const b of bal) have.set(b.itemId, (have.get(b.itemId) ?? 0) + b.qtyMilli);
-  return [...need.values()].map((n) => ({ ...n, onHandMilli: have.get(n.itemId) ?? 0, shortageMilli: Math.max(0, n.qtyMilli - (have.get(n.itemId) ?? 0)) })).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  for (const b of bal) have.set(`${b.warehouseId}:${b.itemId}`, b.qtyMilli);
+  return [...need.entries()].map(([key, n]) => {
+    const onHandMilli = have.get(key) ?? 0;
+    return { ...n, onHandMilli, shortageMilli: Math.max(0, n.qtyMilli - onHandMilli) };
+  }).sort((a, b) => a.warehouse.name.localeCompare(b.warehouse.name, "ru") || a.name.localeCompare(b.name, "ru"));
 }

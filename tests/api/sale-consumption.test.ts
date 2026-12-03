@@ -63,8 +63,8 @@ const sell = (c: Client, s: S, lines: { productId: string; qtyMilli: number; pri
   c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 1_000_000, lines, ...extra });
 const cap = (s: S, n = 1) => ({ productId: s.cappuccino.id, qtyMilli: n * 1000, priceKop: 25_000 });
 
-async function manager(pin = "4826") {
-  const m = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+async function manager(outletId: string, pin = "4826") {
+  const m = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId });
   await db.user.update({ where: { id: m.user.id }, data: { posPinHash: await hashPassword(pin) } });
   return { ...m, pin };
 }
@@ -163,7 +163,7 @@ describe("возврат по продаже", () => {
   it("частичные возвраты возвращают сырьё в той же доле; последний забирает остаток; себестоимость возврата — по расходу", async () => {
     const s = await setup();
     const seller = await terminalSeller(s.outlet.id);
-    const m = await manager("7391");
+    const m = await manager(s.outlet.id, "7391");
     await openShift(seller.c, s.outlet.id);
     const sale = await sell(seller.c, s, [cap(s, 3)]);
     const rec = sale.data.receipt;
@@ -189,7 +189,7 @@ describe("возврат по продаже", () => {
   it("чек, проданный до перевода товара на техкарту, при возврате возвращает готовое изделие, а не сырьё", async () => {
     const s = await setup();
     await db.product.update({ where: { id: s.cappuccino.id }, data: { writeOffMode: "FINISHED_STOCK" } });
-    const m = await manager("5072");
+    const m = await manager(s.outlet.id, "5072");
     await openShift(m.c, s.outlet.id);
     const sale = await sell(m.c, s, [cap(s, 2)]);
     expect(await bal(s, s.capFinished.id)).toBe(48_000);
@@ -232,7 +232,7 @@ describe("предзаказ: списание при окончательном
 describe("отчёты, режим и права", () => {
   it("итоги смены и дня: расход сырья за вычетом возвратов", async () => {
     const s = await setup();
-    const m = await manager("6183");
+    const m = await manager(s.outlet.id, "6183");
     const shift = await openShift(m.c, s.outlet.id);
     const sale = await sell(m.c, s, [cap(s, 3)]);
     await m.c.call("POST", `/pos/receipts/${sale.data.receipt.id}/refund`, { clientId: uid(), lines: [{ lineId: sale.data.receipt.lines[0].id, qtyMilli: 1000 }] });

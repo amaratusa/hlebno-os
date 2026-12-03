@@ -164,7 +164,7 @@ describe("предзаказ: сборка по факту и окончател
     let res: { receipts: { receipt: Record<string, unknown> }[]; order: { pay: Record<string, unknown> } };
     if (first.status === 403) {
       expect(first.data.error.code).toBe("approval_required");
-      const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+      const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
       await db.user.update({ where: { id: mgr.user.id }, data: { posPinHash: await hashPassword("1357") } });
       const ok = await settle(seller.c, o.id, s.outlet.id, { approval: { userId: mgr.user.id, pin: "1357" } });
       expect(ok.status).toBe(201);
@@ -233,7 +233,7 @@ describe("предзаказ: отмена и возврат предоплат�
     expect(noReason.status).toBe(400);
     let r = await seller.c.call("POST", `/pos/orders/${o.id}/cancel`, { clientId: uid(), outletId: s.outlet.id, reason: "Клиент передумал" });
     if (r.status === 403) {
-      const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+      const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
       await db.user.update({ where: { id: mgr.user.id }, data: { posPinHash: await hashPassword("1357") } });
       r = await seller.c.call("POST", `/pos/orders/${o.id}/cancel`, { clientId: uid(), outletId: s.outlet.id, reason: "Клиент передумал", approval: { userId: mgr.user.id, pin: "1357" } });
     }
@@ -274,7 +274,7 @@ describe("предзаказ: отмена и возврат предоплат�
     const p = await prepay(seller.c, o.id, s.outlet.id, { amountKop: 10_000, tenderedKop: 10_000 });
     const rec = p.data.receipts[0].receipt;
     await db.posReceipt.update({ where: { id: rec.id }, data: { status: "FAILED" } });
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
     await db.user.update({ where: { id: mgr.user.id }, data: { posPinHash: await hashPassword("1357") } });
     const c = await seller.c.call("POST", `/pos/receipts/${rec.id}/cancel`, { reason: "Сбой ККТ", approval: { userId: mgr.user.id, pin: "1357" } });
     expect(c.status).toBe(200);
@@ -292,7 +292,7 @@ describe("предзаказ: права, терминал, заказы с са
     const denied = await prepay(seller.c, o.id, s.outlet.id, { amountKop: 1000, tenderedKop: 1000 });
     expect(denied.status).toBe(403);
     expect((await seller.c.call("GET", `/pos/orders?outletId=${s.outlet.id}`)).status).toBe(403);
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
     const ctx0 = await mgr.c.call("GET", `/pos/order-context?outletId=${s.outlet.id}`);
     expect(ctx0.data).toMatchObject({ emulated: true, shift: null, canApprove: true });
     await openShift(mgr.c, s.outlet.id);

@@ -76,7 +76,7 @@ describe("смета открытия: оплаты и подтверждени�
 
 describe("финансы: согласование и отчёты", () => {
   it("заявка управляющего уходит на согласование, видна только ему; финменеджер согласует", async () => {
-    const { c: manager } = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const { c: manager } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: (await db.outlet.findFirstOrThrow({ where: { legalEntityId: entityId } })).id });
     const req = await manager.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 25_000, date: "2026-01-20", accountId, description: "Упаковка", recurrence: "NONE" });
     expect(req.status).toBe(201);
     expect(req.data.status).toBe("PENDING_APPROVAL");

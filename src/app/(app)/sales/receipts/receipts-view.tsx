@@ -61,7 +61,7 @@ export function ReceiptsView({ rows, period, outlets, products, canEdit }: { row
             { key: "s", label: "Источник", options: options(SALE_SOURCE_LABELS), get: (r) => r.source },
           ]}
           initialSort={{ key: "at", dir: "desc" }}
-          actions={canEdit ? [{ label: "Удалить", destructive: true, onSelect: async (r) => {
+          actions={canEdit ? [{ label: "Удалить", destructive: true, hidden: (r) => r.source === "POS", onSelect: async (r) => {
             if (!(await confirm({ title: "Удалить продажу?", description: "Используйте для исправления ошибочного ввода или импорта.", confirmLabel: "Удалить", destructive: true }))) return;
             await api("DELETE", `/sales/${r.id}`); toast.success("Удалено"); router.refresh();
           } }] : undefined}

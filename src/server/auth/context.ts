@@ -27,6 +27,7 @@ export interface AuthCtx {
   twoFactorPending: boolean;
   /** Сессия открыта на кассовом компьютере точки (вход по PIN или вход руководителя с экрана кассы). */
   terminal?: { id: string; outletId: string } | null;
+  posSessionOutletId?: string;
   /** Вход по PIN: права урезаны до кассовых, кабинет системы на кассе не открывается. */
   viaPin?: boolean;
   /** Рядовой сотрудник с правом кассы вне кассы точки: касса ему доступна только на кассовом компьютере по PIN. */

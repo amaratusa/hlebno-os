@@ -243,14 +243,14 @@ describe("заказы, доставка, клиенты, маркетинг", (
 
 describe("сотрудники, документы, задачи", () => {
   it("ставка скрыта без права staff.pay; табель считает часы", async () => {
-    const e = await owner.call("POST", "/employees", { legalEntityId: entityId, fullName: `Сотрудник ${RUN}`, position: "Пекарь", payType: "HOURLY", rateKop: 30_000 });
+    const e = await owner.call("POST", "/employees", { legalEntityId: entityId, outletId, fullName: `Сотрудник ${RUN}`, position: "Пекарь", payType: "HOURLY", rateKop: 30_000 });
     expect(e.status).toBe(201);
     expect((await owner.call("POST", "/shifts", { employeeId: e.data.id, date: "2026-11-15", startTime: "06:00", endTime: "14:30", breakMinutes: 30, status: "DONE" })).status).toBe(201);
     const ts = await owner.call("GET", "/timesheet?from=2026-11-15&to=2026-11-15");
     const row = ts.data.find((r: { employeeId: string }) => r.employeeId === e.data.id);
     expect(row.minutes).toBe(480);
     expect(row.accrualKop).toBe(240_000);
-    const { c } = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const { c } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId });
     const seen = await c.call("GET", `/employees/${e.data.id}`);
     expect(seen.data.rateKop).toBeNull();
     const upd = await c.call("PATCH", `/employees/${e.data.id}`, { position: "Старший пекарь", rateKop: 1 });
@@ -400,10 +400,10 @@ describe("безопасность: восстановление, резервн
     expect(login.status).toBe(200);
   });
 
-  it("резервный код входа одноразовый; администратор сбрасывает 2FA", async () => {
+  it("резервный код входа одноразовый; собственник сбрасывает 2FA бухгалтера", async () => {
     const { c, user } = await userClient("ACCOUNTANT", { entities: [entityId] });
-    const setup = await c.call("POST", "/auth/2fa/setup");
-    await c.call("POST", "/auth/2fa/enable", { code: totpCode(setup.data.secret) });
+    const setup = await c.call("POST", "/auth/2fa/setup", { password: PASSWORD });
+    await c.call("POST", "/auth/2fa/enable", { code: totpCode(setup.data.secret), password: PASSWORD });
     const codes = await c.call("POST", "/auth/2fa/backup-codes", { password: PASSWORD });
     expect(codes.data.codes).toHaveLength(10);
     const c2 = client();
@@ -415,7 +415,8 @@ describe("безопасность: восстановление, резервн
     await c3.call("POST", "/auth/login", { email: user.email, password: PASSWORD });
     expect((await c3.call("POST", "/auth/2fa/backup", { code: codes.data.codes[0] })).status).toBe(401);
     const { c: admin } = await userClient("ADMIN");
-    expect((await admin.call("POST", `/users/${user.id}/reset-2fa`)).status).toBe(200);
+    expect((await admin.call("POST", `/users/${user.id}/reset-2fa`)).status).toBe(403);
+    expect((await owner.call("POST", `/users/${user.id}/reset-2fa`)).status).toBe(200);
     const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(u.totpEnabled).toBe(false);
     expect(await db.backupCode.count({ where: { userId: user.id } })).toBe(0);

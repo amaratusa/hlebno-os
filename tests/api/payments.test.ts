@@ -35,8 +35,8 @@ async function openShift(c: Client, outletId: string) {
   expect(r.status).toBe(201);
   return r.data.shift as { id: string; number: number };
 }
-async function manager(pin = "4826") {
-  const m = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+async function manager(outletId: string, pin = "4826") {
+  const m = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId });
   await db.user.update({ where: { id: m.user.id }, data: { posPinHash: await hashPassword(pin) } });
   return { ...m, pin, approval: { userId: m.user.id, pin } };
 }
@@ -349,7 +349,7 @@ describe("платежи: ручное подтверждение карты", (
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const body = { clientId: uid(), outletId: s.outlet.id, amountKop: 16_000, rrn: "123456789012" };
     const no = await seller.c.call("POST", "/pos/payments/manual", body);
     expect(no.status).toBe(403);
@@ -371,7 +371,7 @@ describe("платежи: ручное подтверждение карты", (
     await enableEmulator(s, { allowManualCard: false });
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const r = await seller.c.call("POST", "/pos/payments/manual", { clientId: uid(), outletId: s.outlet.id, amountKop: 16_000, approval: m.approval });
     expect(r.status).toBe(403);
     expect(r.data.error.message).toContain("отключено");
@@ -410,7 +410,7 @@ describe("платежи: возвраты через провайдера", () 
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     const shift = await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const card = await paid(seller.c, s.outlet.id, "CARD", 20_000);
     const sbp = await paid(seller.c, s.outlet.id, "SBP", 30_000);
     const r = await sale(seller.c, s, { cardKop: 50_000, sbpKop: 30_000, paymentIds: [card.id, sbp.id], tenderedKop: 30_000 }, [{ productId: s.bread.id, qtyMilli: 5000, priceKop: 16000 }]);
@@ -442,7 +442,7 @@ describe("платежи: возвраты через провайдера", () 
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     // СБП на 10,13 ₽: оплатить можно кнопкой, а вот возврат эмулятор отклонит
     const sbp = await startPay(seller.c, s.outlet.id, "SBP", 1_013);
     await emulate(seller.c, sbp.data.id, "paid");
@@ -461,7 +461,7 @@ describe("платежи: возвраты через провайдера", () 
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const card = await paid(seller.c, s.outlet.id, "CARD", 16_000);
     const r = await sale(seller.c, s, { cardKop: 16_000, paymentIds: [card.id] });
     const body = { clientId: uid(), lines: [{ lineId: r.data.receipt.lines[0].id, qtyMilli: 1000 }], approval: m.approval };
@@ -476,7 +476,7 @@ describe("платежи: возвраты через провайдера", () 
     const s = await setup();
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const r = await sale(seller.c, s, { cardKop: 16_000, cardRrn: "777000111222" });
     const ref = await seller.c.call("POST", `/pos/receipts/${r.data.receipt.id}/refund`, { clientId: uid(), lines: [{ lineId: r.data.receipt.lines[0].id, qtyMilli: 1000 }], approval: m.approval });
     expect(ref.status).toBe(201);
@@ -489,7 +489,7 @@ describe("платежи: возвраты через провайдера", () 
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const sbp = await paid(seller.c, s.outlet.id, "SBP", 16_000);
     const r = await sale(seller.c, s, { cardKop: 16_000, sbpKop: 16_000, paymentIds: [sbp.id] });
     await db.posReceipt.update({ where: { id: r.data.receipt.id }, data: { status: "FAILED", fiscalError: "тест" } });
@@ -505,7 +505,7 @@ describe("платежи: возвраты через провайдера", () 
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const p = await paid(seller.c, s.outlet.id, "CARD", 9_000);
     const day = new Date().toISOString().slice(0, 10);
     const rep1 = (await owner.call("GET", `/payments-reconciliation?from=${day}&to=${day}&outletId=${s.outlet.id}`)).data;
@@ -542,7 +542,7 @@ describe("платежи: предоплата и расчёт по заказу
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     const shift = await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const o = await newOrder(s);
     expect(o.totalKop).toBe(80_000);
     const sbp = await startPay(seller.c, s.outlet.id, "SBP", 30_000, { purpose: "PREPAYMENT" });
@@ -592,7 +592,7 @@ describe("платежи: сверка с чеками и модификатор
     await enableEmulator(s);
     const seller = await terminalSeller(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     const card = await paid(seller.c, s.outlet.id, "CARD", 16_000);
     const sbp = await paid(seller.c, s.outlet.id, "SBP", 16_000);
     const a = await sale(seller.c, s, { cardKop: 16_000, paymentIds: [card.id] });

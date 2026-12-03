@@ -19,6 +19,8 @@ export async function assignedOutlet(ctx: AuthCtx): Promise<{ id: string; legalE
 
 export async function assertOutlet(ctx: AuthCtx, outletId: string | null, legalEntityId?: string) {
   if (legalEntityId) assertEntity(ctx, legalEntityId);
+  const fixed = ctx.posSessionOutletId ?? ctx.terminal?.outletId;
+  if (fixed && fixed !== outletId) throw forbidden("Доступна только назначенная точка");
   const own = await assignedOutlet(ctx);
   if (own && (own.id !== outletId || (legalEntityId && own.legalEntityId !== legalEntityId))) {
     throw forbidden("Доступна только назначенная точка");

@@ -4,6 +4,7 @@ import { assertPerm, can, type AuthCtx } from "../auth/context";
 import { notFound } from "../errors";
 import { asInput, diff, serialize, toDb } from "./common";
 import { itemFigures } from "@/lib/calc/budget";
+import { parseDateOnly, todayMsk } from "@/lib/dates";
 import { toKop } from "@/lib/money";
 import { supplierContactSchema, supplierPriceSchema, supplierSchema } from "@/lib/schemas";
 import type { z } from "zod";
@@ -128,10 +129,9 @@ export function normalizeItemName(s: string) {
 /** Сравнение цен: последняя цена каждого поставщика по каждой позиции (одинаковая единица измерения). */
 export async function comparePrices(ctx: AuthCtx) {
   assertPerm(ctx, "suppliers.view");
-  const prices = await db.supplierPrice.findMany({ include: { supplier: { select: { id: true, name: true, status: true } } }, orderBy: { validFrom: "desc" } });
+  const prices = await db.supplierPrice.findMany({ where: { validFrom: { lte: parseDateOnly(todayMsk()) }, supplier: { status: { not: "ARCHIVED" } } }, include: { supplier: { select: { id: true, name: true } } }, orderBy: [{ validFrom: "desc" }, { createdAt: "desc" }, { id: "desc" }] });
   const groups = new Map<string, { itemName: string; unit: string; offers: { supplierId: string; supplierName: string; priceKop: number; validFrom: string }[] }>();
   for (const p of prices) {
-    if (p.supplier.status === "ARCHIVED") continue;
     const key = normalizeItemName(p.itemName) + "|" + normalizeItemName(p.unit);
     const g = groups.get(key) ?? { itemName: p.itemName, unit: p.unit, offers: [] };
     if (!g.offers.some((o) => o.supplierId === p.supplierId)) {

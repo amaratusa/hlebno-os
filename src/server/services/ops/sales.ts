@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertPerm, type AuthCtx } from "../../auth/context";
-import { badRequest, notFound } from "../../errors";
+import { badRequest, conflict, notFound } from "../../errors";
 import { serialize } from "../common";
 import { MAX_IMPORT_BYTES, readTable } from "../import";
 import { abc, enoughForAbc, summarize, xyz, type SaleLite } from "@/lib/calc/sales";
@@ -70,9 +70,10 @@ export async function createSale(ctx: AuthCtx, input: z.infer<typeof saleSchema>
 
 export async function deleteSale(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "sales.edit");
-  const s = await db.sale.findUnique({ where: { id }, include: { lines: true } });
+  const s = await db.sale.findUnique({ where: { id }, include: { lines: true, posReceipt: { select: { id: true } } } });
   if (!s) throw notFound("Продажа не найдена");
   await assertOutlet(ctx, s.outletId, s.legalEntityId);
+  if (s.source === "POS" || s.posReceipt) throw conflict("Кассовый чек нельзя удалить из журнала. Оформите возврат или отмену на кассе.");
   await db.sale.delete({ where: { id } });
   await audit(ctx, "sale.deleted", "sale", id, { summary: `${Number(s.totalKop) / 100} ₽`, before: s });
   return { ok: true };

@@ -23,7 +23,7 @@ interface Task {
   comment: string | null; legalEntityId: string; warehouseId: string; recipeId: string; assigneeId: string | null;
   recipe: { name: string; version: number }; warehouse: { name: string }; assignee: { name: string } | null;
 }
-interface Need { itemId: string; name: string; unit: string; qtyMilli: number; onHandMilli: number; shortageMilli: number }
+interface Need { warehouse: { id: string; name: string }; itemId: string; name: string; unit: string; qtyMilli: number; onHandMilli: number; shortageMilli: number }
 const TONE: Record<St, Tone> = { PLANNED: "neutral", IN_PROGRESS: "info", DONE: "olive", CANCELLED: "danger" };
 const WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
@@ -123,8 +123,8 @@ export function ProductionView({ from, tasks, needs, recipes, entities, warehous
               <>
                 <ul className="divide-y text-sm">
                   {needs.map((n) => (
-                    <li key={n.itemId} className="flex items-center justify-between gap-2 py-1.5">
-                      <span className="min-w-0 truncate">{n.name}</span>
+                    <li key={`${n.warehouse.id}:${n.itemId}`} className="flex items-center justify-between gap-2 py-1.5">
+                      <span className="min-w-0 truncate">{n.name}<span className="block truncate text-xs text-muted-foreground">{n.warehouse.name}</span></span>
                       <span className="num shrink-0 text-right">{formatQty(n.qtyMilli, n.unit)}{n.shortageMilli > 0 && <div className="text-xs text-destructive">не хватает {formatQty(n.shortageMilli)}</div>}</span>
                     </li>
                   ))}
