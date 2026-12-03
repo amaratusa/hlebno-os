@@ -131,11 +131,11 @@ describe("Связки складов, кассы, заказов и финан�
     const upd = await owner.call("PATCH", path, { ...body, dueAt: due });
     expect(upd.status).toBe(200);
     expect(upd.data.delivery.scheduledAt).toBe(new Date(due).toISOString());
-    expect((await owner.call("POST", `${path}/status`, { status: "CANCELLED" })).data.delivery.status).toBe("CANCELLED");
+    expect((await owner.call("POST", `${path}/status`, { status: "CANCELLED", reason: "Гость передумал" })).data.delivery.status).toBe("CANCELLED");
     expect((await owner.call("POST", `${path}/status`, { status: "NEW" })).data.delivery.status).toBe("PLANNED");
 
-    const sup = await db.supplier.create({ data: { name: "Проверка будущей цены" } });
-    const itemName = "Мука для проверки даты цены";
+    const sup = await db.supplier.create({ data: { name: `Проверка будущей цены ${Date.now()}` } });
+    const itemName = `Мука для проверки даты цены ${Date.now()}`;
     for (const [validFrom, priceKop] of [[addDays(day, -1), 10000], [day, 11000], [addDays(day, 1), 9000]] as const) {
       expect((await owner.call("POST", `/suppliers/${sup.id}/prices`, { itemName, unit: "кг", priceKop, validFrom })).status).toBe(201);
     }

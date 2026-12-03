@@ -2,7 +2,7 @@ import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
-import { badRequest, conflict, forbidden, notFound } from "../../errors";
+import { badRequest, conflict, notFound } from "../../errors";
 import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
 import { todayMsk } from "@/lib/dates";
