@@ -32,6 +32,7 @@ export function ReceiptsView({ rows, period, outlets, products, canEdit }: { row
   const router = useRouter();
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<Row | null>(null);
   const total = rows.reduce((s, r) => s + (r.isReturn ? -r.totalKop : r.totalKop), 0);
   return (
     <>
@@ -61,16 +62,22 @@ export function ReceiptsView({ rows, period, outlets, products, canEdit }: { row
             { key: "s", label: "Источник", options: options(SALE_SOURCE_LABELS), get: (r) => r.source },
           ]}
           initialSort={{ key: "at", dir: "desc" }}
-          actions={canEdit ? [{ label: "Удалить", destructive: true, hidden: (r) => r.source === "POS", onSelect: async (r) => {
+          actions={[{ label: "Открыть чек", onSelect: setSelected }, ...(canEdit ? [{ label: "Удалить", destructive: true, hidden: (r: Row) => r.source === "POS", onSelect: async (r: Row) => {
             if (!(await confirm({ title: "Удалить продажу?", description: "Используйте для исправления ошибочного ввода или импорта.", confirmLabel: "Удалить", destructive: true }))) return;
             await api("DELETE", `/sales/${r.id}`); toast.success("Удалено"); router.refresh();
-          } }] : undefined}
+          } }] : [])]}
           empty={<EmptyState icon={<Receipt />} title="Чеков за период нет" description={outlets.length ? "Загрузите отчёт кассы или внесите продажу вручную." : "Сначала создайте точку продаж в настройках."} />}
           columns={[
             { key: "at", header: "Время", sort: (r) => r.soldAt, cell: (r) => <span className="num">{formatDateTime(r.soldAt)}</span> },
             { key: "no", header: "Чек", hideSm: true, cell: (r) => <span className="num text-muted-foreground">{r.receiptNo ?? "—"}</span> },
             { key: "items", header: "Позиции", cell: (r) => (
-              <div className="min-w-0 max-w-[360px]"><div className="truncate">{r.lines.map((l) => l.name).join(", ") || "—"}</div><div className="truncate text-xs text-muted-foreground">{r.outlet.name} · {SALE_SOURCE_LABELS[r.source]}</div></div>
+              <div className="min-w-0 max-w-[360px]">
+                <button type="button" className="block max-w-[180px] truncate text-left font-medium hover:underline sm:max-w-[360px]" onClick={() => setSelected(r)}>
+                  {r.receiptNo && <span className="mr-1.5 whitespace-nowrap text-muted-foreground md:hidden">№{r.receiptNo}</span>}
+                  {r.lines.map((l) => l.name).join(", ") || "Открыть чек"}
+                </button>
+                <div className="truncate text-xs text-muted-foreground">{r.outlet.name} · {SALE_SOURCE_LABELS[r.source]}</div>
+              </div>
             ) },
             { key: "pay", header: "Оплата", hideSm: true, cell: (r) => <span className="text-muted-foreground">{PAYMENT_METHOD_LABELS[r.paymentMethod]}</span> },
             { key: "sum", header: "Сумма", align: "right", sort: (r) => r.totalKop, cell: (r) => (
@@ -79,6 +86,31 @@ export function ReceiptsView({ rows, period, outlets, products, canEdit }: { row
           ]}
         />
       </Section>
+      <Dialog open={selected !== null} onOpenChange={(next) => { if (!next) setSelected(null); }}>
+        {selected && (
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{selected.isReturn ? "Возврат" : "Чек"}{selected.receiptNo ? ` №${selected.receiptNo}` : ""}</DialogTitle>
+              <DialogDescription>{formatDateTime(selected.soldAt)} · {selected.outlet.name} · {SALE_SOURCE_LABELS[selected.source]}</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              {selected.lines.length ? (
+                <ul className="divide-y rounded-lg border px-3">
+                  {selected.lines.map((line, i) => (
+                    <li key={i} className="flex items-start justify-between gap-3 py-2.5 text-sm">
+                      <span className="min-w-0 break-words">{line.name}<span className="block text-xs text-muted-foreground">Кол-во: {(line.qtyMilli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 3 })}</span></span>
+                      <span className="num shrink-0">{formatRub(line.amountKop)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">Позиции не указаны.</p>}
+              {selected.discountKop > 0 && <div className="flex justify-between gap-3 text-sm text-muted-foreground"><span>Скидка</span><span>{formatRub(selected.discountKop)}</span></div>}
+              <div className="flex justify-between gap-3 text-sm"><span>{PAYMENT_METHOD_LABELS[selected.paymentMethod]}</span><strong className="num">{formatRub(selected.isReturn ? -selected.totalKop : selected.totalKop)}</strong></div>
+            </div>
+            <DialogFooter><Button variant="outline" onClick={() => setSelected(null)}>Закрыть</Button></DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
       <SaleDialog open={open} onOpenChange={setOpen} outlets={outlets} products={products} />
     </>
   );
