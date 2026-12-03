@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { distanceMeters, isZoneGeometry, pickZoneForPoint, pointInGeometry, type ZoneGeometry } from "@/lib/delivery/geo";
 import { EMPTY_PAY_SETTINGS, kmFromMeters, orderPayout, shiftPayout } from "@/lib/delivery/pay";
 import { AGGREGATOR_FLOW, fromAggregatorStatus, toAggregatorStatus } from "@/lib/delivery/status";
@@ -83,5 +83,55 @@ describe("ссылки навигатора и токен гостя", () => {
     expect(a).toHaveLength(36);
     expect(a).not.toBe(b);
     expect(a).toMatch(/^[0-9a-f]+$/);
+  });
+});
+
+describe("спутниковый слой карты", () => {
+  const keys = ["NEXT_PUBLIC_MAPTILER_KEY", "NEXT_PUBLIC_YANDEX_MAPS_API_KEY", "NEXT_PUBLIC_MAP_SATELLITE_PROVIDER"] as const;
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const k of keys) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+  });
+  afterEach(() => {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  it("без ключа не включает спутник и честно объясняет почему", async () => {
+    const { resolveSatelliteSetup } = await import("@/lib/delivery/map-style");
+    const s = resolveSatelliteSetup();
+    expect(s.provider).toBe("none");
+    expect(s.layers).toEqual([]);
+    expect(s.missingHint).toMatch(/MapTiler/);
+    expect(s.missingHint).toMatch(/ArcGIS Online/);
+  });
+
+  it("с ключом MapTiler берёт гибрид (снимки, подписи и дороги)", async () => {
+    process.env.NEXT_PUBLIC_MAPTILER_KEY = "unit-test-maptiler-key";
+    const { resolveSatelliteSetup } = await import("@/lib/delivery/map-style");
+    const s = resolveSatelliteSetup();
+    expect(s.provider).toBe("maptiler");
+    expect(s.layers).toHaveLength(1);
+    expect(s.layers[0].url).toContain("maps/hybrid");
+    expect(s.layers[0].url).toContain("unit-test-maptiler-key");
+    expect(s.layers[0].attribution).toMatch(/MapTiler/);
+    expect(s.missingHint).toBeNull();
+  });
+
+  it("с ключом Яндекса берёт спутник и схему подписей, если провайдер выбран явно", async () => {
+    process.env.NEXT_PUBLIC_MAP_SATELLITE_PROVIDER = "yandex";
+    process.env.NEXT_PUBLIC_YANDEX_MAPS_API_KEY = "unit-test-yandex-key";
+    const { resolveSatelliteSetup } = await import("@/lib/delivery/map-style");
+    const s = resolveSatelliteSetup();
+    expect(s.provider).toBe("yandex");
+    expect(s.layers[0].url).toContain("tiles.api-maps.yandex.ru");
+    expect(s.layers[0].url).toContain("l=sat,skl");
+    expect(s.layers[0].url).toContain("unit-test-yandex-key");
   });
 });

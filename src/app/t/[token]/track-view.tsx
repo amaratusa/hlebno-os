@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRub } from "@/lib/money";
 import { api } from "@/lib/api-client";
-import { DemoMap, type MapPoint } from "@/components/delivery/demo-map";
+import { DemoMap, MapCaption, type MapPoint } from "@/components/delivery/demo-map";
 
 type Data = {
   number: number; status: string; statusLabel: string; paymentStatus: string; isDelivery: boolean;
@@ -49,7 +49,8 @@ export function TrackView({ token, data: initial }: { token: string; data: Data 
       {data.isDelivery && !data.aggregator && points.length > 0 && (
         <>
           <DemoMap className="relative mt-4 h-56 overflow-hidden rounded-xl border" points={points} />
-          {data.courier?.note && <p className="mt-1 text-[11px] text-muted-foreground">{data.courier.note} Карта — демо (OpenStreetMap).</p>}
+          {data.courier?.note && <p className="mt-1 text-[11px] text-muted-foreground">{data.courier.note}</p>}
+          <MapCaption />
         </>
       )}
       {data.carrier === "OWN" && data.status === "DONE" && (
