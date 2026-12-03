@@ -13,7 +13,7 @@ import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, ORDER_PAYMENT_LABELS } from "@/lib/labels";
 import { yandexMapsRouteUrl, yandexNavigatorUrl } from "@/lib/delivery/nav-link";
-import { DemoMap, demoRoute, type MapPoint } from "@/components/delivery/demo-map";
+import { DemoMap, MapCaption, demoRoute, type MapPoint } from "@/components/delivery/demo-map";
 
 type Pay = { shiftEnabled: boolean; shiftKop: number; perOrderEnabled: boolean; perOrderKop: number; perKmEnabled: boolean; perKmKop: number; tipsEnabled: boolean; bonusesEnabled: boolean };
 type OrderInfo = {
@@ -140,7 +140,7 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
             {!!active.order.lines?.length && <div className="text-muted-foreground">{active.order.lines.map((l) => l.name).join(", ")}</div>}
           </div>
           {points.length > 0 && <DemoMap className="relative mt-3 h-56 overflow-hidden rounded-xl border" points={points} route={route?.key === routeKey ? route.points : null} />}
-          <p className="mt-1 text-[11px] text-muted-foreground">Демо-карта (OpenStreetMap). Точка обновляется, только пока приложение на экране.</p>
+          <MapCaption />
           {dest && (
             <div className="mt-2 flex flex-wrap gap-2">
               <Button size="sm" asChild><a href={yandexNavigatorUrl(dest)}><Navigation className="size-4" /> Яндекс Навигатор</a></Button>
