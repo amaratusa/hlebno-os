@@ -192,7 +192,7 @@ function UserDialog({ user, entities, permissions, rolePermissions, me, onClose,
 }
 
 function AccessRecovery({ user, onChanged }: { user: User; onChanged: () => void }) {
-  const [link, setLink] = useState<{ link: string; emailed: boolean; expiresInMinutes: number } | null>(null);
+  const [link, setLink] = useState<{ link: string | null; emailed: boolean; expiresInMinutes: number } | null>(null);
   const [busy, setBusy] = useState(false);
   async function makeLink() {
     setBusy(true);
@@ -212,11 +212,11 @@ function AccessRecovery({ user, onChanged }: { user: User; onChanged: () => void
       </div>
       {link && (
         <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">{link.emailed ? "Ссылка также отправлена на почту пользователя." : "Почта не настроена — передайте ссылку лично."} Действует {link.expiresInMinutes} мин, одноразовая.</p>
-          <div className="flex gap-2">
+          <p className="text-xs text-muted-foreground">{link.emailed ? "Ссылка отправлена на почту пользователя." : "Почта не настроена — передайте ссылку лично."} Действует {link.expiresInMinutes} мин, одноразовая.</p>
+          {link.link && <div className="flex gap-2">
             <Input readOnly value={link.link} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} aria-label="Ссылка для сброса" />
-            <Button type="button" size="icon" variant="outline" aria-label="Копировать" onClick={() => { navigator.clipboard?.writeText(link.link); toast.success("Скопировано"); }}><Copy /></Button>
-          </div>
+            <Button type="button" size="icon" variant="outline" aria-label="Копировать" onClick={() => { navigator.clipboard?.writeText(link.link ?? ""); toast.success("Скопировано"); }}><Copy /></Button>
+          </div>}
         </div>
       )}
     </div>

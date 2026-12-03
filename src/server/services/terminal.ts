@@ -1,6 +1,7 @@
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
-import { assertEntity, assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
+import { assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
 export { canManageTerminal };
 import { hashToken, randomToken } from "../auth/crypto";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
@@ -107,15 +108,17 @@ export function canManagerLoginOnTerminal(role: RoleCode, overrides: { permissio
 
 // ───────────────────────── Управление кассами ─────────────────────────
 
-function dto(t: { id: string; name: string; outletId: string; idleLockMin: number; createdAt: Date; lastSeenAt: Date; outlet: { name: string }; createdBy: { name: string } | null }, currentId: string | null) {
-  return { id: t.id, name: t.name, outletId: t.outletId, outletName: t.outlet.name, idleLockMin: t.idleLockMin, createdAt: t.createdAt, lastSeenAt: t.lastSeenAt, createdBy: t.createdBy?.name ?? null, current: t.id === currentId };
+function dto(t: { id: string; name: string; outletId: string; idleLockMin: number; kind?: string; createdAt: Date; lastSeenAt: Date; outlet: { name: string }; createdBy: { name: string } | null }, currentId: string | null) {
+  return { id: t.id, name: t.name, kind: t.kind === "DESKTOP" ? "DESKTOP" : "BROWSER", outletId: t.outletId, outletName: t.outlet.name, idleLockMin: t.idleLockMin, createdAt: t.createdAt, lastSeenAt: t.lastSeenAt, createdBy: t.createdBy?.name ?? null, current: t.id === currentId };
 }
 
 export async function listTerminals(ctx: AuthCtx, currentToken: string | null) {
   assertPerm(ctx, "settings.manage");
-  const current = await readTerminal(currentToken);
+  const point = await assignedOutlet(ctx);
+  const device = await readTerminal(currentToken);
+  const current = device && ctx.legalEntityIds.includes(device.legalEntityId) && (!point || device.outletId === point.id) ? device : null;
   const rows = await db.posTerminal.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, revokedAt: null },
+    where: { legalEntityId: { in: ctx.legalEntityIds }, outletId: point?.id, revokedAt: null },
     include: { outlet: { select: { name: true } }, createdBy: { select: { name: true } } },
     orderBy: [{ outletId: "asc" }, { createdAt: "asc" }],
   });
@@ -127,9 +130,12 @@ export async function registerTerminal(ctx: AuthCtx, input: { outletId: string; 
   assertTerminalManager(ctx);
   const outlet = await db.outlet.findUnique({ where: { id: input.outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
   const prev = await readTerminal(currentToken);
-  if (prev) await revokeById(ctx, prev.id, "Касса в этом браузере заменена");
+  if (prev) {
+    await assertOutlet(ctx, prev.outletId, prev.legalEntityId);
+    await revokeById(ctx, prev.id, "Касса в этом браузере заменена");
+  }
   const count = await db.posTerminal.count({ where: { outletId: outlet.id, revokedAt: null } });
   const token = randomToken();
   const t = await db.posTerminal.create({
@@ -148,7 +154,7 @@ export async function updateTerminal(ctx: AuthCtx, id: string, input: { name?: s
   assertPerm(ctx, "settings.manage");
   const t = await db.posTerminal.findUnique({ where: { id } });
   if (!t || t.revokedAt) throw notFound("Касса не найдена");
-  assertEntity(ctx, t.legalEntityId);
+  await assertOutlet(ctx, t.outletId, t.legalEntityId);
   const u = await db.posTerminal.update({
     where: { id },
     data: { ...(input.name?.trim() ? { name: input.name.trim() } : {}), ...(input.idleLockMin != null ? { idleLockMin: input.idleLockMin } : {}) },
@@ -170,7 +176,7 @@ export async function revokeTerminal(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "settings.manage");
   const t = await db.posTerminal.findUnique({ where: { id } });
   if (!t || t.revokedAt) throw notFound("Касса не найдена");
-  assertEntity(ctx, t.legalEntityId);
+  await assertOutlet(ctx, t.outletId, t.legalEntityId);
   await revokeById(ctx, id, `Касса отключена: ${t.name}`);
   return { ok: true };
 }
@@ -194,6 +200,9 @@ async function verifyManager(t: TerminalRecord, email: string, password: string,
   if (!(perms.has("settings.manage") || perms.has("pos.approve")) || !sameEntity) {
     throw forbidden("Выключить режим кассы может только руководитель этой точки: владелец, управляющий или администратор");
   }
+  if (role === "OUTLET_MANAGER" && !(await db.employee.findFirst({
+    where: { userId: user.id, status: "ACTIVE", legalEntityId: t.legalEntityId, outletId: t.outletId }, select: { id: true },
+  }))) throw forbidden("Выключить режим кассы может только управляющий этой точки");
   if (user.totpEnabled) throw forbidden("У этой учётной записи включена 2FA: нажмите «Вход для руководителя», войдите с кодом и выключите режим кассы в меню кассы");
   return user;
 }
@@ -208,6 +217,7 @@ export async function forgetCurrentTerminal(ctx: AuthCtx | null, token: string |
   if (!t) return { ok: true };
   let actor: AuthCtx | null = null;
   if (canManageTerminal(ctx) && ctx.legalEntityIds.includes(t.legalEntityId)) {
+    await assertOutlet(ctx, t.outletId, t.legalEntityId);
     actor = ctx;
   } else if (creds?.email && creds.password) {
     const u = await verifyManager(t, creds.email, creds.password, ip);

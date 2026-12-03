@@ -1,7 +1,9 @@
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
+import { assertUserDelegation } from "../auth/delegation";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "../db";
 import { audit } from "../audit";
-import { assertEntity, assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
+import { assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
@@ -138,7 +140,17 @@ export async function resolveActor(session: AuthCtx, cookie: string | null): Pro
       if (good.length === got.length && timingSafeEqual(good, got)) {
         if (userId === session.user.id) return { session, cashier: session, cashierAuthenticated: true };
         const c = await ctxForUser(userId, session);
-        if (c && c.permissions.has("pos.use")) return { session, cashier: c, cashierAuthenticated: true };
+        if (c?.permissions.has("pos.use")) {
+          const point = await assignedOutlet(session);
+          if (!point) return { session, cashier: c, cashierAuthenticated: true };
+          const eligible = await db.employee.findFirst({
+            where: { userId, status: "ACTIVE", legalEntityId: point.legalEntityId, outletId: point.id, user: { posPinHash: { not: null } } },
+            select: { id: true },
+          });
+          if (eligible && c.legalEntityIds.includes(point.legalEntityId)) {
+            return { session, cashier: { ...c, legalEntityIds: [point.legalEntityId], posSessionOutletId: point.id }, cashierAuthenticated: true };
+          }
+        }
       }
     }
   }
@@ -176,8 +188,9 @@ export async function checkPin(userId: string, pin: string, now = Date.now()) {
 export async function listCashiers(ctx: AuthCtx, outletId: string) {
   assertPerm(ctx, "pos.use");
   const o = await outletOf(ctx, outletId);
+  const point = await assignedOutlet(ctx);
   const users = await db.user.findMany({
-    where: { isActive: true, posPinHash: { not: null }, OR: [{ role: { in: ALL_ENTITIES_ROLES } }, { memberships: { some: { legalEntityId: o.legalEntityId } } }] },
+    where: { isActive: true, posPinHash: { not: null }, ...(point ? { employee: { is: { status: "ACTIVE", legalEntityId: point.legalEntityId, outletId: point.id } } } : {}), OR: [{ role: { in: ALL_ENTITIES_ROLES } }, { memberships: { some: { legalEntityId: o.legalEntityId } } }] },
     include: { permissions: true },
     orderBy: { name: "asc" },
   });
@@ -203,20 +216,23 @@ export async function setPin(ctx: AuthCtx, pin: string, userId?: string | null) 
   // Свой PIN задаёт и продавец из обычного кабинета (касса у него — только на кассовом компьютере точки).
   else if (!ctx.posOnTerminal) assertPerm(ctx, "pos.use");
   if (/^(\d)\1+$/.test(pin) || "0123456789".includes(pin) || "9876543210".includes(pin)) throw badRequest("Слишком простой PIN: не используйте одинаковые цифры и цифры подряд");
-  const u = await db.user.findUnique({ where: { id: target } });
+  const u = await db.user.findUnique({ where: { id: target }, include: { permissions: true, memberships: true } });
   if (!u) throw notFound("Сотрудник не найден");
+  if (target !== ctx.user.id) assertUserDelegation(ctx, u);
   await db.user.update({ where: { id: target }, data: { posPinHash: await hashPassword(pin) } });
   await audit(ctx, "pos.pin.set", "user", target, { summary: `PIN кассы: ${u.name}` });
   return { ok: true };
 }
 
 /** Подтверждение управляющего: сам кассир с правом pos.approve или PIN сотрудника с этим правом. */
-export async function approver(actor: PosActor, legalEntityId: string, approval: { userId: string; pin: string } | null | undefined, what: string): Promise<string> {
+export async function approver(actor: PosActor, legalEntityId: string, outletId: string, approval: { userId: string; pin: string } | null | undefined, what: string): Promise<string> {
+  await assertOutlet(actor.cashier, outletId, legalEntityId);
   if (actor.cashier.permissions.has("pos.approve")) return actor.cashier.user.id;
   if (!approval) throw new AppError(403, `Нужно подтверждение управляющего: ${what}`, "approval_required");
   await checkPin(approval.userId, approval.pin);
   const c = await ctxForUser(approval.userId, actor.session);
   if (!c || !c.permissions.has("pos.approve") || !c.legalEntityIds.includes(legalEntityId)) throw forbidden("У этого сотрудника нет права подтверждать операции на кассе");
+  await assertOutlet(c, outletId, legalEntityId);
   return c.user.id;
 }
 
@@ -225,7 +241,7 @@ export async function approver(actor: PosActor, legalEntityId: string, approval:
 export async function outletOf(ctx: AuthCtx, id: string) {
   const o = await db.outlet.findUnique({ where: { id } });
   if (!o) throw notFound("Точка не найдена");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.id, o.legalEntityId);
   return o;
 }
 
@@ -288,7 +304,7 @@ const SHIFT_INCLUDE = { receipts: true, cashOps: { orderBy: { createdAt: "asc" }
 async function shiftOf(ctx: AuthCtx, id: string) {
   const s = await db.posShift.findUnique({ where: { id }, include: SHIFT_INCLUDE });
   if (!s) throw notFound("Смена не найдена");
-  assertEntity(ctx, s.legalEntityId);
+  await assertOutlet(ctx, s.outletId, s.legalEntityId);
   return s;
 }
 
@@ -548,7 +564,7 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
   if (t.totalKop <= 0) throw badRequest("Сумма чека должна быть больше нуля");
   let approvedById: string | null = null;
   const bp = discountBp(t.subtotalKop, t.discountKop);
-  if (bp > s.maxDiscountPercent * 100) approvedById = await approver(actor, o.legalEntityId, input.approval, `скидка ${bp / 100}% больше ${s.maxDiscountPercent}%`);
+  if (bp > s.maxDiscountPercent * 100) approvedById = await approver(actor, o.legalEntityId, o.id, input.approval, `скидка ${bp / 100}% больше ${s.maxDiscountPercent}%`);
   let pay;
   try {
     pay = splitPayment(t.totalKop, { cardKop: input.cardKop, sbpKop: input.sbpKop, tenderedKop: input.tenderedKop });
@@ -615,7 +631,10 @@ export async function createPosSale(actor: PosActor, input: z.infer<typeof posSa
     } catch (e) {
       if ((e as { code?: string }).code === "P2002" && attempt < 4) {
         const dup = await db.posReceipt.findUnique({ where: { clientId: input.clientId }, include: RECEIPT_INCLUDE });
-        if (dup) return { receipt: receiptDto(dup), task: null, duplicate: true };
+        if (dup) {
+          if (dup.outletId !== o.id) throw conflict("Чек с этим идентификатором уже записан на другой точке");
+          return { receipt: receiptDto(dup), task: null, duplicate: true };
+        }
         continue;
       }
       throw e;
@@ -630,7 +649,7 @@ export async function getPosReceipt(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "pos.use");
   const r = await getReceiptFull(id);
   if (!r) throw notFound("Чек не найден");
-  assertEntity(ctx, r.legalEntityId);
+  await assertOutlet(ctx, r.outletId, r.legalEntityId);
   return receiptDto(r);
 }
 
@@ -638,7 +657,8 @@ export async function listPosReceipts(ctx: AuthCtx, q: { shiftId?: string; outle
   assertPerm(ctx, "pos.use");
   const where: Prisma.PosReceiptWhereInput = { legalEntityId: { in: ctx.legalEntityIds } };
   if (q.shiftId) where.shiftId = q.shiftId;
-  if (q.outletId) where.outletId = q.outletId;
+  if (q.outletId) await assertOutlet(ctx, q.outletId);
+  where.outletId = (await assignedOutlet(ctx))?.id ?? ctx.terminal?.outletId ?? q.outletId;
   if (q.q) {
     const m = /^(\d+)-(\d+)$/.exec(q.q.trim());
     if (m) Object.assign(where, { number: Number(m[2]), shift: { number: Number(m[1]) } });
@@ -654,7 +674,7 @@ export async function fiscalAck(actor: PosActor, kind: string, id: string, ack: 
   if (kind === "receipt") {
     const r = await getReceiptFull(id);
     if (!r) throw notFound("Чек не найден");
-    assertEntity(ctx, r.legalEntityId);
+    await assertOutlet(ctx, r.outletId, r.legalEntityId);
     if (r.status === "FISCALIZED" || r.status === "CANCELLED") return receiptDto(r);
     await db.posReceipt.update({ where: { id }, data: ack.ok && ack.result ? fiscalData(ack.result) : { status: "FAILED", fiscalError: (ack.error ?? "Ошибка ККТ").slice(0, 500) } });
     await logSync("atol", "receipt", ack.ok ? "OK" : "ERROR", ack.ok ? `Чек ${r.number}: ФД ${ack.result?.docNumber ?? "—"}` : ack.error ?? "Ошибка ККТ");
@@ -672,7 +692,7 @@ export async function fiscalAck(actor: PosActor, kind: string, id: string, ack: 
   if (kind === "cash") {
     const op = await db.posCashOp.findUnique({ where: { id }, include: { shift: true } });
     if (!op) throw notFound("Операция не найдена");
-    assertEntity(ctx, op.shift.legalEntityId);
+    await assertOutlet(ctx, op.shift.outletId, op.shift.legalEntityId);
     await db.posCashOp.update({ where: { id }, data: { fiscalStatus: ack.ok ? "DONE" : "FAILED", fiscalError: ack.error ?? null } });
     return { ok: true };
   }
@@ -683,7 +703,7 @@ export async function fiscalAck(actor: PosActor, kind: string, id: string, ack: 
 export async function retryFiscal(actor: PosActor, id: string) {
   const r = await getReceiptFull(id);
   if (!r) throw notFound("Чек не найден");
-  assertEntity(actor.cashier, r.legalEntityId);
+  await assertOutlet(actor.cashier, r.outletId, r.legalEntityId);
   if (r.status === "FISCALIZED") throw conflict("Чек уже пробит");
   if (r.status === "CANCELLED") throw conflict("Чек аннулирован");
   await db.posReceipt.update({ where: { id }, data: { status: "PENDING", fiscalError: null } });
@@ -695,11 +715,11 @@ export async function retryFiscal(actor: PosActor, id: string) {
 export async function cancelReceipt(actor: PosActor, id: string, input: z.infer<typeof posCancelSchema>) {
   const r = await getReceiptFull(id);
   if (!r) throw notFound("Чек не найден");
-  assertEntity(actor.cashier, r.legalEntityId);
+  await assertOutlet(actor.cashier, r.outletId, r.legalEntityId);
   if (r.status === "FISCALIZED") throw conflict("Чек уже пробит в ККТ — оформите возврат");
   if (r.status === "CANCELLED") throw conflict("Чек уже аннулирован");
   if (r.payKind === "SETTLEMENT" || r.payKind === "PREPAY_REFUND") throw conflict("Чек расчёта по заказу нельзя аннулировать — повторите пробитие в списке чеков");
-  const approvedById = await approver(actor, r.legalEntityId, input.approval, "аннулирование чека");
+  const approvedById = await approver(actor, r.legalEntityId, r.outletId, input.approval, "аннулирование чека");
   // Безналичная часть аннулируемого чека возвращается через тех же провайдеров: оплата банком уже прошла, а чека не будет.
   const sbpPart = Number(r.sbpKop), cardPart = Number(r.cardKop) - sbpPart;
   const refundTxIds = cardPart + sbpPart > 0
@@ -723,11 +743,14 @@ export async function cancelReceipt(actor: PosActor, id: string, input: z.infer<
 /** Возврат по пробитому чеку (полный или частичный) в текущей открытой смене точки. */
 export async function refundReceipt(actor: PosActor, id: string, input: z.infer<typeof posRefundSchema>) {
   const ctx = actor.cashier;
-  const dup = await db.posReceipt.findUnique({ where: { clientId: input.clientId }, include: RECEIPT_INCLUDE });
-  if (dup) return { receipt: receiptDto(dup), task: null, duplicate: true };
   const orig = await getReceiptFull(id);
   if (!orig) throw notFound("Чек не найден");
-  assertEntity(ctx, orig.legalEntityId);
+  await assertOutlet(ctx, orig.outletId, orig.legalEntityId);
+  const dup = await db.posReceipt.findUnique({ where: { clientId: input.clientId }, include: RECEIPT_INCLUDE });
+  if (dup) {
+    if (dup.outletId !== orig.outletId || dup.refundOfId !== orig.id) throw conflict("Этот идентификатор уже использован для другого чека");
+    return { receipt: receiptDto(dup), task: null, duplicate: true };
+  }
   if (orig.type !== "SALE") throw badRequest("Возврат оформляется только по чеку продажи");
   if (orig.payKind === "PREPAYMENT") throw badRequest("Это чек предоплаты по заказу. Возврат предоплаты оформляется отменой заказа на кассе («Заказы» → заказ → «Отменить с возвратом»)");
   if (orig.payKind === "SETTLEMENT") throw badRequest("Это чек окончательного расчёта по заказу: возврат по нему в этой версии оформляется вручную через руководителя");
@@ -747,7 +770,7 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
   const totalKop = lines.reduce((a, x) => a + x.amountKop, 0);
   if (totalKop <= 0) throw badRequest("Сумма возврата должна быть больше нуля");
   const s = await atolSettings();
-  const approvedById = totalKop <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, orig.legalEntityId, input.approval, "возврат");
+  const approvedById = totalKop <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, orig.legalEntityId, orig.outletId, input.approval, "возврат");
   const live = orig.refunds.filter((x) => x.status !== "CANCELLED");
   // Безналичная часть возвращается тем же способом, которым платили: карта — на карту, СБП — по СБП, остальное — наличными.
   const ch = refundChannels(totalKop, { cardKop: Number(orig.cardKop), sbpKop: Number(orig.sbpKop), cashKop: Number(orig.cashKop) }, { cardKop: live.reduce((a, x) => a + Number(x.cardKop), 0), sbpKop: live.reduce((a, x) => a + Number(x.sbpKop), 0) });
@@ -810,8 +833,9 @@ export async function refundReceipt(actor: PosActor, id: string, input: z.infer<
 
 export async function posBootstrap(actor: PosActor, outletId: string | null) {
   const ctx = actor.session;
-  // На кассе точки — только её точка.
-  const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, status: { not: "CLOSED" }, ...(ctx.terminal ? { id: ctx.terminal.outletId } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true, legalEntityId: true } });
+  const point = await assignedOutlet(ctx);
+  // На кассе точки и в кабинете управляющего доступны только назначенные точки.
+  const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, status: { not: "CLOSED" }, AND: [...(point ? [{ id: point.id }] : []), ...(ctx.terminal ? [{ id: ctx.terminal.outletId }] : [])] }, orderBy: { name: "asc" }, select: { id: true, name: true, legalEntityId: true } });
   const term = ctx.terminal ? await db.posTerminal.findUnique({ where: { id: ctx.terminal.id }, select: { id: true, name: true, idleLockMin: true } }) : null;
   const oid = outlets.some((o) => o.id === outletId) ? outletId! : outlets[0]?.id ?? null;
   const s = await atolSettings();

@@ -1,6 +1,7 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
-import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
+import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
@@ -49,7 +50,7 @@ export const promoCodeDef: ResourceDef = {
 export async function marketingStats(ctx: AuthCtx) {
   assertPerm(ctx, "marketing.view");
   const orders = await db.order.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, promoCodeId: { not: null }, status: { not: "CANCELLED" } },
+    where: { outletId: (await assignedOutlet(ctx))?.id, legalEntityId: { in: ctx.legalEntityIds }, promoCodeId: { not: null }, status: { not: "CANCELLED" } },
     select: { promoCodeId: true, totalKop: true, discountKop: true, promoCode: { select: { campaignId: true } } },
   });
   const byCode = new Map<string, { orders: number; revenueKop: number; discountKop: number }>();
@@ -79,14 +80,15 @@ const orderInclude = {
 
 export async function listOrders(ctx: AuthCtx) {
   assertPerm(ctx, "orders.view");
-  const rows = await db.order.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
+  const point = await assignedOutlet(ctx);
+  const rows = await db.order.findMany({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
   return rows.map(orderView);
 }
 
 async function loadOrder(ctx: AuthCtx, id: string) {
   const o = await db.order.findUnique({ where: { id }, include: orderInclude });
   if (!o) throw notFound("Заказ не найден");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.outletId, o.legalEntityId);
   return o;
 }
 
@@ -112,7 +114,12 @@ export async function applyPromo(code: string | null, subtotal: number, excludeO
 }
 
 async function orderData(ctx: AuthCtx | null, input: z.infer<typeof orderSchema>, excludeOrderId?: string) {
-  if (ctx) assertEntity(ctx, input.legalEntityId);
+  if (ctx) {
+    const point = await assignedOutlet(ctx);
+    const outletId = input.outletId ?? point?.id ?? null;
+    await assertOutlet(ctx, outletId, input.legalEntityId);
+    input = { ...input, outletId };
+  }
   if (input.outletId) {
     const o = await db.outlet.findUnique({ where: { id: input.outletId } });
     if (!o || o.legalEntityId !== input.legalEntityId) throw badRequest("Точка другого юрлица", { fieldErrors: { outletId: ["Другое юрлицо"] } });
@@ -157,6 +164,7 @@ export async function updateOrder(ctx: AuthCtx, id: string, input: z.infer<typeo
   const before = await loadOrder(ctx, id);
   if (before.status === "DONE" || before.status === "CANCELLED") throw conflict("Закрытый заказ изменить нельзя");
   const d = await orderData(ctx, input, id);
+  if (before.payments.length && (before.outletId !== d.scalar.outletId || before.legalEntityId !== d.scalar.legalEntityId)) throw conflict("Нельзя изменить точку или юрлицо заказа с платежами на кассе");
   const o = await db.$transaction(async (tx) => {
     await tx.orderLine.deleteMany({ where: { orderId: id } });
     // Состав изменён: сборка по факту сбрасывается, оплата пересчитывается по платежам на кассе.
@@ -164,6 +172,7 @@ export async function updateOrder(ctx: AuthCtx, id: string, input: z.infer<typeo
     await recomputeOrderPay(tx, id);
     const upd = await tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
     if (input.isDelivery && !upd.delivery) await tx.delivery.create({ data: { orderId: id, scheduledAt: d.scalar.dueAt } });
+    if (input.isDelivery && upd.delivery && before.dueAt?.getTime() !== d.scalar.dueAt?.getTime()) await tx.delivery.update({ where: { orderId: id }, data: { scheduledAt: d.scalar.dueAt } });
     if (!input.isDelivery && upd.delivery) await tx.delivery.delete({ where: { orderId: id } });
     return tx.order.findUniqueOrThrow({ where: { id }, include: orderInclude });
   });
@@ -189,13 +198,18 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string) {
   const pay = payOf(o);
   if (status === "CANCELLED" && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — отмените его на кассе («Заказы» → заказ → «Отменить с возвратом»), чтобы вернуть деньги чеком");
   if ((status === "DONE") && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — выдайте его окончательным расчётом на кассе («Заказы» → заказ → «Выдать и рассчитать»)");
-  const u = await db.order.updateMany({ where: { id, status: o.status }, data: { status: status as never } });
-  if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
-  await recomputeOrderPay(db, id);
-  if (o.delivery) {
-    if (status === "CANCELLED") await db.delivery.update({ where: { orderId: id }, data: { status: "CANCELLED" } });
-    if (status === "DONE" && o.delivery.status !== "DELIVERED") await db.delivery.update({ where: { orderId: id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
-  }
+  await db.$transaction(async tx => {
+    const u = await tx.order.updateMany({ where: { id, status: o.status }, data: { status: status as never } });
+    if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
+    await recomputeOrderPay(tx, id);
+    if (o.delivery) {
+      if (status === "CANCELLED") await tx.delivery.update({ where: { orderId: id }, data: { status: "CANCELLED", deliveredAt: null } });
+      if (status === "DONE" && o.delivery.status !== "DELIVERED") await tx.delivery.update({ where: { orderId: id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
+      if (status === "NEW" && o.status === "CANCELLED" && o.delivery.status === "CANCELLED") {
+        await tx.delivery.update({ where: { orderId: id }, data: { status: o.delivery.courierId ? "ASSIGNED" : "PLANNED", deliveredAt: null } });
+      }
+    }
+  });
   await audit(ctx, "order.status", "order", id, { summary: `Заказ №${o.number}: ${o.status} → ${status}` });
   return getOrder(ctx, id);
 }
@@ -237,9 +251,10 @@ export async function siteOrderStatus(externalId: string) {
 // ── Доставка ──
 export async function listDeliveries(ctx: AuthCtx) {
   assertAnyPerm(ctx, "delivery.view", "delivery.own");
+  const point = await assignedOutlet(ctx);
   const own = !can(ctx, "delivery.view");
   const rows = await db.delivery.findMany({
-    where: { order: { legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id } : {}) },
+    where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id } : {}) },
     include: {
       courier: { select: { id: true, name: true } },
       order: { select: { id: true, number: true, address: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, status: true, zone: { select: { name: true } }, customer: { select: { name: true, phone: true } } } },
@@ -254,7 +269,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   assertAnyPerm(ctx, "delivery.edit", "delivery.own");
   const d = await db.delivery.findUnique({ where: { id }, include: { order: true } });
   if (!d) throw notFound("Доставка не найдена");
-  assertEntity(ctx, d.order.legalEntityId);
+  await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
     // Курьер меняет только статус своих доставок.
@@ -273,11 +288,16 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   }
   data.comment = input.comment;
   if (input.status === "DELIVERED") data.deliveredAt = new Date();
-  const upd = await db.delivery.update({ where: { id }, data });
-  // Статус заказа следует за доставкой.
-  if (input.status === "IN_TRANSIT" && ["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status)) await db.order.update({ where: { id: d.orderId }, data: { status: "DELIVERING" } });
-  // Заказ с предоплатой закрывается только окончательным расчётом на кассе.
-  if (input.status === "DELIVERED" && d.order.status !== "CANCELLED" && !(Number(d.order.prepaidKop) > 0 && !d.order.settledAt)) await db.order.update({ where: { id: d.orderId }, data: { status: "DONE" } });
+  const upd = await db.$transaction(async tx => {
+    const next = input.status === "IN_TRANSIT" && ["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status) ? "DELIVERING"
+      : input.status === "DELIVERED" && d.order.status !== "CANCELLED" && !(Number(d.order.prepaidKop) > 0 && !d.order.settledAt) ? "DONE"
+      : null;
+    if (next) {
+      const updated = await tx.order.updateMany({ where: { id: d.orderId, status: d.order.status }, data: { status: next } });
+      if (!updated.count) throw conflict("Заказ изменился — обновите страницу");
+    }
+    return tx.delivery.update({ where: { id }, data });
+  });
   await audit(ctx, "delivery.updated", "delivery", id, { summary: `Заказ №${d.order.number}: ${d.status} → ${upd.status}`, before: d, after: upd });
   return serialize(upd);
 }

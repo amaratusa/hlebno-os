@@ -46,3 +46,8 @@ next-env.d.ts
 # локальное файловое хранилище и бэкапы
 /storage
 /backups
+
+# desktop app
+/apps/desktop/node_modules/
+/apps/desktop/dist/
+/apps/desktop/release/

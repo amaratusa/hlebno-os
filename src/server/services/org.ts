@@ -1,3 +1,4 @@
+import { assignedOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
@@ -30,7 +31,8 @@ export async function updateLegalEntity(ctx: AuthCtx, id: string, input: z.infer
 
 export async function listOutlets(ctx: AuthCtx) {
   assertPerm(ctx, "dashboard.view");
-  return serialize(await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { createdAt: "asc" } }));
+  const point = await assignedOutlet(ctx);
+  return serialize(await db.outlet.findMany({ where: { id: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { createdAt: "asc" } }));
 }
 
 export async function createOutlet(ctx: AuthCtx, input: z.infer<typeof outletSchema>) {

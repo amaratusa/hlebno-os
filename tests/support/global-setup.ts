@@ -18,5 +18,5 @@ export default function setup() {
     SEED_ADMIN_ROLE: "OWNER",
   };
   execSync("npx prisma migrate deploy", { env, stdio: "pipe" });
-  execSync("npx tsx prisma/seed.ts", { env, stdio: "pipe" });
+  execSync("node --import tsx prisma/seed.ts", { env, stdio: "pipe" });
 }

@@ -1,3 +1,4 @@
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
@@ -17,7 +18,8 @@ import type { Prisma } from "@/generated/prisma/client";
 
 export async function listAccounts(ctx: AuthCtx) {
   assertAnyPerm(ctx, "finance.view", "finance.request");
-  const accounts = await db.account.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { createdAt: "asc" } });
+  const point = await assignedOutlet(ctx);
+  const accounts = await db.account.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, ...(point ? { OR: [{ outletId: point.id }, { outletId: null }] } : {}) }, orderBy: { createdAt: "asc" } });
   if (!can(ctx, "finance.view")) {
     // Заявителю видны только названия счетов, без остатков.
     return accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, legalEntityId: a.legalEntityId, isArchived: a.isArchived, balanceKop: null as number | null, openingBalanceKop: null as number | null, openingDate: null as string | null, outletId: a.outletId, bankName: a.bankName, currency: a.currency }));
@@ -105,10 +107,12 @@ export interface TxFilter {
   supplierId?: string;
 }
 
-function txWhere(ctx: AuthCtx, f: TxFilter): Prisma.TransactionWhereInput {
+async function txWhere(ctx: AuthCtx, f: TxFilter): Promise<Prisma.TransactionWhereInput> {
+  const point = await assignedOutlet(ctx);
   const where: Prisma.TransactionWhereInput = { legalEntityId: { in: ctx.legalEntityIds } };
   if (f.from || f.to) where.date = { ...(f.from ? { gte: parseDateOnly(f.from) } : {}), ...(f.to ? { lte: parseDateOnly(f.to) } : {}) };
-  if (f.outletId) where.outletId = f.outletId;
+  if (point && f.outletId && f.outletId !== point.id) throw forbidden("Доступна только назначенная точка");
+  if (point || f.outletId) where.outletId = point?.id ?? f.outletId;
   if (f.accountId) where.OR = [{ accountId: f.accountId }, { toAccountId: f.accountId }];
   if (f.status) where.status = f.status as never;
   if (f.kind) where.kind = f.kind as never;
@@ -118,7 +122,7 @@ function txWhere(ctx: AuthCtx, f: TxFilter): Prisma.TransactionWhereInput {
 
 export async function listTransactions(ctx: AuthCtx, f: TxFilter) {
   assertAnyPerm(ctx, "finance.view", "finance.request");
-  const where = txWhere(ctx, f);
+  const where = await txWhere(ctx, f);
   // Заявитель без права просмотра видит только собственные заявки.
   if (!can(ctx, "finance.view")) where.createdById = ctx.user.id;
   const rows = await db.transaction.findMany({ where, include: txInclude, orderBy: [{ date: "desc" }, { createdAt: "desc" }], take: 5000 });
@@ -126,7 +130,7 @@ export async function listTransactions(ctx: AuthCtx, f: TxFilter) {
 }
 
 export async function loadTxInputs(ctx: AuthCtx, f: TxFilter): Promise<TxInput[]> {
-  const rows = await db.transaction.findMany({ where: txWhere(ctx, f), include: { category: { select: { group: true, name: true } } } });
+  const rows = await db.transaction.findMany({ where: await txWhere(ctx, f), include: { category: { select: { group: true, name: true } } } });
   return rows.map((t) => ({
     id: t.id,
     kind: t.kind,
@@ -149,10 +153,15 @@ async function validateTxRefs(ctx: AuthCtx, input: z.infer<typeof transactionSch
   const account = await db.account.findUnique({ where: { id: input.accountId } });
   if (!account) throw badRequest("Счёт не найден");
   assertEntity(ctx, account.legalEntityId);
+  const point = await assignedOutlet(ctx);
+  if (point) {
+    await assertOutlet(ctx, input.outletId, account.legalEntityId);
+    if (account.outletId && account.outletId !== point.id) throw forbidden("Доступны только счета своей точки или общий счёт компании");
+  }
   if (account.isArchived) throw badRequest("Счёт в архиве");
   if (input.toAccountId) {
     const to = await db.account.findUnique({ where: { id: input.toAccountId } });
-    if (!to || to.legalEntityId !== account.legalEntityId) throw badRequest("Счёт получателя должен быть в том же юрлице");
+    if (!to || to.legalEntityId !== account.legalEntityId || (point && to.outletId && to.outletId !== point.id)) throw badRequest("Счёт получателя должен быть в том же юрлице");
   }
   if (input.categoryId) {
     const cat = await db.financeCategory.findUnique({ where: { id: input.categoryId } });
@@ -180,6 +189,8 @@ export async function createTransaction(ctx: AuthCtx, input: z.infer<typeof tran
   } else if (input.kind === "EXPENSE" && !can(ctx, "finance.approve") && status !== "CANCELLED") {
     status = "PENDING_APPROVAL";
   }
+  const point = await assignedOutlet(ctx);
+  if (point && !input.outletId) input = { ...input, outletId: point.id };
   const legalEntityId = await validateTxRefs(ctx, input);
   const t = await db.transaction.create({
     data: {
@@ -204,16 +215,24 @@ export async function updateTransaction(ctx: AuthCtx, id: string, patch: Record<
   assertPerm(ctx, "finance.edit");
   const before = await db.transaction.findUnique({ where: { id } });
   if (!before) throw notFound("Операция не найдена");
-  assertEntity(ctx, before.legalEntityId);
-  const input = transactionSchema.parse({ ...asInput(before, TX_KEYS), ...patch });
+  await assertOutlet(ctx, before.outletId, before.legalEntityId);
+  const previous = transactionSchema.parse(asInput(before, TX_KEYS));
+  const input = transactionSchema.parse({ ...previous, ...patch });
+  const material = TX_KEYS.some((key) => key !== "status" && (previous[key] ?? null) !== (input[key] ?? null));
+  if (before.status === "COMPLETED" && (material || input.status !== before.status)) throw forbidden("Проведённую операцию изменяйте через отдельную корректировку");
+  if (before.kind !== input.kind) throw badRequest("Вид операции нельзя менять после записи");
+  if (before.status === "CANCELLED" && input.status !== "CANCELLED") throw forbidden("Отменённую операцию нельзя восстановить напрямую");
   if (before.status === "PENDING_APPROVAL" && input.status !== "PENDING_APPROVAL" && input.status !== "CANCELLED") {
-    assertPerm(ctx, "finance.approve");
+    throw forbidden("Согласуйте расход отдельным действием");
   }
-  if (input.kind === "EXPENSE" && before.status !== input.status && input.status !== "CANCELLED" && !can(ctx, "finance.approve") && before.approvedAt === null) {
-    throw forbidden("Расход должен быть согласован");
-  }
+  const reapprove = input.kind === "EXPENSE" && material && input.status !== "CANCELLED";
+  if (!reapprove && input.kind === "EXPENSE" && input.status === "COMPLETED" && !before.approvedAt) throw forbidden("Расход должен быть согласован");
   await validateTxRefs(ctx, input);
-  const after = await db.transaction.update({ where: { id }, data: toDb(input), include: txInclude });
+  const after = await db.transaction.update({
+    where: { id, updatedAt: before.updatedAt },
+    data: reapprove ? { ...toDb({ ...input, status: "PENDING_APPROVAL" }), approvedAt: null, approvedById: null } : toDb(input),
+    include: txInclude,
+  });
   await audit(ctx, "transaction.updated", "transaction", id, { summary: after.description, ...diff(before, after) });
   return serialize(after);
 }
@@ -222,10 +241,10 @@ export async function approveTransaction(ctx: AuthCtx, id: string, decision: "ap
   assertPerm(ctx, "finance.approve");
   const before = await db.transaction.findUnique({ where: { id } });
   if (!before) throw notFound("Операция не найдена");
-  assertEntity(ctx, before.legalEntityId);
+  await assertOutlet(ctx, before.outletId, before.legalEntityId);
   if (before.status !== "PENDING_APPROVAL") throw badRequest("Операция не ожидает согласования");
   const after = await db.transaction.update({
-    where: { id },
+    where: { id, updatedAt: before.updatedAt, status: "PENDING_APPROVAL" },
     data: decision === "approve" ? { status: "PLANNED", approvedById: ctx.user.id, approvedAt: new Date() } : { status: "CANCELLED" },
   });
   await audit(ctx, decision === "approve" ? "transaction.approved" : "transaction.rejected", "transaction", id, { summary: before.description, ...diff(before, after) });
@@ -236,9 +255,10 @@ export async function deleteTransaction(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "finance.edit");
   const before = await db.transaction.findUnique({ where: { id }, include: { budgetPayment: true } });
   if (!before) throw notFound("Операция не найдена");
-  assertEntity(ctx, before.legalEntityId);
+  await assertOutlet(ctx, before.outletId, before.legalEntityId);
   if (before.budgetPayment) throw badRequest("Операция связана с оплатой по смете открытия — отмените её (статус «Отменено») вместо удаления");
-  await db.transaction.delete({ where: { id } });
+  if (before.status === "COMPLETED" || before.approvedAt) throw forbidden("Проведённую или согласованную операцию нельзя удалить");
+  await db.transaction.delete({ where: { id, updatedAt: before.updatedAt } });
   await audit(ctx, "transaction.deleted", "transaction", id, { summary: before.description, before });
   return { ok: true };
 }

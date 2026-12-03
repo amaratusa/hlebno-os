@@ -98,7 +98,7 @@ export function PosApp() {
   const outletId = boot?.outletId ?? null;
   const settings = boot?.settings;
   const emulated = settings?.mode === "emulator";
-  const q = useMemo(() => (typeof window !== "undefined" && outletId ? new OfflineQueue(window.localStorage, outletId) : null), [outletId]);
+  const q = useMemo(() => (typeof window !== "undefined" && outletId ? new OfflineQueue(window.hlebnoKassa?.queueStorage ?? window.localStorage, outletId) : null), [outletId]);
   const scale = useMemo(() => (emulated ? new EmulatorScale() : new SerialScaleStub()), [emulated]);
   const outletName = boot?.outlets.find((o) => o.id === outletId)?.name ?? "";
 

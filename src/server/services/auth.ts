@@ -86,18 +86,27 @@ export async function me(ctx: AuthCtx) {
   };
 }
 
-export async function setup2fa(ctx: AuthCtx) {
+export async function setup2fa(ctx: AuthCtx, password: string) {
+  if (ctx.viaPin) throw forbidden("Войдите по паролю для настройки 2FA");
+  const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
+  if (user.totpEnabled) throw badRequest("Двухфакторная защита уже включена");
+  if (!(await verifyPassword(password, user.passwordHash))) throw unauthorized("Неверный пароль");
   const secret = generateTotpSecret();
-  await db.user.update({ where: { id: ctx.user.id }, data: { totpSecret: encrypt(secret), totpEnabled: false } });
+  await db.user.update({ where: { id: user.id, totpEnabled: false, updatedAt: user.updatedAt }, data: { totpSecret: encrypt(secret) } });
   await audit(ctx, "auth.2fa_setup", "user", ctx.user.id);
   return { secret, otpauthUri: otpauthUri(secret, ctx.user.email) };
 }
 
 export async function enable2fa(ctx: AuthCtx, code: string) {
+  if (ctx.viaPin) throw forbidden("Войдите по паролю для настройки 2FA");
   const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
-  if (!user.totpSecret) throw badRequest("Сначала начните настройку 2FA");
+  if (user.totpEnabled || !user.totpSecret) throw badRequest("Нет незавершённой настройки 2FA");
   if (!verifyTotp(decrypt(user.totpSecret), code)) throw badRequest("Неверный код");
-  await db.user.update({ where: { id: user.id }, data: { totpEnabled: true } });
+  await db.$transaction([
+    db.user.update({ where: { id: user.id, totpEnabled: false, updatedAt: user.updatedAt }, data: { totpEnabled: true } }),
+    db.backupCode.deleteMany({ where: { userId: user.id } }),
+    db.session.updateMany({ where: { userId: user.id, id: { not: ctx.sessionId }, revokedAt: null }, data: { revokedAt: new Date() } }),
+  ]);
   await audit(ctx, "auth.2fa_enabled", "user", user.id);
   return { ok: true };
 }
@@ -106,8 +115,11 @@ export async function disable2fa(ctx: AuthCtx, password: string, code: string) {
   const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
   if (!(await verifyPassword(password, user.passwordHash))) throw badRequest("Неверный пароль");
   if (!user.totpSecret || !verifyTotp(decrypt(user.totpSecret), code)) throw badRequest("Неверный код");
-  await db.user.update({ where: { id: user.id }, data: { totpEnabled: false, totpSecret: null } });
-  await db.backupCode.deleteMany({ where: { userId: user.id } });
+  await db.$transaction([
+    db.user.update({ where: { id: user.id, totpEnabled: true, updatedAt: user.updatedAt }, data: { totpEnabled: false, totpSecret: null } }),
+    db.backupCode.deleteMany({ where: { userId: user.id } }),
+    db.session.updateMany({ where: { userId: user.id, id: { not: ctx.sessionId }, revokedAt: null }, data: { revokedAt: new Date() } }),
+  ]);
   await audit(ctx, "auth.2fa_disabled", "user", user.id);
   return { ok: true };
 }

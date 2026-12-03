@@ -1,5 +1,6 @@
+import { assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
-import { assertEntity, can, type AuthCtx } from "../auth/context";
+import { can, type AuthCtx } from "../auth/context";
 import { notFound } from "../errors";
 import { computeBalances } from "./ops/stock";
 import { atolSettings, resolveActor } from "./pos";
@@ -83,7 +84,8 @@ export async function posInsights(ctx: AuthCtx, outletId: string, now = new Date
   const cashier = actor.cashier;
   const outlet = await db.outlet.findUnique({ where: { id: outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(cashier, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
+  await assertOutlet(cashier, outlet.id, outlet.legalEntityId);
   // Итоги точки — только если кассир за кассой имеет право их видеть (не продавец).
   const showOutlet = can(cashier, "pos.outletStats");
   const s = await atolSettings();

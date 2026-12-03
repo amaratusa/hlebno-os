@@ -75,6 +75,7 @@ model Outlet {
   posDisplaySettings  PosDisplaySettings?
   posRatings          PosRating[]
   posTerminals        PosTerminal[]
+  posPairings         PosTerminalPairing[]
   writeOffActs        WriteOffAct[]
   posFinanceSettings  PosFinanceSettings?
   paymentConfig       OutletPaymentConfig?
@@ -149,6 +150,7 @@ model User {
   posDisplays      PosDisplay[]         @relation("PosDisplayCreatedBy")
   posRatings       PosRating[]          @relation("PosRatingCashier")
   posTerminals     PosTerminal[]        @relation("PosTerminalCreatedBy")
+  posPairings      PosTerminalPairing[] @relation("PosTerminalPairingCreatedBy")
   writeOffsCreated    WriteOffAct[]        @relation("WriteOffCreatedBy")
   writeOffsPosted     WriteOffAct[]        @relation("WriteOffPostedBy")
   writeOffsCancelled  WriteOffAct[]        @relation("WriteOffCancelledBy")
@@ -2046,11 +2048,35 @@ model PosTerminal {
   createdAt     DateTime  @default(now())
   lastSeenAt    DateTime  @default(now())
   revokedAt     DateTime?
+  /// BROWSER — браузер, отмеченный кассой; DESKTOP — программа «Хлебно Касса», привязанная по одноразовому коду.
+  kind          String    @default("BROWSER")
+  pairing       PosTerminalPairing?
 
   sessions Session[]
 
   @@index([outletId])
   @@index([legalEntityId])
+}
+
+/// Одноразовый код привязки программы «Хлебно Касса»: в БД только хэш, код живёт ~10 минут.
+model PosTerminalPairing {
+  id            String       @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  outlet        Outlet       @relation(fields: [outletId], references: [id])
+  name          String
+  codeHash      String       @unique
+  createdById   String?
+  createdBy     User?        @relation("PosTerminalPairingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
+  expiresAt     DateTime
+  usedAt        DateTime?
+  cancelledAt   DateTime?
+  terminalId    String?      @unique
+  terminal      PosTerminal? @relation(fields: [terminalId], references: [id], onDelete: SetNull)
+
+  @@index([outletId])
+  @@index([expiresAt])
 }
 
 // ───────────────────────── Мой заработок и персональный коуч ─────────────────────────

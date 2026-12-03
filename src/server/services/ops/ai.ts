@@ -104,8 +104,8 @@ const INTENTS: Intent[] = [
       const r = await purchaseRecommendations(ctx, 7);
       return {
         intent: "purchase_needs", title: "Потребность в закупках на 7 дней", period: `${fmtDate(todayMsk())} — ${fmtDate(addDays(todayMsk(), 7))}`, forecast: true,
-        source: "План производства, остатки складов, минимальные остатки, открытые заявки", method: "Потребность = расход по плану + минимальный остаток − остаток − уже заказано",
-        facts: r.slice(0, 12).map((x) => ({ label: x.name, value: `${(x.recommendMilli / 1000).toLocaleString("ru-RU")} ${x.unit}${x.supplier ? ` · ${x.supplier.name}` : ""}` })), empty: r.length === 0,
+        source: "План производства, остатки складов, минимальные остатки, отправленные заявки по складам", method: "Потребность = расход по плану + минимальный остаток − остаток − уже заказано",
+        facts: r.slice(0, 12).map((x) => ({ label: `${x.name} · ${x.warehouse.name}`, value: x.recommendMilli > 0 ? `${(x.recommendMilli / 1000).toLocaleString("ru-RU")} ${x.unit}${x.supplier ? ` · ${x.supplier.name}` : ""}` : "Дефицит покрывает ожидаемая поставка" })), empty: r.length === 0,
       };
     },
   },

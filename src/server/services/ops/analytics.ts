@@ -1,3 +1,4 @@
+import { assignedOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { assertPerm, can, type AuthCtx } from "../../auth/context";
 import { salesLite } from "./insights";
@@ -14,10 +15,11 @@ export function movingAverageForecast(values: number[], window = 3): number | nu
 
 export async function networkAnalytics(ctx: AuthCtx) {
   assertPerm(ctx, "analytics.view");
+  const point = await assignedOutlet(ctx);
   const today = todayMsk();
   const from = startOfMonth(addMonths(today, -11));
   const out: Record<string, unknown> = { period: { from, to: today } };
-  const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, select: { id: true, name: true, status: true } });
+  const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, id: point?.id }, select: { id: true, name: true, status: true } });
   if (can(ctx, "sales.view")) {
     const sales = await salesLite(ctx, from, today);
     const monthly = new Map<string, number>();
@@ -38,7 +40,7 @@ export async function networkAnalytics(ctx: AuthCtx) {
     out.sales = { months, forecastNextKop: movingAverageForecast(full), byOutlet, hasData: sales.length > 0, categories: summarize(sales).byCategory.slice(0, 10) };
   }
   if (can(ctx, "purchasing.view")) {
-    const pos = await db.purchaseOrder.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, status: "RECEIVED", date: { gte: parseDateOnly(from) } }, include: { supplier: true, lines: true } });
+    const pos = await db.purchaseOrder.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, warehouse: point ? { outletId: point.id } : undefined, status: "RECEIVED", date: { gte: parseDateOnly(from) } }, include: { supplier: true, lines: true } });
     const by = new Map<string, { name: string; kop: number; orders: number }>();
     for (const p of pos) {
       const cur = by.get(p.supplierId) ?? { name: p.supplier.name, kop: 0, orders: 0 };
@@ -49,7 +51,7 @@ export async function networkAnalytics(ctx: AuthCtx) {
     out.purchases = [...by.values()].sort((a, b) => b.kop - a.kop);
   }
   if (can(ctx, "production.view")) {
-    const done = await db.productionTask.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, status: "DONE", date: { gte: parseDateOnly(from) } }, include: { recipe: { select: { name: true } } } });
+    const done = await db.productionTask.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, warehouse: point ? { outletId: point.id } : undefined, status: "DONE", date: { gte: parseDateOnly(from) } }, include: { recipe: { select: { name: true } } } });
     const by = new Map<string, { name: string; planned: number; actual: number; defect: number }>();
     for (const t of done) {
       const cur = by.get(t.recipe.name) ?? { name: t.recipe.name, planned: 0, actual: 0, defect: 0 };

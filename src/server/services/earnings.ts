@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, can, type AuthCtx } from "../auth/context";
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { resolvePermissions } from "../auth/permissions";
 import type { RoleCode } from "@/lib/labels";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
@@ -85,9 +86,9 @@ async function ensureProfiles(legalEntityId: string, userIds: string[]) {
 }
 type ProfileRow = Awaited<ReturnType<typeof ensureProfiles>>[number];
 
-async function teamUsers(legalEntityId: string) {
+async function teamUsers(legalEntityId: string, outletId?: string) {
   return db.user.findMany({
-    where: { isActive: true, role: { notIn: NO_EARNINGS_ROLES as never[] }, OR: [{ memberships: { some: { legalEntityId } } }, { memberships: { none: {} } }] },
+    where: { isActive: true, ...(outletId ? { employee: { outletId, legalEntityId, status: "ACTIVE" } } : {}), role: { notIn: NO_EARNINGS_ROLES as never[] }, OR: [{ memberships: { some: { legalEntityId } } }, { memberships: { none: {} } }] },
     select: { id: true, name: true, role: true, email: true }, orderBy: { name: "asc" },
   });
 }
@@ -168,9 +169,9 @@ async function backfillQuality(legalEntityId: string) {
 }
 
 /** Продажи кассира за день по чекам (для живого прогресса). */
-async function liveDay(userIds: string[], date: string) {
+async function liveDay(userIds: string[], date: string, outletId?: string) {
   const { from, to } = dayRange(date);
-  const rs = await db.posReceipt.findMany({ where: { cashierId: { in: userIds }, soldAt: { gte: from, lt: to }, status: { in: COUNTED_AND_CANCELLED }, payKind: { in: ["SALE", "SETTLEMENT"] } }, include: { lines: true } });
+  const rs = await db.posReceipt.findMany({ where: { outletId, cashierId: { in: userIds }, soldAt: { gte: from, lt: to }, status: { in: COUNTED_AND_CANCELLED }, payKind: { in: ["SALE", "SETTLEMENT"] } }, include: { lines: true } });
   if (!rs.length) return new Map<string, ReturnType<typeof aggregateReceipts>>();
   const cats = await productCategories();
   const out = new Map<string, ReturnType<typeof aggregateReceipts>>();
@@ -859,15 +860,15 @@ interface EntityData {
   goals30: GoalRow[];
 }
 
-async function loadEntity(legalEntityId: string, userIds: string[], month: string): Promise<EntityData> {
+async function loadEntity(legalEntityId: string, userIds: string[], month: string, outletId?: string): Promise<EntityData> {
   const today = todayMsk();
   const [s, profs, statRows, entries, emps, goals30] = [
     await earningSettings(legalEntityId),
     await ensureProfiles(legalEntityId, userIds),
-    await db.cashierShiftStat.findMany({ where: { legalEntityId, date: { gte: parseDateOnly(addDays(today, -400)) } }, orderBy: { date: "asc" } }),
-    await db.earningEntry.findMany({ where: { legalEntityId, month }, orderBy: [{ date: "desc" }, { createdAt: "desc" }] }),
-    await db.employee.findMany({ where: { userId: { in: userIds } }, select: { userId: true, shifts: { where: { date: { gte: parseDateOnly(`${month}-01`), lte: parseDateOnly(endOfMonth(`${month}-01`)) } }, select: { date: true, status: true } } } }),
-    await db.coachGoal.findMany({ where: { legalEntityId, date: { gte: parseDateOnly(addDays(today, -30)) } } }),
+    await db.cashierShiftStat.findMany({ where: { legalEntityId, outletId, date: { gte: parseDateOnly(addDays(today, -400)) } }, orderBy: { date: "asc" } }),
+    await db.earningEntry.findMany({ where: { legalEntityId, outletId, month }, orderBy: [{ date: "desc" }, { createdAt: "desc" }] }),
+    await db.employee.findMany({ where: { userId: { in: userIds } }, select: { userId: true, shifts: { where: { outletId, date: { gte: parseDateOnly(`${month}-01`), lte: parseDateOnly(endOfMonth(`${month}-01`)) } }, select: { date: true, status: true } } } }),
+    await db.coachGoal.findMany({ where: { legalEntityId, outletId, date: { gte: parseDateOnly(addDays(today, -30)) } } }),
   ];
   return {
     s, profiles: new Map(profs.map((p) => [p.userId, p])), stats: statRows.map(toStat), entries,
@@ -1061,11 +1062,18 @@ export async function myToday(ctx: AuthCtx) {
 
 // ───────────── Руководитель ─────────────
 
-async function managerEntity(ctx: AuthCtx) {
+async function managerScope(ctx: AuthCtx) {
   assertPerm(ctx, "earnings.manage");
-  const id = ctx.legalEntityIds[0];
-  if (!id) throw forbidden("Нет доступа к юрлицу");
-  return id;
+  const point = await assignedOutlet(ctx);
+  const legalEntityId = point?.legalEntityId ?? ctx.legalEntityIds[0];
+  if (!legalEntityId) throw forbidden("Нет доступа к юрлицу");
+  return { legalEntityId, outletId: point?.id };
+}
+
+async function managerEntity(ctx: AuthCtx) {
+  const scope = await managerScope(ctx);
+  if (scope.outletId) throw forbidden("Это действие доступно только руководству по всей компании");
+  return scope.legalEntityId;
 }
 
 // ───────────── Отчёты руководителя ─────────────
@@ -1080,9 +1088,9 @@ type ExpiryOutletView = {
  * «Спасено от списания»: проданные до срока штуки по целям коуча (не больше цели), их себестоимость, выплаченные бонусы и итог;
  * что истекает сейчас, кому выдано и что предлагаем уценить. Сегодняшние цели считаются по живым чекам.
  */
-async function expiryReport(legalEntityId: string, month: string, outlets: { id: string; name: string }[], s: SettingsRow, today: string, names: Map<string, string>, live: Map<string, { data: ShiftData }>) {
+async function expiryReport(legalEntityId: string, month: string, outlets: { id: string; name: string }[], s: SettingsRow, today: string, names: Map<string, string>, live: Map<string, { data: ShiftData }>, outletId?: string) {
   const from = parseDateOnly(`${month}-01`), to = parseDateOnly(endOfMonth(`${month}-01`));
-  const goals = await db.coachGoal.findMany({ where: { legalEntityId, kind: "EXPIRY_SELL", date: { gte: from, lte: to }, status: { in: ["ACTIVE", "ACHIEVED", "MISSED"] } } });
+  const goals = await db.coachGoal.findMany({ where: { legalEntityId, outletId, kind: "EXPIRY_SELL", date: { gte: from, lte: to }, status: { in: ["ACTIVE", "ACHIEVED", "MISSED"] } } });
   const entries = goals.length ? await db.earningEntry.findMany({ where: { sourceType: "coach-goal", sourceId: { in: goals.map((g) => g.id) }, status: { not: "REJECTED" } }, select: { sourceId: true, amountKop: true } }) : [];
   const paid = new Map<string, number>();
   for (const e of entries) paid.set(e.sourceId!, (paid.get(e.sourceId!) ?? 0) + num(e.amountKop));
@@ -1129,8 +1137,8 @@ async function expiryReport(legalEntityId: string, month: string, outlets: { id:
 }
 
 /** Слабые места команды: у каждого кассира — его активный показатель, значение против коллег (руководителю — с именами). */
-async function teamWeakSpots(legalEntityId: string, d: EntityData, users: { id: string; name: string }[], today: string) {
-  const active = await db.coachWeakSpot.findMany({ where: { legalEntityId, status: "ACTIVE" } });
+async function teamWeakSpots(legalEntityId: string, d: EntityData, users: { id: string; name: string }[], today: string, outletId?: string) {
+  const active = await db.coachWeakSpot.findMany({ where: { legalEntityId, outletId, status: "ACTIVE" } });
   const names = new Map(users.map((u) => [u.id, u.name]));
   const out = new Map<string, Record<string, unknown>>();
   for (const sp of active) {
@@ -1146,31 +1154,31 @@ async function teamWeakSpots(legalEntityId: string, d: EntityData, users: { id: 
       peers: peers.map((p) => ({ name: names.get(p.id) ?? "—", value: formatSpot(m, p.v!.value) })),
     });
   }
-  const mastered = await db.coachWeakSpot.findMany({ where: { legalEntityId, status: "MASTERED", masteredOn: { gte: parseDateOnly(addDays(today, -60)) } }, orderBy: { masteredOn: "desc" }, take: 10 });
+  const mastered = await db.coachWeakSpot.findMany({ where: { legalEntityId, outletId, status: "MASTERED", masteredOn: { gte: parseDateOnly(addDays(today, -60)) } }, orderBy: { masteredOn: "desc" }, take: 10 });
   return { byUser: out, mastered: mastered.map((r) => ({ userName: names.get(r.userId) ?? "—", label: SPOT_META[r.metric as SpotMetric]?.label ?? r.metric, windowLabel: SPOT_WINDOW_ADV[r.window as "morning"] ?? r.window, masteredOn: toDateOnly(r.masteredOn!), from: formatSpot(r.metric as SpotMetric, r.baseline), to: formatSpot(r.metric as SpotMetric, r.threshold) })) };
 }
 
 export async function teamEarnings(ctx: AuthCtx, monthArg?: string | null) {
-  const legalEntityId = await managerEntity(ctx);
-  await syncEarnings(legalEntityId);
+  const { legalEntityId, outletId: ownOutlet } = await managerScope(ctx);
+  if (!ownOutlet) await syncEarnings(legalEntityId);
   const today = todayMsk();
   const month = monthArg && /^\d{4}-\d{2}$/.test(monthArg) && monthArg <= monthOf(today) ? monthArg : monthOf(today);
-  const users = await teamUsers(legalEntityId);
-  const d = await loadEntity(legalEntityId, users.map((u) => u.id), month);
-  const live = month === monthOf(today) ? await liveDay(users.map((u) => u.id), today) : new Map();
-  const outlets = await db.outlet.findMany({ where: { legalEntityId }, select: { id: true, name: true }, orderBy: { createdAt: "asc" } });
+  const users = await teamUsers(legalEntityId, ownOutlet);
+  const d = await loadEntity(legalEntityId, users.map((u) => u.id), month, ownOutlet);
+  const live = month === monthOf(today) ? await liveDay(users.map((u) => u.id), today, ownOutlet) : new Map();
+  const outlets = await db.outlet.findMany({ where: { legalEntityId, id: ownOutlet }, select: { id: true, name: true }, orderBy: { createdAt: "asc" } });
   const perms = await db.user.findMany({ where: { id: { in: users.map((u) => u.id) } }, select: { id: true, role: true, permissions: true } });
   const posUsers = new Set(perms.filter((u) => resolvePermissions(u.role as RoleCode, u.permissions).has("pos.use")).map((u) => u.id));
   const rows = [];
   for (const u of users) {
     const sm = summarize(d, u.id, month, live.get(u.id) ?? null);
     const own = d.stats.filter((x) => x.userId === u.id);
-    const outletId = sm.profile.outletId ?? (own.length ? own[own.length - 1].outletId : outlets[0]?.id ?? null);
+    const outletId = ownOutlet ?? sm.profile.outletId ?? (own.length ? own[own.length - 1].outletId : outlets[0]?.id ?? null);
     const peers = d.stats.filter((x) => x.userId !== u.id && x.outletId === outletId && x.date >= addDays(today, -180));
     const norm = posUsers.has(u.id) && outletId ? computeNorm({ own: own.filter((x) => x.date < today), peers, date: today, outletId, upliftBp: d.s.normUpliftBp, defaultNormKop: Number(d.s.defaultNormKop), overrideKop: sm.profile.normOverrideKop == null ? null : Number(sm.profile.normOverrideKop) }) : null;
     const revenueMonth = own.filter((x) => x.date.startsWith(month)).reduce((a, x) => a + x.revenueKop, 0) + (month === monthOf(today) && !own.some((x) => x.date === today) ? live.get(u.id)?.revenueKop ?? 0 : 0);
     rows.push({
-      userId: u.id, name: u.name, role: u.role, cashier: posUsers.has(u.id), pay: profileDto(sm.profile),
+      userId: u.id, name: u.name, role: u.role, cashier: posUsers.has(u.id), pay: profileDto(ownOutlet ? { ...sm.profile, outletId: ownOutlet } : sm.profile),
       shiftsWorked: sm.shiftsWorked, earnedKop: sm.forecast.earnedKop, baseKop: sm.forecast.baseKop, bonusesKop: sm.bonusesKop, forecastKop: sm.forecast.forecastKop,
       breakdown: sm.breakdown, revenueMonthKop: revenueMonth, historyShifts: own.length,
       norm: norm ? { normKop: norm.normKop, coldStart: norm.coldStart, overridden: norm.overridden, explain: norm.explain, usualKop: norm.usualKop } : null,
@@ -1181,17 +1189,23 @@ export async function teamEarnings(ctx: AuthCtx, monthArg?: string | null) {
   const used = d.entries.filter((e) => (BONUS_KINDS as readonly string[]).includes(e.kind) && e.status !== "REJECTED").reduce((a, e) => a + num(e.amountKop), 0);
   const byKind = Object.fromEntries(BONUS_KINDS.map((k) => [k, d.entries.filter((e) => e.kind === k && e.status !== "REJECTED").reduce((a, e) => a + num(e.amountKop), 0)])) as Record<BonusKind, number>;
   const revenue = d.stats.filter((x) => x.date.startsWith(month)).reduce((a, x) => a + x.revenueKop, 0) + [...live.values()].reduce((a, x) => a + x.revenueKop, 0) * (month === monthOf(today) ? 1 : 0);
-  const goalsWhere = { legalEntityId, date: { gte: parseDateOnly(today) } };
+  const goalsWhere = { legalEntityId, outletId: ownOutlet, date: { gte: parseDateOnly(today) } };
   const goals = await db.coachGoal.findMany({ where: goalsWhere, orderBy: [{ date: "asc" }, { createdAt: "asc" }] });
-  const pendingTasks = await db.workTask.findMany({ where: { rewardStatus: "PENDING" }, include: { assignee: { select: { id: true, name: true } } }, orderBy: { completedAt: "asc" } });
-  const sheet = await db.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });
+  const pendingTasks = await db.workTask.findMany({ where: { rewardStatus: "PENDING", outletId: ownOutlet, ...(ownOutlet ? { assigneeId: { in: users.map((u) => u.id) } } : {}) }, include: { assignee: { select: { id: true, name: true } } }, orderBy: { completedAt: "asc" } });
+  const sheet = ownOutlet || (!can(ctx, "staff.pay") && !can(ctx, "finance.edit")) ? null : await db.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });
   const names = new Map(users.map((u) => [u.id, u.name]));
-  const weak = await teamWeakSpots(legalEntityId, d, users, today);
+  const weak = await teamWeakSpots(legalEntityId, d, users, today, ownOutlet);
   for (const r of rows) r.weak = weak.byUser.get(r.userId) ?? null;
-  const expiry = await expiryReport(legalEntityId, month, outlets, d.s, today, names, live);
+  const expiry = await expiryReport(legalEntityId, month, outlets, d.s, today, names, live, ownOutlet);
+  const pointBudget = ownOutlet ? Number((d.s.outletBudgets as Record<string, number> | null)?.[ownOutlet] ?? 0) : Number(d.s.monthlyBudgetKop);
+  const settings = settingsDto(d.s);
+  if (ownOutlet) {
+    settings.monthlyBudgetKop = pointBudget;
+    settings.outletBudgets = pointBudget > 0 ? { [ownOutlet]: pointBudget } : {};
+  }
   return {
-    month, today, demo: isDemo(), outlets, settings: settingsDto(d.s), metrics: ROLE_METRICS, expiry, weakMastered: weak.mastered,
-    budget: { budgetKop: Number(d.s.monthlyBudgetKop), usedKop: used, leftKop: Math.max(0, Number(d.s.monthlyBudgetKop) - used), byKind, revenueKop: revenue, bonusShareBp: revenue ? Math.round((used / revenue) * 10_000) : null },
+    month, today, demo: isDemo(), outlets, settings, metrics: ROLE_METRICS, expiry, weakMastered: weak.mastered,
+    budget: { budgetKop: pointBudget, usedKop: used, leftKop: Math.max(0, pointBudget - used), byKind, revenueKop: revenue, bonusShareBp: revenue ? Math.round((used / revenue) * 10_000) : null },
     rows,
     goals: uniqueLiveGoals(goals).map((g) => ({ ...goalDto(g, live.get(g.userId) ?? null), userId: g.userId, userName: names.get(g.userId) ?? "—" })),
     pendingTasks: serialize(pendingTasks.map((t) => ({ id: t.id, title: t.title, rewardKop: t.rewardKop, metricKey: t.metricKey, completedAt: t.completedAt, assignee: t.assignee }))),
@@ -1293,9 +1307,14 @@ export async function deleteAdjustment(ctx: AuthCtx, id: string) {
 
 /** Задача выполнена → руководитель подтверждает награду, она попадает в «Мой заработок» (в границах и бюджете). */
 export async function decideTaskReward(ctx: AuthCtx, taskId: string, approve: boolean, comment?: string) {
-  const legalEntityId = await managerEntity(ctx);
+  const { legalEntityId, outletId } = await managerScope(ctx);
   const t = await db.workTask.findUnique({ where: { id: taskId } });
   if (!t || !t.assigneeId) throw notFound("Задача не найдена");
+  if (outletId) {
+    await assertOutlet(ctx, t.outletId, legalEntityId);
+    const employee = await db.employee.findUnique({ where: { userId: t.assigneeId }, select: { legalEntityId: true, outletId: true, status: true } });
+    if (employee?.outletId !== outletId || employee.legalEntityId !== legalEntityId || employee.status !== "ACTIVE") throw forbidden("Задача не относится к команде вашей точки");
+  }
   if (t.rewardStatus !== "PENDING") throw conflict("Награда по задаче уже рассмотрена или не ожидает подтверждения");
   if (t.status !== "DONE") throw conflict("Задача ещё не выполнена");
   if (t.assigneeId === ctx.user.id) throw forbidden("Свою награду подтверждает другой руководитель");
@@ -1307,15 +1326,21 @@ export async function decideTaskReward(ctx: AuthCtx, taskId: string, approve: bo
     const base = t.rewardKop != null ? Number(t.rewardKop) : t.metricKey ? metricReward(s, t.metricKey).rewardKop : 0;
     const budget = await Budget.load(s, [month]);
     const prof = (await ensureProfiles(legalEntityId, [t.assigneeId]))[0];
-    const c = budget.take(month, prof?.outletId ?? t.outletId, Math.min(base, Number(s.maxBonusKop) * 5));
+    const c = budget.take(month, outletId ?? prof?.outletId ?? t.outletId, Math.min(base, Number(s.maxBonusKop) * 5));
     amount = c.amount; capped = c.capped;
-    if (amount > 0) {
-      await db.earningEntry.create({
-        data: { key: `task:${t.id}`, legalEntityId, outletId: t.outletId, userId: t.assigneeId, month, date: parseDateOnly(date), kind: t.metricKey ? "METRIC" : "TASK", amountKop: BigInt(amount), title: `Задача: ${t.title}`, sourceType: t.metricKey ?? "work-task", sourceId: t.id, note: [capped ? "Урезано: исчерпан месячный бюджет бонусов" : null, comment || null].filter(Boolean).join(". ") || null, createdById: ctx.user.id, decidedById: ctx.user.id, decidedAt: new Date() },
+  }
+  await db.$transaction(async (tx) => {
+    const changed = await tx.workTask.updateMany({
+      where: { id: taskId, updatedAt: t.updatedAt, rewardStatus: "PENDING" },
+      data: { rewardStatus: approve ? "CONFIRMED" : "REJECTED", rewardDecidedById: ctx.user.id, rewardDecidedAt: new Date() },
+    });
+    if (!changed.count) throw conflict("Задача уже изменена, обновите страницу");
+    if (approve && amount > 0) {
+      await tx.earningEntry.create({
+        data: { key: `task:${t.id}`, legalEntityId, outletId: t.outletId, userId: t.assigneeId!, month, date: parseDateOnly(date), kind: t.metricKey ? "METRIC" : "TASK", amountKop: BigInt(amount), title: `Задача: ${t.title}`, sourceType: t.metricKey ?? "work-task", sourceId: t.id, note: [capped ? "Урезано: исчерпан месячный бюджет бонусов" : null, comment || null].filter(Boolean).join(". ") || null, createdById: ctx.user.id, decidedById: ctx.user.id, decidedAt: new Date() },
       });
     }
-  }
-  await db.workTask.update({ where: { id: taskId }, data: { rewardStatus: approve ? "CONFIRMED" : "REJECTED", rewardDecidedById: ctx.user.id, rewardDecidedAt: new Date() } });
+  });
   await audit(ctx, approve ? "earnings.task.approve" : "earnings.task.reject", "work-tasks", taskId, { summary: `${t.title}: ${approve ? `+${formatRub(amount)}${capped ? " (урезано лимитом)" : ""}` : "награда отклонена"}` });
   return { ok: true, amountKop: amount, capped };
 }
@@ -1324,6 +1349,7 @@ export async function decideTaskReward(ctx: AuthCtx, taskId: string, approve: bo
 
 export async function payrollSheet(ctx: AuthCtx, month: string) {
   const legalEntityId = await managerEntity(ctx);
+  if (!can(ctx, "staff.pay") && !can(ctx, "finance.edit")) throw forbidden("Недостаточно прав для расчётного листа");
   if (!/^\d{4}-\d{2}$/.test(month) || month > monthOf(todayMsk())) throw badRequest("Неверный месяц");
   const existing = await db.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });
   if (existing?.status === "APPROVED") return serialize({ ...existing, preview: false });
@@ -1356,6 +1382,8 @@ export async function approvePayroll(ctx: AuthCtx, month: string) {
   const cat = await payrollCategory();
   const date = parseDateOnly(endOfMonth(`${month}-01`));
   const result = await db.$transaction(async (tx) => {
+    const current = await tx.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });
+    if (current?.status === "APPROVED") throw conflict("Расчётный лист уже утверждён");
     const t = await tx.transaction.create({
       data: { legalEntityId, accountId: account.id, categoryId: cat.id, kind: "EXPENSE", status: "PLANNED", amountKop: BigInt(totalKop), date, description: `Начисление зарплаты за ${month} (расчётный лист «Мой заработок»)`, source: "PAYROLL", sourceId: `${legalEntityId}:${month}`, approvedById: ctx.user.id, approvedAt: new Date(), createdById: ctx.user.id },
     });
@@ -1365,7 +1393,7 @@ export async function approvePayroll(ctx: AuthCtx, month: string) {
       update: { status: "APPROVED", lines: sheet.lines as never, totalKop: BigInt(totalKop), approvedById: ctx.user.id, approvedAt: new Date(), transactionId: t.id },
     });
     return { sheet: s, transactionId: t.id };
-  });
+  }, { isolationLevel: "Serializable" });
   await audit(ctx, "earnings.payroll.approve", "earnings", result.sheet.id, { summary: `Расчётный лист ${month}: ${formatRub(totalKop)}, начисление в финансах` });
   return serialize({ ...result.sheet, preview: false });
 }

@@ -62,7 +62,7 @@ docker compose exec app npx prisma migrate deploy
 docker compose exec app npx tsx prisma/seed.ts   # или задайте SEED_* и выполните один раз
 ```
 
-Приложение слушает `127.0.0.1:3000`. Для доступа извне нужен обратный прокси с HTTPS (см. [SECURITY.md](SECURITY.md)).
+Приложение слушает `127.0.0.1:3000`. Для внешнего доступа нужен обратный прокси с HTTPS; укажите внешний адрес в `ALLOWED_ORIGINS`. Только для локального запуска по HTTP задайте `COOKIE_SECURE=false` в .env (см. [SECURITY.md](SECURITY.md)).
 
 ## Команды
 

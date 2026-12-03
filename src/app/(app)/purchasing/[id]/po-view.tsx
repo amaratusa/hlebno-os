@@ -117,7 +117,7 @@ export function PurchaseOrderView({ po, attachments, opts, perms }: {
           </div>
         </div>
       )}
-      <ReceiveDialog po={po} open={receiving} onOpenChange={setReceiving} accounts={opts.accounts} canExpense={perms.expense} />
+      <ReceiveDialog key={po.lines.map(l => l.receivedMilli).join(":")} po={po} open={receiving} onOpenChange={setReceiving} accounts={opts.accounts} canExpense={perms.expense} />
     </>
   );
 }
@@ -140,8 +140,8 @@ function ReceiveDialog({ po, open, onOpenChange, accounts, canExpense }: { po: P
     }
     setBusy(true);
     try {
-      await api("POST", `/purchase-orders/${po.id}/receive`, { date, lines, createExpense: expense, accountId: expense ? account : null });
-      toast.success("Приёмка проведена, остатки обновлены");
+      const r = await api<{ status: string }>("POST", `/purchase-orders/${po.id}/receive`, { date, lines, createExpense: expense, accountId: expense ? account : null });
+      toast.success(r.status === "RECEIVED" ? "Заявка принята, остатки обновлены" : "Часть принята. Остаток заявки можно принять позже.");
       onOpenChange(false);
       router.refresh();
     } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); } finally { setBusy(false); }
