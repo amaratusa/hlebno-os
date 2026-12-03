@@ -1,0 +1,44 @@
+name: Хлебно Касса (Windows)
+
+# Вручную (Actions → Run workflow) или по тегу kassa-v*. Сборка .exe на windows-latest; ничего не публикуется:
+# по тегу установщик прикладывается к ЧЕРНОВИКУ релиза, который нужно выпустить вручную.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["kassa-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx electron-builder --win nsis --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hlebno-kassa-windows
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/latest.yml
+            apps/desktop/release/*.blockmap
+      - name: Черновик релиза (только по тегу)
+        if: startsWith(github.ref, 'refs/tags/kassa-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" --draft --title "Хлебно Касса ${GITHUB_REF_NAME#kassa-v}" --notes "Черновик. Проверьте установщик и выпустите вручную." release/*.exe release/latest.yml release/*.blockmap

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Хлебно Касса</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<style>
+body{font-family:system-ui,sans-serif;background:#f7f2ea;color:#2b1d12;display:grid;place-items:center;min-height:100vh;margin:0}
+.card{background:#fff;border-radius:16px;padding:28px;width:min(440px,92vw);box-shadow:0 4px 20px rgba(0,0,0,.12)}
+h1{font-size:20px;margin:0 0 6px}p{color:#6b5846;font-size:14px;line-height:1.4}
+label{display:block;font-size:13px;margin:12px 0 4px;font-weight:600}
+input[type=text],input[type=password],input[type=url]{width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccb;border-radius:10px;font-size:16px}
+button{margin-top:16px;padding:11px 18px;border:0;border-radius:10px;background:#8a4b14;color:#fff;font-size:15px;cursor:pointer}
+button.sec{background:#e8dccb;color:#2b1d12;margin-left:8px}.err{color:#b91c1c;font-size:13px;min-height:18px;margin-top:8px}
+.row{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px}.hidden{display:none}
+</style></head><body><div class="card">
+<h1 id="title">Хлебно Касса</h1><p id="lead"></p>
+<div id="f-url" class="hidden"><label>Адрес сервера ХЛЕБНО OS</label><input id="url" type="url"></div>
+<div id="f-opts" class="hidden"><div class="row"><input id="auto" type="checkbox"><label for="auto" style="margin:0">Запускать при входе в Windows</label></div>
+<div class="row"><input id="disp" type="checkbox"><label for="disp" style="margin:0">Экран покупателя на втором мониторе</label></div></div>
+<div id="f-pin" class="hidden"><label id="pin-l">PIN выхода</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>
+<div class="err" id="err"></div>
+<div><button id="ok">OK</button><button id="cancel" class="sec hidden">Назад в кассу</button></div>
+</div><script src="panel.js"></script></body></html>
