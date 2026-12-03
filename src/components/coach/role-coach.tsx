@@ -67,7 +67,7 @@ export function RoleCardView({ p, title }: { p: CoachPayload; title?: string }) 
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">{c.peer.enabled ? "Коллеги — среднее по той же должности за период, без имён." : `Сравнение с коллегами: ${c.peer.note}`}</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">{c.peer.enabled ? "Коллеги — среднее по той же должности за период, без имён." : `${c.peer.note}.`}</p>
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <div><div className="mb-1 text-xs font-medium text-muted-foreground">Сильные стороны</div>{c.strengths.length ? <ul className="list-disc space-y-0.5 pl-4 text-sm">{c.strengths.map((s) => <li key={s}>{s}</li>)}</ul> : <p className="text-sm text-muted-foreground">Пока не выделяются</p>}</div>
           <div><div className="mb-1 text-xs font-medium text-muted-foreground">Что подтянуть</div>{c.weaknesses.length ? <ul className="list-disc space-y-0.5 pl-4 text-sm">{c.weaknesses.map((s) => <li key={s}>{s}</li>)}</ul> : <p className="text-sm text-muted-foreground">Ниже нормы ничего нет</p>}</div>
