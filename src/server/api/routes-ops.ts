@@ -15,6 +15,8 @@ import * as com from "../services/ops/commerce";
 import * as ppl from "../services/ops/people";
 import * as plan from "../services/ops/plan";
 import * as ai from "../services/ops/ai";
+import * as aiTools from "../services/ops/ai-tools";
+import { assertPerm } from "../auth/context";
 import * as an from "../services/ops/analytics";
 import * as onb from "../services/ops/onboarding";
 import * as ins from "../services/ops/insights";
@@ -183,6 +185,17 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "GET", path: "/dashboard/ops", tag: "Analytics", summary: "Операционные показатели главной", handler: ({ ctx }) => ins.opsDashboard(ctx) }),
   r({ method: "GET", path: "/ai/status", tag: "AI", summary: "Режим AI-ассистента", handler: ({ ctx }) => ai.aiStatus(ctx) }),
   r({ method: "GET", path: "/ai/history", tag: "AI", summary: "История вопросов", handler: ({ ctx }) => ai.aiHistory(ctx) }),
+  r({ method: "GET", path: "/ai/signals", tag: "AI", summary: "Проактивные сигналы: правила по посчитанным системой числам, со ссылками на разделы", handler: ({ ctx }) => { assertPerm(ctx, "ai.use"); return aiTools.analystSignals(ctx); } }),
+  r({ method: "GET", path: "/ai/whatif/options", tag: "AI", summary: "Товары для сценариев «что если»", handler: ({ ctx }) => { assertPerm(ctx, "ai.use"); return aiTools.whatIfOptions(ctx); } }),
+  r({
+    method: "POST", path: "/ai/whatif", tag: "AI", summary: "Сценарий «что если»: выпечка, цена, средний чек",
+    body: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("bake"), product: z.string().min(1).max(200), deltaQty: z.number().int().min(-500).max(500) }),
+      z.object({ kind: z.literal("price"), product: z.string().min(1).max(200), pricePct: z.number().min(-50).max(100), volumePct: z.number().min(-90).max(200).optional() }),
+      z.object({ kind: z.literal("avg_check"), deltaRub: z.number().min(-1000).max(1000) }),
+    ]),
+    handler: ({ ctx, body }) => { assertPerm(ctx, "ai.use"); return aiTools.whatIf(ctx, body); },
+  }),
   r({ method: "GET", path: "/ai/summary", tag: "AI", summary: "Сводка дня: прогноз выручки и рекомендации выпечки", handler: ({ ctx }) => ai.daySummary(ctx) }),
   r({ method: "POST", path: "/ai/summary/refresh", tag: "AI", summary: "Обновить сводку дня (с дневным лимитом)", handler: ({ ctx }) => ai.refreshDaySummary(ctx) }),
   r({ method: "POST", path: "/ai/ask", tag: "AI", summary: "Вопрос ассистенту", limit: "ai", body: O.aiAskSchema, handler: ({ ctx, body }) => ai.askAi(ctx, body.question) }),

@@ -21,6 +21,7 @@ import { formatRub, parseRubles } from "@/lib/money";
 import { ROLE_LABELS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { teamEarnings } from "@/server/services/earnings";
+import { RoleNormsSection, TeamCoachSection } from "@/components/coach/role-coach";
 
 type Data = Awaited<ReturnType<typeof teamEarnings>>;
 type RowT = Data["rows"][number];
@@ -117,6 +118,8 @@ export function MotivationView({ data, canPayroll, me }: { data: Data; canPayrol
         />
       </Section>
 
+      <TeamCoachSection />
+      <RoleNormsSection />
       <ExpirySection data={data} />
       <WeakTeamSection data={data} />
       <RatingsSection className="mt-4" />

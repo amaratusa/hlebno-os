@@ -95,7 +95,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
     "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "warehouse.writeoff.approve", "purchasing.view", "purchasing.edit", "production.view",
-    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", "pos.outletStats", ...EARN, "earnings.manage",
+    "assortment.view", "documents.view", "analytics.view", "ai.use", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", "pos.outletStats", ...EARN, "earnings.manage",
   ],
   TECHNOLOGIST: [
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
