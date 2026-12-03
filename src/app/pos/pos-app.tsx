@@ -927,7 +927,7 @@ function Tile({ p, color, inCart, onClick }: { p: PosProduct; color: string; inC
     >
       {p.imageId ? (
         // eslint-disable-next-line @next/next/no-img-element -- фото из вложений через защищённый API, без оптимизатора
-        <img src={`/api/v1/attachments/${p.imageId}`} alt="" className="h-16 w-full object-cover sm:h-20" loading="lazy" />
+        <img src={`/api/v1/attachments/${p.imageId}`} alt="" className="h-16 w-full object-cover sm:h-20" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} />
       ) : <span className="h-6 w-full shrink-0 border-t-[6px]" style={{ borderColor: color }} aria-hidden />}
       <span className="flex min-h-0 flex-1 flex-col justify-between p-2.5">
         <span className="line-clamp-2 text-sm leading-tight font-medium">{p.name}</span>

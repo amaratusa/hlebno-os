@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { Prisma } from "@/generated/prisma/client";
 import { addDays, todayMsk } from "@/lib/dates";
 import {
@@ -10,7 +8,7 @@ import { db } from "../db";
 import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
 import { audit } from "../audit";
 import { badRequest, forbidden, notFound } from "../errors";
-import { uploadDir } from "./attachments";
+import { readStoredFile } from "./media-storage";
 
 const keyRe = /^[\w-]{8,64}$/;
 const mskStart = (d: string) => new Date(`${d}T00:00:00+03:00`);
@@ -107,9 +105,16 @@ async function buildContent(outletId: string, outletName: string, legalEntityId:
   // Если новинок мало — добираем хитами.
   const more = hitIds.slice(hitCount).filter((id) => !news.includes(id)).slice(0, Math.max(0, max - hits.length - news.length));
 
-  const imgs = await db.attachment.findMany({ where: { entityType: "product", entityId: { in: [...hits, ...news, ...more] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true } });
+  const imgs = await db.attachment.findMany({ where: { entityType: { in: ["product-cover", "product"] }, entityId: { in: [...hits, ...news, ...more] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true, entityType: true } });
   const photo = new Map<string, string>();
-  for (const a of imgs) if (!photo.has(a.entityId)) photo.set(a.entityId, a.id);
+  const fromCover = new Set<string>();
+  for (const a of imgs) {
+    if (a.entityType === "product-cover") {
+      if (!fromCover.has(a.entityId)) { photo.set(a.entityId, a.id); fromCover.add(a.entityId); }
+    } else if (!photo.has(a.entityId)) {
+      photo.set(a.entityId, a.id);
+    }
+  }
 
   const slide = (id: string, tag: "hit" | "new"): ProductSlide => {
     const p = byId.get(id)!;
@@ -138,12 +143,10 @@ export async function displayContent(row: { outletId: string; legalEntityId: str
 /** Фото товара для слайда: только изображение товара, который может продаваться на точке этого экрана. */
 export async function displayPhoto(row: { outletId: string }, attachmentId: string) {
   const a = await db.attachment.findUnique({ where: { id: attachmentId } });
-  if (!a || a.entityType !== "product" || !a.mimeType.startsWith("image/")) throw notFound("Фото не найдено");
+  if (!a || (a.entityType !== "product" && a.entityType !== "product-cover") || !a.mimeType.startsWith("image/")) throw notFound("Фото не найдено");
   const p = await db.product.findUnique({ where: { id: a.entityId }, select: { isActive: true, outletIds: true } });
   if (!p || !p.isActive || (p.outletIds.length && !p.outletIds.includes(row.outletId))) throw notFound("Фото не найдено");
-  const full = path.join(/*turbopackIgnore: true*/ uploadDir(), a.storageKey);
-  if (!full.startsWith(uploadDir() + path.sep)) throw notFound();
-  const data = await readFile(full).catch(() => null);
+  const data = await readStoredFile(a.storageKey);
   if (!data) throw notFound("Фото отсутствует в хранилище");
   return { mimeType: a.mimeType, data };
 }

@@ -179,12 +179,14 @@ export const routes: RouteDef[] = [
     method: "GET", path: "/attachments/:id", tag: "Files", summary: "Скачать файл",
     handler: async ({ ctx, params }) => {
       const { attachment, data } = await att.download(ctx, params.id);
+      const image = attachment.mimeType.startsWith("image/");
+      const disposition = image ? "inline" : "attachment";
       return new Response(new Uint8Array(data), {
         headers: {
           "Content-Type": attachment.mimeType,
-          "Content-Disposition": `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`,
+          "Content-Disposition": `${disposition}; filename="file"; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`,
           "X-Content-Type-Options": "nosniff",
-          "Cache-Control": "private, no-store",
+          "Cache-Control": image ? "private, max-age=300" : "private, no-store",
         },
       });
     },

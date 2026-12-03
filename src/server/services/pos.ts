@@ -238,10 +238,17 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
       include: { category: true },
       orderBy: [{ posSort: "asc" }, { name: "asc" }],
     }),
-    db.attachment.findMany({ where: { entityType: "product", mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true } }),
+    db.attachment.findMany({ where: { entityType: { in: ["product-cover", "product"] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true, entityType: true } }),
   ]);
   const img = new Map<string, string>();
-  for (const a of images) if (!img.has(a.entityId)) img.set(a.entityId, a.id);
+  const fromCover = new Set<string>();
+  for (const a of images) {
+    if (a.entityType === "product-cover") {
+      if (!fromCover.has(a.entityId)) { img.set(a.entityId, a.id); fromCover.add(a.entityId); }
+    } else if (!img.has(a.entityId)) {
+      img.set(a.entityId, a.id);
+    }
+  }
   const mods = await loadProductModifiers(db, products.map((p) => p.id));
   // Подсказка «срок» на плитке: товары точки, которые не успеют разойтись до срока годности (по правилам коуча).
   const expiry = new Map<string, { until: string; daysLeft: number; units: number }>();
