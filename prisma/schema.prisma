@@ -41,6 +41,7 @@ model LegalEntity {
   warehouses     Warehouse[]
   purchaseOrders PurchaseOrder[]
   writeOffActs   WriteOffAct[]
+  edoDocuments   EdoDocument[]
 }
 
 enum OutletStatus {
@@ -79,6 +80,7 @@ model Outlet {
   posFinanceSettings  PosFinanceSettings?
   paymentConfig       OutletPaymentConfig?
   paymentTransactions PaymentTransaction[]
+  edoDocuments        EdoDocument[]
 
   @@index([legalEntityId])
 }
@@ -670,6 +672,7 @@ model Supplier {
   stockItems     StockItem[]
   purchaseOrders PurchaseOrder[]
   documents      Document[]
+  edoDocuments   EdoDocument[]
 }
 
 model SupplierContact {
@@ -841,6 +844,8 @@ model StockItem {
   poLines        PurchaseOrderLine[]
   stocktakeLines StocktakeLine[]
   writeOffLines  WriteOffActLine[]
+  edoLines       EdoDocumentLine[]
+  edoMappings    EdoItemMapping[]
 
   @@index([name])
 }
@@ -1030,6 +1035,7 @@ model PurchaseOrder {
 
   lines     PurchaseOrderLine[]
   movements StockMovement[]
+  edoDocuments EdoDocument[]
 
   @@unique([number])
 }
@@ -2382,4 +2388,130 @@ model PaymentTransaction {
   @@index([receiptId])
   @@index([parentId])
   @@index([status])
+}
+
+// ───────────────────────── ЭДО: входящие УПД ─────────────────────────
+// Оператор ЭДО подключается через адаптер (src/server/edo). Сейчас доступен только «Эмулятор ЭДО»:
+// его «почтовый ящик» (EdoEmulatorDoc) лежит в нашей же базе, наружу ничего не уходит и ничто не подписывается КЭП.
+
+enum EdoOperator {
+  EMULATOR
+  DIADOC
+  SABY
+  /// XML-файл, загруженный вручную (без оператора).
+  FILE
+}
+
+enum EdoStatus {
+  NEW
+  ACCEPTED
+  REJECTED
+  NEEDS_CLARIFICATION
+}
+
+model EdoDocument {
+  id            String      @id @default(cuid())
+  operator      EdoOperator
+  /// Идентификатор документа у оператора (для файла — хэш содержимого). Вместе с оператором уникален.
+  externalId    String
+  legalEntityId String
+  legalEntity   LegalEntity @relation(fields: [legalEntityId], references: [id])
+  /// Точка, которой адресован документ (по заявке или складу приёмки). Пока не определена — null: видят руководители.
+  outletId      String?
+  outlet        Outlet?     @relation(fields: [outletId], references: [id])
+  supplierId    String?
+  supplier      Supplier?   @relation(fields: [supplierId], references: [id])
+  sellerName    String
+  sellerInn     String?
+  sellerKpp     String?
+  buyerName     String?
+  buyerInn      String?
+  /// Номер и дата счёта-фактуры/УПД.
+  number        String
+  docDate       DateTime    @db.Date
+  /// Итоги документа: без НДС, НДС, с НДС (копейки).
+  totalNetKop   BigInt
+  vatKop        BigInt
+  totalKop      BigInt
+  status        EdoStatus   @default(NEW)
+  /// Причина отклонения / запроса уточнения.
+  statusNote    String?
+  /// Исходный XML (как получен, в виде текста).
+  xml           String
+  /// Предупреждения разбора (расхождение итогов, чужой покупатель и т. п.).
+  warnings      Json?
+  purchaseOrderId String?
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  /// Приёмка создана из этого документа.
+  receivedAt    DateTime?
+  receivedById  String?
+  /// Подписание/отклонение: кем и когда. emulated — подпись имитирована (КЭП не использовалась).
+  decidedAt     DateTime?
+  decidedById   String?
+  emulated      Boolean     @default(true)
+  receivedFromOperatorAt DateTime @default(now())
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  lines EdoDocumentLine[]
+
+  @@unique([operator, externalId])
+  @@index([legalEntityId, status])
+  @@index([outletId])
+  @@index([sellerInn])
+}
+
+model EdoDocumentLine {
+  id           String      @id @default(cuid())
+  documentId   String
+  document     EdoDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  lineNo       Int
+  name         String
+  /// Артикул/код товара продавца (КодТов или АртикулТов).
+  code         String?
+  unit         String
+  qtyMilli     Int
+  priceKop     BigInt
+  /// Стоимость без НДС, НДС и с НДС по строке (копейки).
+  netKop       BigInt
+  vatRate      String
+  vatKop       BigInt
+  totalKop     BigInt
+  /// Коды маркировки (КИЗ) без криптохвоста, если переданы поштучно; иначе пусто.
+  markingCodes String[]    @default([])
+  /// Для объёмно-сортового учёта: число единиц по GTIN без перечисления кодов.
+  markingQty   Int?
+  gtin         String?
+  stockItemId  String?
+  stockItem    StockItem?  @relation(fields: [stockItemId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, lineNo])
+  @@index([stockItemId])
+}
+
+/// Запомненное соответствие «строка поставщика → позиция склада»: по ИНН продавца и нормализованному названию (или коду).
+model EdoItemMapping {
+  id          String    @id @default(cuid())
+  sellerInn   String
+  /// Нормализованный ключ строки: «code:...» или «name:...».
+  lineKey     String
+  stockItemId String
+  stockItem   StockItem @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([sellerInn, lineKey])
+  @@index([stockItemId])
+}
+
+/// «Почтовый ящик» эмулятора оператора: документы, которые якобы прислали поставщики. Только для эмулятора.
+model EdoEmulatorDoc {
+  id         String    @id @default(cuid())
+  externalId String    @unique
+  xml        String
+  /// NEW | ACCEPTED | REJECTED | NEEDS_CLARIFICATION
+  status     String    @default("NEW")
+  note       String?
+  receivedAt DateTime  @default(now())
+  decidedAt  DateTime?
 }
