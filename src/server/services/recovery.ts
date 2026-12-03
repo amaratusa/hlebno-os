@@ -1,3 +1,4 @@
+import { assertUserDelegation } from "../auth/delegation";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, type AuthCtx } from "../auth/context";
@@ -55,9 +56,9 @@ export async function resetPassword(token: string, newPassword: string, ip: stri
 
 async function targetUser(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "users.manage");
-  const u = await db.user.findUnique({ where: { id } });
+  const u = await db.user.findUnique({ where: { id }, include: { permissions: true, memberships: true } });
   if (!u) throw notFound("Пользователь не найден");
-  if (u.role === "OWNER" && ctx.user.role !== "OWNER") throw forbidden("Действия с учётной записью собственника доступны только собственнику");
+  assertUserDelegation(ctx, u);
   return u;
 }
 
@@ -65,6 +66,7 @@ async function targetUser(ctx: AuthCtx, id: string) {
 export async function adminResetLink(ctx: AuthCtx, id: string) {
   const u = await targetUser(ctx, id);
   if (u.id === ctx.user.id) throw badRequest("Для своей учётной записи используйте смену пароля в профиле");
+  if (!smtpConfigured() && ctx.user.role !== "OWNER") throw forbidden("Без почты ссылку восстановления выдаёт только собственник");
   const link = await issueToken(u.id, ctx.user.id);
   let emailed = false;
   if (smtpConfigured()) {
@@ -76,7 +78,11 @@ export async function adminResetLink(ctx: AuthCtx, id: string) {
     }
   }
   await audit(ctx, "user.reset_link", "user", u.id, { summary: `Ссылка на сброс пароля для ${u.email}${emailed ? " отправлена на почту" : ""}` });
-  return { link, emailed, expiresInMinutes: 60 };
+  if (!emailed && smtpConfigured()) {
+    await db.passwordResetToken.updateMany({ where: { userId: u.id, createdById: ctx.user.id, usedAt: null }, data: { usedAt: new Date() } });
+    throw badRequest("Не удалось отправить ссылку. Проверьте почту и повторите");
+  }
+  return { link: emailed ? null : link, emailed, expiresInMinutes: 60 };
 }
 
 /** Сброс 2FA администратором (потерян телефон и резервные коды). */

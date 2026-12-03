@@ -1,6 +1,7 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
-import { assertAnyPerm, assertEntity, assertPerm, type AuthCtx } from "../../auth/context";
+import { assertAnyPerm, assertPerm, type AuthCtx } from "../../auth/context";
 import { badRequest, conflict, notFound } from "../../errors";
 import { serialize, toDb } from "../common";
 import type { ResourceDef } from "../resource";
@@ -33,8 +34,9 @@ export const stockItemDef: ResourceDef = {
 type Bal = { warehouseId: string; itemId: string; qtyMilli: number };
 
 /** Остатки по складам: агрегирование движений в БД. */
-export async function computeBalances(legalEntityIds: string[], warehouseId?: string): Promise<Bal[]> {
+export async function computeBalances(legalEntityIds: string[], warehouseId?: string, outletId?: string): Promise<Bal[]> {
   const where = { legalEntityId: { in: legalEntityIds } };
+  const ids = outletId ? (await db.warehouse.findMany({ where: { outletId, ...where }, select: { id: true } })).map(w => w.id) : null;
   const [out, inTransfers] = await Promise.all([
     db.stockMovement.groupBy({ by: ["warehouseId", "itemId", "type"], where: { ...where, ...(warehouseId ? { warehouseId } : {}) }, _sum: { qtyMilli: true } }),
     db.stockMovement.groupBy({ by: ["toWarehouseId", "itemId"], where: { ...where, type: "TRANSFER", ...(warehouseId ? { toWarehouseId: warehouseId } : {}) }, _sum: { qtyMilli: true } }),
@@ -52,15 +54,16 @@ export async function computeBalances(legalEntityIds: string[], warehouseId?: st
     add(g.warehouseId, g.itemId, sign * q);
   }
   for (const g of inTransfers) if (g.toWarehouseId) add(g.toWarehouseId, g.itemId, g._sum.qtyMilli ?? 0);
-  return [...map.values()];
+  return [...map.values()].filter((b) => !ids || ids.includes(b.warehouseId));
 }
 
 export async function stockOverview(ctx: AuthCtx) {
   assertAnyPerm(ctx, "warehouse.view", "purchasing.view");
+  const outletId = (await assignedOutlet(ctx))?.id;
   const [items, warehouses, bal, expiring] = await Promise.all([
     db.stockItem.findMany({ where: { isArchived: false }, orderBy: { name: "asc" }, include: { supplier: { select: { id: true, name: true } } } }),
-    db.warehouse.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" } }),
-    computeBalances(ctx.legalEntityIds),
+    db.warehouse.findMany({ where: { outletId, legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" } }),
+    computeBalances(ctx.legalEntityIds, undefined, outletId),
     expiringBatches(ctx, 7),
   ]);
   const byItem = new Map<string, { total: number; perWarehouse: Record<string, number> }>();
@@ -99,7 +102,7 @@ export async function stockOverview(ctx: AuthCtx) {
 export async function expiringBatches(ctx: AuthCtx, days: number) {
   const until = parseDateOnly(addDays(todayMsk(), days));
   const rows = await db.stockMovement.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, type: { in: ["RECEIPT", "PRODUCTION_IN"] }, expiryDate: { not: null, lte: until } },
+    where: { warehouse: ctx.user.role === "OUTLET_MANAGER" ? { outletId: (await assignedOutlet(ctx))!.id } : undefined, legalEntityId: { in: ctx.legalEntityIds }, type: { in: ["RECEIPT", "PRODUCTION_IN"] }, expiryDate: { not: null, lte: until } },
     include: { item: { select: { id: true, name: true, unit: true } }, warehouse: { select: { id: true, name: true } } },
     orderBy: { expiryDate: "asc" },
     take: 100,
@@ -109,9 +112,10 @@ export async function expiringBatches(ctx: AuthCtx, days: number) {
 
 export async function listMovements(ctx: AuthCtx, q: URLSearchParams) {
   assertAnyPerm(ctx, "warehouse.view", "purchasing.view");
-  const where: Record<string, unknown> = { legalEntityId: { in: ctx.legalEntityIds } };
+  const point = await assignedOutlet(ctx);
+  const where: Record<string, unknown> = { legalEntityId: { in: ctx.legalEntityIds }, ...(point ? { OR: [{ warehouse: { outletId: point.id } }, { toWarehouse: { outletId: point.id } }] } : {}) };
   if (q.get("itemId")) where.itemId = q.get("itemId");
-  if (q.get("warehouseId")) where.OR = [{ warehouseId: q.get("warehouseId") }, { toWarehouseId: q.get("warehouseId") }];
+  if (q.get("warehouseId")) where.AND = [{ OR: [{ warehouseId: q.get("warehouseId") }, { toWarehouseId: q.get("warehouseId") }] }];
   if (q.get("type")) where.type = q.get("type");
   const rows = await db.stockMovement.findMany({
     where,
@@ -130,7 +134,7 @@ export async function listMovements(ctx: AuthCtx, q: URLSearchParams) {
 async function warehouseOf(ctx: AuthCtx, id: string) {
   const w = await db.warehouse.findUnique({ where: { id } });
   if (!w) throw notFound("Склад не найден");
-  assertEntity(ctx, w.legalEntityId);
+  await assertOutlet(ctx, w.outletId, w.legalEntityId);
   if (w.isArchived) throw badRequest("Склад в архиве");
   return w;
 }
@@ -170,7 +174,8 @@ export async function deleteMovement(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "warehouse.edit");
   const m = await db.stockMovement.findUnique({ where: { id }, include: { item: true } });
   if (!m) throw notFound("Движение не найдено");
-  assertEntity(ctx, m.legalEntityId);
+  await warehouseOf(ctx, m.warehouseId);
+  if (m.toWarehouseId) await warehouseOf(ctx, m.toWarehouseId);
   if (m.purchaseOrderId || m.productionTaskId || m.stocktakeId || m.writeOffActId || m.posReceiptId) throw conflict("Движение создано документом (заявкой, выпуском, инвентаризацией, актом списания или чеком кассы) — отмените документ");
   // Отмена прихода не должна уводить остаток в минус.
   if (m.type === "RECEIPT" || (m.type === "ADJUSTMENT" && m.qtyMilli > 0)) {
@@ -186,7 +191,7 @@ export async function deleteMovement(ctx: AuthCtx, id: string) {
 export async function priceHistory(ctx: AuthCtx, itemId: string) {
   assertAnyPerm(ctx, "warehouse.view", "purchasing.view", "recipes.view");
   const rows = await db.stockMovement.findMany({
-    where: { itemId, type: "RECEIPT", unitCostKop: { not: null }, legalEntityId: { in: ctx.legalEntityIds } },
+    where: { warehouse: ctx.user.role === "OUTLET_MANAGER" ? { outletId: (await assignedOutlet(ctx))!.id } : undefined, itemId, type: "RECEIPT", unitCostKop: { not: null }, legalEntityId: { in: ctx.legalEntityIds } },
     include: { purchaseOrder: { select: { id: true, number: true, supplier: { select: { name: true } } } } },
     orderBy: { date: "desc" },
     take: 200,
@@ -198,7 +203,7 @@ export async function priceHistory(ctx: AuthCtx, itemId: string) {
 export async function listStocktakes(ctx: AuthCtx) {
   assertPerm(ctx, "warehouse.view");
   const rows = await db.stocktake.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds } },
+    where: { warehouse: ctx.user.role === "OUTLET_MANAGER" ? { outletId: (await assignedOutlet(ctx))!.id } : undefined, legalEntityId: { in: ctx.legalEntityIds } },
     include: { warehouse: { select: { id: true, name: true } }, _count: { select: { lines: true } } },
     orderBy: { date: "desc" },
   });
@@ -228,7 +233,7 @@ export async function getStocktake(ctx: AuthCtx, id: string) {
     include: { warehouse: true, lines: { include: { item: { select: { id: true, name: true, unit: true, kind: true } } }, orderBy: { item: { name: "asc" } } } },
   });
   if (!st) throw notFound("Инвентаризация не найдена");
-  assertEntity(ctx, st.legalEntityId);
+  await warehouseOf(ctx, st.warehouseId);
   return serialize(st);
 }
 
@@ -236,7 +241,7 @@ export async function saveStocktakeCounts(ctx: AuthCtx, id: string, input: z.inf
   assertPerm(ctx, "warehouse.edit");
   const st = await db.stocktake.findUnique({ where: { id } });
   if (!st) throw notFound("Инвентаризация не найдена");
-  assertEntity(ctx, st.legalEntityId);
+  await warehouseOf(ctx, st.warehouseId);
   if (st.status !== "DRAFT") throw conflict("Инвентаризация уже проведена");
   await db.$transaction(input.lines.map((l) => db.stocktakeLine.updateMany({ where: { stocktakeId: id, itemId: l.itemId }, data: { actualMilli: l.actualMilli } })));
   return { ok: true };
@@ -247,7 +252,7 @@ export async function postStocktake(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "warehouse.edit");
   const st = await db.stocktake.findUnique({ where: { id }, include: { lines: true } });
   if (!st) throw notFound("Инвентаризация не найдена");
-  assertEntity(ctx, st.legalEntityId);
+  await warehouseOf(ctx, st.warehouseId);
   // Повторная проверка статуса внутри транзакции защищает от двойного проведения.
   const res = await db.$transaction(async (tx) => {
     const upd = await tx.stocktake.updateMany({ where: { id, status: "DRAFT" }, data: { status: "POSTED", postedAt: new Date() } });
@@ -272,7 +277,7 @@ export async function deleteStocktake(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "warehouse.edit");
   const st = await db.stocktake.findUnique({ where: { id } });
   if (!st) throw notFound("Инвентаризация не найдена");
-  assertEntity(ctx, st.legalEntityId);
+  await warehouseOf(ctx, st.warehouseId);
   if (st.status !== "DRAFT") throw conflict("Проведённую инвентаризацию удалить нельзя");
   await db.stocktake.delete({ where: { id } });
   await audit(ctx, "stocktake.deleted", "stocktake", id, {});

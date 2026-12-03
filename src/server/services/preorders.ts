@@ -1,3 +1,4 @@
+import { assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertAnyPerm, assertEntity, assertPerm, type AuthCtx } from "../auth/context";
@@ -127,7 +128,7 @@ export async function posOrders(ctx: AuthCtx, outletId: string) {
   const rows = await db.order.findMany({
     where: {
       legalEntityId: o.legalEntityId,
-      AND: [{ OR: [{ outletId }, { outletId: null }] }, { OR: [{ status: { notIn: ["DONE", "CANCELLED"] } }, { updatedAt: { gte: since } }] }],
+      AND: [{ OR: ctx.user.role === "OUTLET_MANAGER" ? [{ outletId }] : [{ outletId }, { outletId: null }] }, { OR: [{ status: { notIn: ["DONE", "CANCELLED"] } }, { updatedAt: { gte: since } }] }],
     },
     include: FULL_INCLUDE,
     orderBy: [{ dueAt: { sort: "asc", nulls: "last" } }, { number: "desc" }],
@@ -139,7 +140,7 @@ export async function posOrders(ctx: AuthCtx, outletId: string) {
 export async function posOrder(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "pos.use");
   const o = await loadFull(id);
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.outletId, o.legalEntityId);
   return posOrderDto(o);
 }
 
@@ -168,9 +169,13 @@ export async function orderPosContext(ctx: AuthCtx, outletId: string) {
 export async function takePrepayment(actor: PosActor, orderId: string, input: z.infer<typeof orderPrepaySchema>) {
   const ctx = actor.cashier;
   const dup = await db.posReceipt.findUnique({ where: { clientId: input.clientId }, include: RECEIPT_INCLUDE });
-  if (dup) return { receipts: [{ receipt: receiptDto(dup), task: null }], order: await orderDtoById(orderId), duplicate: true };
   const order = await loadFull(orderId);
-  assertEntity(ctx, order.legalEntityId);
+  await assertOutlet(ctx, order.outletId, order.legalEntityId);
+  if (dup) {
+    await assertOutlet(ctx, dup.outletId, dup.legalEntityId);
+    if (dup.orderId !== order.id || dup.cashierId !== ctx.user.id) throw conflict("Идентификатор чека уже используется");
+    return { receipts: [{ receipt: receiptDto(dup), task: null }], order: await orderDtoById(orderId), duplicate: true };
+  }
   ACTIVE_GUARD(order);
   const outlet = await outletOf(ctx, input.outletId);
   assertEntity(ctx, outlet.legalEntityId);
@@ -230,7 +235,7 @@ export async function takePrepayment(actor: PosActor, orderId: string, input: z.
 export async function assembleOrder(ctx: AuthCtx, orderId: string, input: z.infer<typeof orderAssembleSchema>) {
   assertAnyPerm(ctx, "pos.use", "orders.edit");
   const order = await loadFull(orderId);
-  assertEntity(ctx, order.legalEntityId);
+  await assertOutlet(ctx, order.outletId, order.legalEntityId);
   ACTIVE_GUARD(order);
   const packed = new Map<string, number>();
   for (const x of input.lines) {
@@ -276,9 +281,13 @@ export async function assembleOrder(ctx: AuthCtx, orderId: string, input: z.infe
 export async function settleOrder(actor: PosActor, orderId: string, input: z.infer<typeof orderSettleSchema>) {
   const ctx = actor.cashier;
   const dup = await db.posReceipt.findUnique({ where: { clientId: input.clientId }, include: RECEIPT_INCLUDE });
-  if (dup) return { receipts: [{ receipt: receiptDto(dup), task: null }], order: await orderDtoById(orderId), duplicate: true };
   const order = await loadFull(orderId);
-  assertEntity(ctx, order.legalEntityId);
+  await assertOutlet(ctx, order.outletId, order.legalEntityId);
+  if (dup) {
+    await assertOutlet(ctx, dup.outletId, dup.legalEntityId);
+    if (dup.orderId !== order.id || dup.cashierId !== ctx.user.id) throw conflict("Идентификатор чека уже используется");
+    return { receipts: [{ receipt: receiptDto(dup), task: null }], order: await orderDtoById(orderId), duplicate: true };
+  }
   ACTIVE_GUARD(order);
   const outlet = await outletOf(ctx, input.outletId);
   checkOutlet(order, outlet.id);
@@ -301,7 +310,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
   let approvedById: string | null = null;
   const refundCh = plan.refundKop > 0 ? prepayRefundChannels(order, state, plan.refundKop) : null;
   const refundSplit = refundCh?.split ?? null;
-  if (plan.refundKop > 0) approvedById = plan.refundKop <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, order.legalEntityId, input.approval, "возврат переплаты по заказу");
+  if (plan.refundKop > 0) approvedById = plan.refundKop <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, order.legalEntityId, outlet.id, input.approval, "возврат переплаты по заказу");
   const shift = await openShiftFor(outlet.id);
   const legs = await preparePayLegs({ outlet, cardKop: pay.cardKop, sbpKop: pay.sbpKop, paymentIds: input.paymentIds, offline: false, cardRrn: input.cardRrn, cardAuthCode: input.cardAuthCode });
   // Переплата возвращается у банка до записи чека возврата: отказ банка отменяет всю выдачу.
@@ -411,9 +420,13 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
 export async function cancelOrderWithRefund(actor: PosActor, orderId: string, input: z.infer<typeof orderCancelRefundSchema>) {
   const ctx = actor.cashier;
   const dup = await db.posReceipt.findUnique({ where: { clientId: input.clientId }, include: RECEIPT_INCLUDE });
-  if (dup) return { receipts: [{ receipt: receiptDto(dup), task: null }], order: await orderDtoById(orderId), duplicate: true };
   const order = await loadFull(orderId);
-  assertEntity(ctx, order.legalEntityId);
+  await assertOutlet(ctx, order.outletId, order.legalEntityId);
+  if (dup) {
+    await assertOutlet(ctx, dup.outletId, dup.legalEntityId);
+    if (dup.orderId !== order.id || dup.cashierId !== ctx.user.id) throw conflict("Идентификатор чека уже используется");
+    return { receipts: [{ receipt: receiptDto(dup), task: null }], order: await orderDtoById(orderId), duplicate: true };
+  }
   ACTIVE_GUARD(order);
   const state = payOf(order);
   const cancelData = async (tx: Prisma.TransactionClient) => {
@@ -430,7 +443,7 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
   checkOutlet(order, outlet.id);
   const s = await atolSettings();
   const refund = state.prepaidKop;
-  const approvedById = refund <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, order.legalEntityId, input.approval, "возврат предоплаты при отмене заказа");
+  const approvedById = refund <= s.refundNoApprovalKop && s.refundNoApprovalKop > 0 ? null : await approver(actor, order.legalEntityId, outlet.id, input.approval, "возврат предоплаты при отмене заказа");
   const shift = await openShiftFor(outlet.id);
   const { ch, split } = prepayRefundChannels(order, state, refund);
   const refundTxIds = await refundThroughProviders({ key: input.clientId, outlet, shiftId: shift.id, userId: ctx.user.id, purpose: "REFUND", approvedById, sourceReceiptIds: prepayReceiptIds(order), cardKop: ch.cardKop, sbpKop: ch.sbpKop, legacyRrn: null });

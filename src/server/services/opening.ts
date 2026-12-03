@@ -1,6 +1,7 @@
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
-import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
+import { assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest, notFound } from "../errors";
 import { asInput, diff, serialize, toDb } from "./common";
 import { budgetSummary, itemFigures, type BudgetItemInput } from "@/lib/calc/budget";
@@ -13,14 +14,14 @@ export const OPENING_EXPENSE_CATEGORY = "Вложения в открытие т
 async function loadProject(ctx: AuthCtx, id: string) {
   const p = await db.openingProject.findUnique({ where: { id } });
   if (!p) throw notFound("Проект не найден");
-  assertEntity(ctx, p.legalEntityId);
+  await assertOutlet(ctx, p.outletId, p.legalEntityId);
   return p;
 }
 
 async function loadItem(ctx: AuthCtx, id: string) {
   const item = await db.budgetItem.findUnique({ where: { id }, include: { project: true } });
   if (!item) throw notFound("Позиция не найдена");
-  assertEntity(ctx, item.project.legalEntityId);
+  await assertOutlet(ctx, item.project.outletId, item.project.legalEntityId);
   return item;
 }
 
@@ -59,7 +60,7 @@ function calcInput(i: ItemRow): BudgetItemInput {
 export async function listProjects(ctx: AuthCtx) {
   assertPerm(ctx, "opening.view");
   const projects = await db.openingProject.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds } },
+    where: { legalEntityId: { in: ctx.legalEntityIds }, outletId: (await assignedOutlet(ctx))?.id },
     include: { outlet: { select: { id: true, name: true } }, tasks: { select: { status: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -83,7 +84,7 @@ export async function getProject(ctx: AuthCtx, id: string) {
     include: { outlet: { select: { id: true, name: true } }, legalEntity: { select: { id: true, name: true } } },
   });
   if (!p) throw notFound("Проект не найден");
-  assertEntity(ctx, p.legalEntityId);
+  await assertOutlet(ctx, p.outletId, p.legalEntityId);
   const [items, tasks, attachments] = await Promise.all([
     fetchItems([id]),
     db.projectTask.findMany({ where: { projectId: id }, include: { assignee: { select: { id: true, name: true } } }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }),
@@ -101,7 +102,7 @@ export async function getProject(ctx: AuthCtx, id: string) {
 
 export async function createProject(ctx: AuthCtx, input: z.infer<typeof projectSchema>) {
   assertPerm(ctx, "opening.edit");
-  assertEntity(ctx, input.legalEntityId);
+  await assertOutlet(ctx, input.outletId, input.legalEntityId);
   const p = await db.openingProject.create({ data: { ...toDb(input), createdById: ctx.user.id } });
   await audit(ctx, "project.created", "project", p.id, { summary: p.name, after: p });
   return serialize(p);
@@ -112,7 +113,7 @@ export async function updateProject(ctx: AuthCtx, id: string, patch: Record<stri
   assertPerm(ctx, "opening.edit");
   const before = await loadProject(ctx, id);
   const input = projectSchema.parse({ ...asInput(before, PROJECT_KEYS), ...patch });
-  assertEntity(ctx, input.legalEntityId);
+  await assertOutlet(ctx, input.outletId, input.legalEntityId);
   const after = await db.openingProject.update({ where: { id }, data: toDb(input) });
   await audit(ctx, "project.updated", "project", id, { summary: after.name, ...diff(before, after) });
   return serialize(after);
@@ -213,7 +214,7 @@ export async function confirmPayment(ctx: AuthCtx, id: string, accountId: string
   assertPerm(ctx, "opening.payments.confirm");
   const p = await db.budgetPayment.findUnique({ where: { id }, include: { item: { include: { project: true } } } });
   if (!p) throw notFound("Оплата не найдена");
-  assertEntity(ctx, p.item.project.legalEntityId);
+  await assertOutlet(ctx, p.item.project.outletId, p.item.project.legalEntityId);
   if (p.confirmed) throw badRequest("Оплата уже подтверждена");
   // Атомарная отметка: повторное/параллельное подтверждение не создаст вторую операцию.
   const claimed = await db.budgetPayment.updateMany({
@@ -239,7 +240,7 @@ export async function deletePayment(ctx: AuthCtx, id: string) {
   const p = await db.budgetPayment.findUnique({ where: { id }, include: { item: { include: { project: true } } } });
   if (!p) throw notFound("Оплата не найдена");
   assertPerm(ctx, p.confirmed ? "opening.payments.confirm" : "opening.edit");
-  assertEntity(ctx, p.item.project.legalEntityId);
+  await assertOutlet(ctx, p.item.project.outletId, p.item.project.legalEntityId);
   if (p.transactionId) throw badRequest("Оплата связана с финансовой операцией — сначала отмените операцию в «Финансах»");
   await db.budgetPayment.delete({ where: { id } });
   await audit(ctx, "budget_payment.deleted", "budget_payment", id, { summary: p.item.name, before: { ...p, item: undefined } });
@@ -264,7 +265,7 @@ export async function updateTask(ctx: AuthCtx, id: string, patch: Record<string,
   assertPerm(ctx, "opening.edit");
   const before = await db.projectTask.findUnique({ where: { id }, include: { project: true } });
   if (!before) throw notFound("Задача не найдена");
-  assertEntity(ctx, before.project.legalEntityId);
+  await assertOutlet(ctx, before.project.outletId, before.project.legalEntityId);
   const { project: _p, ...plain } = before;
   void _p;
   const input = taskSchema.parse({ ...asInput(plain, TASK_KEYS), ...patch });
@@ -280,7 +281,7 @@ export async function deleteTask(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "opening.edit");
   const t = await db.projectTask.findUnique({ where: { id }, include: { project: true } });
   if (!t) throw notFound("Задача не найдена");
-  assertEntity(ctx, t.project.legalEntityId);
+  await assertOutlet(ctx, t.project.outletId, t.project.legalEntityId);
   await db.projectTask.delete({ where: { id } });
   await audit(ctx, "task.deleted", "task", id, { summary: t.title, before: { ...t, project: undefined } });
   return { ok: true };

@@ -1,6 +1,7 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
-import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
+import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
@@ -49,7 +50,7 @@ export const promoCodeDef: ResourceDef = {
 export async function marketingStats(ctx: AuthCtx) {
   assertPerm(ctx, "marketing.view");
   const orders = await db.order.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, promoCodeId: { not: null }, status: { not: "CANCELLED" } },
+    where: { outletId: (await assignedOutlet(ctx))?.id, legalEntityId: { in: ctx.legalEntityIds }, promoCodeId: { not: null }, status: { not: "CANCELLED" } },
     select: { promoCodeId: true, totalKop: true, discountKop: true, promoCode: { select: { campaignId: true } } },
   });
   const byCode = new Map<string, { orders: number; revenueKop: number; discountKop: number }>();
@@ -79,14 +80,15 @@ const orderInclude = {
 
 export async function listOrders(ctx: AuthCtx) {
   assertPerm(ctx, "orders.view");
-  const rows = await db.order.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
+  const point = await assignedOutlet(ctx);
+  const rows = await db.order.findMany({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
   return rows.map(orderView);
 }
 
 async function loadOrder(ctx: AuthCtx, id: string) {
   const o = await db.order.findUnique({ where: { id }, include: orderInclude });
   if (!o) throw notFound("Заказ не найден");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.outletId, o.legalEntityId);
   return o;
 }
 
@@ -112,7 +114,12 @@ export async function applyPromo(code: string | null, subtotal: number, excludeO
 }
 
 async function orderData(ctx: AuthCtx | null, input: z.infer<typeof orderSchema>, excludeOrderId?: string) {
-  if (ctx) assertEntity(ctx, input.legalEntityId);
+  if (ctx) {
+    const point = await assignedOutlet(ctx);
+    const outletId = input.outletId ?? point?.id ?? null;
+    await assertOutlet(ctx, outletId, input.legalEntityId);
+    input = { ...input, outletId };
+  }
   if (input.outletId) {
     const o = await db.outlet.findUnique({ where: { id: input.outletId } });
     if (!o || o.legalEntityId !== input.legalEntityId) throw badRequest("Точка другого юрлица", { fieldErrors: { outletId: ["Другое юрлицо"] } });
@@ -237,9 +244,10 @@ export async function siteOrderStatus(externalId: string) {
 // ── Доставка ──
 export async function listDeliveries(ctx: AuthCtx) {
   assertAnyPerm(ctx, "delivery.view", "delivery.own");
+  const point = await assignedOutlet(ctx);
   const own = !can(ctx, "delivery.view");
   const rows = await db.delivery.findMany({
-    where: { order: { legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id } : {}) },
+    where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id } : {}) },
     include: {
       courier: { select: { id: true, name: true } },
       order: { select: { id: true, number: true, address: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, status: true, zone: { select: { name: true } }, customer: { select: { name: true, phone: true } } } },
@@ -254,7 +262,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   assertAnyPerm(ctx, "delivery.edit", "delivery.own");
   const d = await db.delivery.findUnique({ where: { id }, include: { order: true } });
   if (!d) throw notFound("Доставка не найдена");
-  assertEntity(ctx, d.order.legalEntityId);
+  await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
     // Курьер меняет только статус своих доставок.

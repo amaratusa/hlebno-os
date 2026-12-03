@@ -205,15 +205,23 @@ export async function updateTransaction(ctx: AuthCtx, id: string, patch: Record<
   const before = await db.transaction.findUnique({ where: { id } });
   if (!before) throw notFound("Операция не найдена");
   assertEntity(ctx, before.legalEntityId);
-  const input = transactionSchema.parse({ ...asInput(before, TX_KEYS), ...patch });
+  const previous = transactionSchema.parse(asInput(before, TX_KEYS));
+  const input = transactionSchema.parse({ ...previous, ...patch });
+  const material = TX_KEYS.some((key) => key !== "status" && (previous[key] ?? null) !== (input[key] ?? null));
+  if (before.status === "COMPLETED" && (material || input.status !== before.status)) throw forbidden("Проведённую операцию изменяйте через отдельную корректировку");
+  if (before.kind !== input.kind) throw badRequest("Вид операции нельзя менять после записи");
+  if (before.status === "CANCELLED" && input.status !== "CANCELLED") throw forbidden("Отменённую операцию нельзя восстановить напрямую");
   if (before.status === "PENDING_APPROVAL" && input.status !== "PENDING_APPROVAL" && input.status !== "CANCELLED") {
-    assertPerm(ctx, "finance.approve");
+    throw forbidden("Согласуйте расход отдельным действием");
   }
-  if (input.kind === "EXPENSE" && before.status !== input.status && input.status !== "CANCELLED" && !can(ctx, "finance.approve") && before.approvedAt === null) {
-    throw forbidden("Расход должен быть согласован");
-  }
+  const reapprove = input.kind === "EXPENSE" && material && input.status !== "CANCELLED";
+  if (!reapprove && input.kind === "EXPENSE" && input.status === "COMPLETED" && !before.approvedAt) throw forbidden("Расход должен быть согласован");
   await validateTxRefs(ctx, input);
-  const after = await db.transaction.update({ where: { id }, data: toDb(input), include: txInclude });
+  const after = await db.transaction.update({
+    where: { id, updatedAt: before.updatedAt },
+    data: reapprove ? { ...toDb({ ...input, status: "PENDING_APPROVAL" }), approvedAt: null, approvedById: null } : toDb(input),
+    include: txInclude,
+  });
   await audit(ctx, "transaction.updated", "transaction", id, { summary: after.description, ...diff(before, after) });
   return serialize(after);
 }
@@ -225,7 +233,7 @@ export async function approveTransaction(ctx: AuthCtx, id: string, decision: "ap
   assertEntity(ctx, before.legalEntityId);
   if (before.status !== "PENDING_APPROVAL") throw badRequest("Операция не ожидает согласования");
   const after = await db.transaction.update({
-    where: { id },
+    where: { id, updatedAt: before.updatedAt, status: "PENDING_APPROVAL" },
     data: decision === "approve" ? { status: "PLANNED", approvedById: ctx.user.id, approvedAt: new Date() } : { status: "CANCELLED" },
   });
   await audit(ctx, decision === "approve" ? "transaction.approved" : "transaction.rejected", "transaction", id, { summary: before.description, ...diff(before, after) });
@@ -238,7 +246,8 @@ export async function deleteTransaction(ctx: AuthCtx, id: string) {
   if (!before) throw notFound("Операция не найдена");
   assertEntity(ctx, before.legalEntityId);
   if (before.budgetPayment) throw badRequest("Операция связана с оплатой по смете открытия — отмените её (статус «Отменено») вместо удаления");
-  await db.transaction.delete({ where: { id } });
+  if (before.status === "COMPLETED" || before.approvedAt) throw forbidden("Проведённую или согласованную операцию нельзя удалить");
+  await db.transaction.delete({ where: { id, updatedAt: before.updatedAt } });
   await audit(ctx, "transaction.deleted", "transaction", id, { summary: before.description, before });
   return { ok: true };
 }

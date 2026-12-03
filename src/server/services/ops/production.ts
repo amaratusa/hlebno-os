@@ -1,3 +1,4 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
@@ -12,7 +13,7 @@ import type { z } from "zod";
 
 const include = {
   recipe: { select: { id: true, name: true, version: true, yieldQty: true, productId: true } },
-  warehouse: { select: { id: true, name: true } },
+  warehouse: { select: { id: true, name: true, outletId: true } },
   assignee: { select: { id: true, name: true } },
 };
 
@@ -28,7 +29,8 @@ function present(ctx: AuthCtx, row: unknown) {
 
 export async function listProduction(ctx: AuthCtx, q: { from?: string; to?: string }) {
   assertPerm(ctx, "production.view");
-  const where: Record<string, unknown> = { legalEntityId: { in: ctx.legalEntityIds } };
+  const point = await assignedOutlet(ctx);
+  const where: Record<string, unknown> = { warehouse: point ? { outletId: point.id } : undefined, legalEntityId: { in: ctx.legalEntityIds } };
   if (q.from || q.to) where.date = { ...(q.from ? { gte: parseDateOnly(q.from) } : {}), ...(q.to ? { lte: parseDateOnly(q.to) } : {}) };
   const rows = await db.productionTask.findMany({ where, include, orderBy: [{ date: "asc" }, { createdAt: "asc" }] });
   return rows.map((r) => present(ctx, r));
@@ -37,7 +39,7 @@ export async function listProduction(ctx: AuthCtx, q: { from?: string; to?: stri
 async function load(ctx: AuthCtx, id: string) {
   const t = await db.productionTask.findUnique({ where: { id }, include });
   if (!t) throw notFound("Задание не найдено");
-  assertEntity(ctx, t.legalEntityId);
+  await assertOutlet(ctx, t.warehouse.outletId, t.legalEntityId);
   return t;
 }
 
@@ -45,6 +47,7 @@ async function checkRefs(ctx: AuthCtx, input: z.infer<typeof productionTaskSchem
   assertEntity(ctx, input.legalEntityId);
   const w = await db.warehouse.findUnique({ where: { id: input.warehouseId } });
   if (!w || w.legalEntityId !== input.legalEntityId) throw badRequest("Склад другого юрлица", { fieldErrors: { warehouseId: ["Другое юрлицо"] } });
+  await assertOutlet(ctx, w.outletId, w.legalEntityId);
   const r = await db.recipe.findUnique({ where: { id: input.recipeId } });
   if (!r) throw notFound("Техкарта не найдена");
   if (r.status === "ARCHIVED") throw badRequest("Техкарта в архиве — выберите актуальную версию", { fieldErrors: { recipeId: ["В архиве"] } });
@@ -147,8 +150,9 @@ export async function completeProductionTask(ctx: AuthCtx, id: string, input: z.
 /** Потребность в сырье на период по запланированным заданиям против остатков. */
 export async function productionNeeds(ctx: AuthCtx, q: { from: string; to: string }) {
   assertPerm(ctx, "production.view");
+  const point = await assignedOutlet(ctx);
   const tasks = await db.productionTask.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: parseDateOnly(q.from), lte: parseDateOnly(q.to) } },
+    where: { warehouse: point ? { outletId: point.id } : undefined, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: parseDateOnly(q.from), lte: parseDateOnly(q.to) } },
     include: { recipe: { include: { ingredients: { include: { item: true } } } } },
   });
   const need = new Map<string, { itemId: string; name: string; unit: string; qtyMilli: number }>();
@@ -163,7 +167,7 @@ export async function productionNeeds(ctx: AuthCtx, q: { from: string; to: strin
       need.set(s.itemId, cur);
     }
   }
-  const bal = await computeBalances(ctx.legalEntityIds);
+  const bal = await computeBalances(ctx.legalEntityIds, undefined, point?.id);
   const have = new Map<string, number>();
   for (const b of bal) have.set(b.itemId, (have.get(b.itemId) ?? 0) + b.qtyMilli);
   return [...need.values()].map((n) => ({ ...n, onHandMilli: have.get(n.itemId) ?? 0, shortageMilli: Math.max(0, n.qtyMilli - (have.get(n.itemId) ?? 0)) })).sort((a, b) => a.name.localeCompare(b.name, "ru"));

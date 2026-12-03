@@ -1,14 +1,14 @@
 import { db } from "./db";
 import type { AuthCtx } from "./auth/context";
 
-const SECRET_KEYS = new Set(["passwordHash", "totpSecret", "tokenHash", "password"]);
+const SECRET_KEYS = new Set(["passwordhash", "totpsecret", "tokenhash", "password", "pospinhash", "codehash", "authorization", "cookie", "secret", "accesstoken", "refreshtoken", "apikey", "encryptedsecrets"]);
 
 /** Подготовить снимок для журнала: BigInt → строка, секреты вырезаются. */
 export function snapshot(value: unknown): unknown {
   if (value === null || value === undefined) return undefined;
   return JSON.parse(
     JSON.stringify(value, (k, v) => {
-      if (SECRET_KEYS.has(k)) return "[скрыто]";
+      if (SECRET_KEYS.has(k.toLowerCase())) return "[скрыто]";
       if (typeof v === "bigint") return v.toString();
       return v;
     }),

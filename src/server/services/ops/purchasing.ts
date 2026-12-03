@@ -1,3 +1,4 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
@@ -12,7 +13,7 @@ import type { z } from "zod";
 
 const include = {
   supplier: { select: { id: true, name: true, email: true, phone: true } },
-  warehouse: { select: { id: true, name: true } },
+  warehouse: { select: { id: true, name: true, outletId: true } },
   lines: { include: { item: { select: { id: true, name: true, unit: true } } } },
 };
 
@@ -23,14 +24,15 @@ function totals<T extends { lines: { qtyMilli: number; priceKop: bigint }[] }>(o
 
 export async function listPurchaseOrders(ctx: AuthCtx) {
   assertPerm(ctx, "purchasing.view");
-  const rows = await db.purchaseOrder.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, include, orderBy: { number: "desc" } });
+  const point = await assignedOutlet(ctx);
+  const rows = await db.purchaseOrder.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, warehouse: point ? { outletId: point.id } : undefined }, include, orderBy: { number: "desc" } });
   return rows.map(totals);
 }
 
 async function load(ctx: AuthCtx, id: string) {
   const o = await db.purchaseOrder.findUnique({ where: { id }, include });
   if (!o) throw notFound("Заявка не найдена");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.warehouse.outletId, o.legalEntityId);
   return o;
 }
 
@@ -43,6 +45,7 @@ async function checkRefs(ctx: AuthCtx, input: z.infer<typeof purchaseOrderSchema
   assertEntity(ctx, input.legalEntityId);
   const w = await db.warehouse.findUnique({ where: { id: input.warehouseId } });
   if (!w || w.legalEntityId !== input.legalEntityId) throw badRequest("Склад не относится к выбранному юрлицу", { fieldErrors: { warehouseId: ["Другое юрлицо"] } });
+  await assertOutlet(ctx, w.outletId, w.legalEntityId);
   if (!(await db.supplier.findUnique({ where: { id: input.supplierId } }))) throw notFound("Поставщик не найден");
 }
 
@@ -166,16 +169,17 @@ export async function receivePurchaseOrder(ctx: AuthCtx, id: string, input: z.in
  */
 export async function purchaseRecommendations(ctx: AuthCtx, days = 7) {
   assertPerm(ctx, "purchasing.view");
+  const point = await assignedOutlet(ctx);
   const from = parseDateOnly(todayMsk());
   const to = parseDateOnly(addDays(todayMsk(), days));
   const [items, bal, tasks, openOrders] = await Promise.all([
     db.stockItem.findMany({ where: { isArchived: false, kind: { in: ["RAW", "PACKAGING"] } }, include: { supplier: { select: { id: true, name: true } } } }),
-    computeBalances(ctx.legalEntityIds),
+    computeBalances(ctx.legalEntityIds, undefined, point?.id),
     db.productionTask.findMany({
-      where: { legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: from, lte: to } },
+      where: { warehouse: point ? { outletId: point.id } : undefined, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: from, lte: to } },
       include: { recipe: { include: { ingredients: { include: { item: true } } } } },
     }),
-    db.purchaseOrderLine.findMany({ where: { order: { legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["DRAFT", "APPROVED", "SENT"] } } } }),
+    db.purchaseOrderLine.findMany({ where: { order: { warehouse: point ? { outletId: point.id } : undefined, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["DRAFT", "APPROVED", "SENT"] } } } }),
   ]);
   const onHand = new Map<string, number>();
   for (const b of bal) onHand.set(b.itemId, (onHand.get(b.itemId) ?? 0) + b.qtyMilli);

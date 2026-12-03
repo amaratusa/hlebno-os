@@ -60,9 +60,9 @@ export const routes: RouteDef[] = [
     },
   }),
   r({ method: "GET", path: "/auth/me", tag: "Auth", summary: "Текущий пользователь и права", handler: ({ ctx }) => auth.me(ctx) }),
-  r({ method: "POST", path: "/auth/2fa/setup", tag: "Auth", summary: "Начать настройку 2FA (TOTP)", handler: ({ ctx }) => auth.setup2fa(ctx) }),
-  r({ method: "POST", path: "/auth/2fa/enable", tag: "Auth", summary: "Включить 2FA", body: S.totpSchema, handler: ({ ctx, body }) => auth.enable2fa(ctx, body.code) }),
-  r({ method: "POST", path: "/auth/2fa/disable", tag: "Auth", summary: "Отключить 2FA", body: S.disable2faSchema, handler: ({ ctx, body }) => auth.disable2fa(ctx, body.password, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/setup", tag: "Auth", summary: "Начать настройку 2FA (TOTP)", limit: "twoFactor", body: z.object({ password: z.string().min(1).max(200) }), handler: ({ ctx, body }) => auth.setup2fa(ctx, body.password) }),
+  r({ method: "POST", path: "/auth/2fa/enable", tag: "Auth", summary: "Включить 2FA", limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.enable2fa(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/disable", tag: "Auth", summary: "Отключить 2FA", limit: "twoFactor", body: S.disable2faSchema, handler: ({ ctx, body }) => auth.disable2fa(ctx, body.password, body.code) }),
   r({ method: "POST", path: "/auth/password", tag: "Auth", summary: "Сменить пароль", body: S.passwordChangeSchema, handler: ({ ctx, body }) => auth.changePassword(ctx, body.currentPassword, body.newPassword) }),
   r({ method: "GET", path: "/auth/sessions", tag: "Auth", summary: "Активные сессии", handler: ({ ctx }) => auth.listSessions(ctx) }),
   r({ method: "DELETE", path: "/auth/sessions/:id", tag: "Auth", summary: "Завершить сессию", handler: ({ ctx, params }) => auth.revokeSession(ctx, params.id) }),
@@ -141,7 +141,7 @@ export const routes: RouteDef[] = [
   r({ method: "PATCH", path: "/finance/pos-revenue", tag: "Finance", summary: "Сохранить счета и режим переноса выручки кассы", body: O.posFinanceSettingsSchema, handler: ({ ctx, body }) => posFin.upsertPosFinanceSettings(ctx, body) }),
   r({ method: "POST", path: "/finance/pos-revenue/backfill", tag: "Finance", summary: "Перенести выручку уже закрытых смен", body: O.posFinanceBackfillSchema, handler: ({ ctx, body }) => posFin.backfillPosFinance(ctx, body.outletId) }),
   r({
-    method: "POST", path: "/finance/import", tag: "Finance", summary: "Импорт выписки (multipart: file, accountId, mode=preview|commit)", multipart: true,
+    method: "POST", path: "/finance/import", tag: "Finance", summary: "Импорт выписки (multipart: file, accountId, mode=preview|commit)", multipart: true, maxBodyBytes: 6 * 1024 * 1024,
     handler: async ({ ctx, req }) => {
       const form = await req.formData();
       const file = form.get("file");

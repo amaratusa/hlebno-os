@@ -1,3 +1,4 @@
+import { assertOutlet } from "../auth/outlet-scope";
 import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "../db";
@@ -109,7 +110,7 @@ export async function testPaymentConnection(ctx: AuthCtx, input: z.infer<typeof 
 async function txOf(ctx: AuthCtx, id: string) {
   const t = await db.paymentTransaction.findUnique({ where: { id } });
   if (!t) throw notFound("Платёж не найден");
-  assertEntity(ctx, t.legalEntityId);
+  await assertOutlet(ctx, t.outletId, t.legalEntityId);
   return t;
 }
 
@@ -189,11 +190,14 @@ export async function manualPayment(actor: PosActor, input: z.infer<typeof payMa
   const ctx = actor.cashier;
   const o = await outletOf(ctx, input.outletId);
   const dup = await db.paymentTransaction.findUnique({ where: { clientId: input.clientId } });
-  if (dup) return viewOf(dup);
+  if (dup) {
+    if (dup.outletId !== o.id || dup.legalEntityId !== o.legalEntityId || dup.createdById !== ctx.user.id) throw conflict("Идентификатор платежа уже используется");
+    return viewOf(dup);
+  }
   const shift = await openShiftFor(o.id);
   const pay = await loadOutletPay(o.id);
   if (channelsOf(pay).card.mode === "provider" && !pay.allowManualCard) throw forbidden("Ручное подтверждение карты отключено в настройках точки");
-  const approvedById = await approver(actor, o.legalEntityId, input.approval, "подтверждение оплаты картой вручную");
+  const approvedById = await approver(actor, o.legalEntityId, o.id, input.approval, "подтверждение оплаты картой вручную");
   const t = await db.paymentTransaction.create({
     data: {
       clientId: input.clientId, legalEntityId: o.legalEntityId, outletId: o.id, shiftId: shift.id, provider: "manual", manual: true, channel: "CARD", kind: "PAYMENT", status: "APPROVED",
@@ -212,7 +216,7 @@ export async function reversePayment(actor: PosActor, id: string, input: z.infer
   if (t.kind !== "PAYMENT" || t.status !== "APPROVED") throw conflict("Вернуть можно только одобренную оплату");
   if (t.receiptId) throw conflict("Оплата уже закрыта чеком: оформите возврат по чеку");
   const o = await outletOf(ctx, t.outletId);
-  const approvedById = await approver(actor, t.legalEntityId, input.approval, "возврат оплаты, не попавшей в чек");
+  const approvedById = await approver(actor, t.legalEntityId, t.outletId, input.approval, "возврат оплаты, не попавшей в чек");
   const shift = await db.posShift.findFirst({ where: { outletId: o.id, status: "OPEN" }, select: { id: true } });
   const done = await db.paymentTransaction.findMany({ where: { parentId: t.id, kind: "REFUND", status: "APPROVED" } });
   const left = Number(t.amountKop) - done.reduce((a, r) => a + Number(r.amountKop), 0);

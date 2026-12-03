@@ -1,3 +1,4 @@
+import { assertOutlet } from "../auth/outlet-scope";
 import { assertUploadsAllowed } from "../demo";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -43,12 +44,37 @@ function isEntityType(t: string): t is EntityType {
 async function checkEntity(ctx: AuthCtx, type: EntityType, id: string) {
   let legalEntityId: string | null = null;
   switch (type) {
-    case "project": legalEntityId = (await db.openingProject.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
-    case "budgetItem": legalEntityId = (await db.budgetItem.findUnique({ where: { id }, include: { project: true } }))?.project.legalEntityId ?? null; break;
+    case "project": {
+      const row = await db.openingProject.findUnique({ where: { id }, select: { outletId: true, legalEntityId: true } });
+      if (!row) throw notFound("Объект не найден");
+      await assertOutlet(ctx, row.outletId, row.legalEntityId);
+      return;
+    }
+    case "budgetItem": {
+      const row = await db.budgetItem.findUnique({ where: { id }, select: { project: { select: { outletId: true, legalEntityId: true } } } });
+      if (!row) throw notFound("Объект не найден");
+      await assertOutlet(ctx, row.project.outletId, row.project.legalEntityId);
+      return;
+    }
     case "participant": legalEntityId = (await db.participant.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
-    case "transaction": legalEntityId = (await db.transaction.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
-    case "employee": legalEntityId = (await db.employee.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
-    case "purchaseOrder": legalEntityId = (await db.purchaseOrder.findUnique({ where: { id } }))?.legalEntityId ?? null; break;
+    case "transaction": {
+      const row = await db.transaction.findUnique({ where: { id }, select: { outletId: true, legalEntityId: true } });
+      if (!row) throw notFound("Объект не найден");
+      await assertOutlet(ctx, row.outletId, row.legalEntityId);
+      return;
+    }
+    case "employee": {
+      const row = await db.employee.findUnique({ where: { id }, select: { outletId: true, legalEntityId: true } });
+      if (!row) throw notFound("Объект не найден");
+      await assertOutlet(ctx, row.outletId, row.legalEntityId);
+      return;
+    }
+    case "purchaseOrder": {
+      const row = await db.purchaseOrder.findUnique({ where: { id }, select: { warehouse: { select: { outletId: true, legalEntityId: true } } } });
+      if (!row) throw notFound("Объект не найден");
+      await assertOutlet(ctx, row.warehouse.outletId, row.warehouse.legalEntityId);
+      return;
+    }
     case "document": {
       const d = await db.document.findUnique({ where: { id } });
       if (!d) throw notFound("Объект не найден");

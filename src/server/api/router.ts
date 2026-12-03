@@ -28,6 +28,7 @@ export interface RouteDef<B = unknown> {
   patch?: boolean;
   /** multipart/form-data — обработчик сам читает req.formData(). */
   multipart?: boolean;
+  maxBodyBytes?: number;
   /** Ответ 201 Created. */
   created?: boolean;
   /** Дополнительный лимит частоты (по IP) для чувствительных маршрутов. */
@@ -67,6 +68,7 @@ export function errorResponse(e: unknown) {
     return json({ error: { code: "validation", message: first ? `${first.path.join(".") || "Данные"}: ${first.message}` : "Ошибка валидации", details: z.flattenError(e) } }, 400);
   }
   const code = (e as { code?: string })?.code;
+  if (code === "P2034") return json({ error: { code: "conflict", message: "Запись уже изменена, обновите страницу и повторите" } }, 409);
   if (code === "P2002") return json({ error: { code: "conflict", message: "Запись с такими данными уже существует" } }, 409);
   if (code === "P2003") return json({ error: { code: "conflict", message: "Запись связана с другими данными и не может быть изменена" } }, 409);
   if (code === "P2025") return json({ error: { code: "not_found", message: "Не найдено" } }, 404);
@@ -74,19 +76,47 @@ export function errorResponse(e: unknown) {
   return json({ error: { code: "internal", message: "Внутренняя ошибка сервера" } }, 500);
 }
 
-/** Защита от CSRF: для изменяющих запросов Origin (если есть) должен совпадать с хостом. */
+/** Явный список для боевого прокси; без него доверяем только текущему origin запроса. */
 function checkOrigin(req: Request) {
   const origin = req.headers.get("origin");
-  if (!origin) return;
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  let originHost: string;
-  try {
-    originHost = new URL(origin).host;
-  } catch {
-    throw forbidden("Недопустимый Origin");
-  }
+  const site = req.headers.get("sec-fetch-site");
   const allowed = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (originHost !== host && !allowed.includes(origin)) throw forbidden("Запрос с чужого домена отклонён");
+  if (!origin) {
+    if (site === "cross-site" || site === "same-site") throw forbidden("Запрос без доверенного Origin");
+    return;
+  }
+  if (allowed.includes(origin)) return;
+  if (site === "cross-site" || origin !== new URL(req.url).origin) throw forbidden("Запрос с чужого домена отклонён");
+}
+
+async function boundedBody(req: Request, limit: number): Promise<ArrayBuffer> {
+  const declared = req.headers.get("content-length");
+  if (declared !== null && Number(declared) > limit) throw new AppError(413, "Слишком большой запрос", "too_large");
+  const reader = req.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        void reader.cancel().catch(() => undefined);
+        throw new AppError(413, "Слишком большой запрос", "too_large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
 }
 
 export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
@@ -125,9 +155,12 @@ export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
         assertGuestAllowed(ctx, method, path);
       }
       let body: unknown = undefined;
-      if (!route.multipart && (method === "POST" || method === "PATCH")) {
-        const text = await req.text();
-        if (text.length > 1_000_000) return json({ error: { code: "too_large", message: "Слишком большой запрос" } }, 413);
+      let handlerRequest = req;
+      if (route.multipart) {
+        const bytes = await boundedBody(req, route.maxBodyBytes ?? 16 * 1024 * 1024);
+        handlerRequest = new Request(req.url, { method: req.method, headers: req.headers, body: bytes });
+      } else if (method === "POST" || method === "PATCH") {
+        const text = new TextDecoder().decode(await boundedBody(req, route.maxBodyBytes ?? 1_000_000));
         let raw: unknown = {};
         if (text) {
           try {
@@ -142,7 +175,7 @@ export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
           body = raw;
         } else body = raw;
       }
-      const result = await route.handler({ req, ctx: ctx as AuthCtx, params, query: url.searchParams, body });
+      const result = await route.handler({ req: handlerRequest, ctx: ctx as AuthCtx, params, query: url.searchParams, body });
       if (result instanceof Response) return result;
       return json(result ?? { ok: true }, route.created ? 201 : 200);
     } catch (e) {

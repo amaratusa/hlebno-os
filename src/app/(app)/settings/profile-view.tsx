@@ -27,6 +27,7 @@ export function ProfileView({ user, privileged, sessions }: {
   const router = useRouter();
   const [pw, setPw] = useState({ current: "", next: "", repeat: "" });
   const [setup, setSetup] = useState<{ secret: string; uri: string; qr: string } | null>(null);
+  const [setupPassword, setSetupPassword] = useState("");
   const [code, setCode] = useState("");
   const [disable, setDisable] = useState({ password: "", code: "" });
   const [busy, setBusy] = useState(false);
@@ -42,9 +43,11 @@ export function ProfileView({ user, privileged, sessions }: {
       router.refresh();
     } catch (e) { err(e); } finally { setBusy(false); }
   }
-  async function start2fa() {
+  async function start2fa(e: React.FormEvent) {
+    e.preventDefault();
     try {
-      const r = await api<{ secret: string; otpauthUri: string }>("POST", "/auth/2fa/setup");
+      const r = await api<{ secret: string; otpauthUri: string }>("POST", "/auth/2fa/setup", { password: setupPassword });
+      setSetupPassword("");
       setSetup({ secret: r.secret, uri: r.otpauthUri, qr: await QRCode.toDataURL(r.otpauthUri, { margin: 1, width: 200 }) });
     } catch (e) { err(e); }
   }
@@ -110,7 +113,11 @@ export function ProfileView({ user, privileged, sessions }: {
           ) : (
             <div className="space-y-3 text-sm">
               {privileged && <p className="text-muted-foreground">Ваша роль имеет доступ к финансам или пользователям — 2FA настоятельно рекомендуется.</p>}
-              <Button size="sm" onClick={start2fa}><ShieldCheck /> Настроить 2FA</Button>
+              <form onSubmit={start2fa} className="space-y-2">
+                <Label htmlFor="setup-2fa-password">Подтвердите пароль</Label>
+                <Input id="setup-2fa-password" type="password" autoComplete="current-password" value={setupPassword} onChange={(e) => setSetupPassword(e.target.value)} required />
+                <Button type="submit" size="sm"><ShieldCheck /> Настроить 2FA</Button>
+              </form>
             </div>
           )}
         </Section>
