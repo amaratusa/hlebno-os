@@ -57,6 +57,9 @@ model Outlet {
   name          String
   city          String
   address       String?
+  /// Координаты точки для расчёта зон и маршрута. Задаются вручную, не из бесплатного геокодера Яндекса.
+  lat           Float?
+  lng           Float?
   status        OutletStatus @default(PLANNED)
   openingDate   DateTime?
   createdAt     DateTime     @default(now())
@@ -79,6 +82,9 @@ model Outlet {
   posFinanceSettings  PosFinanceSettings?
   paymentConfig       OutletPaymentConfig?
   paymentTransactions PaymentTransaction[]
+  deliveryZones       DeliveryZone[]
+  deliveryPaySettings DeliveryPaySettings?
+  courierShifts       CourierShift[]
 
   @@index([legalEntityId])
 }
@@ -133,6 +139,8 @@ model User {
   backupCodes      BackupCode[]
   productionTasks  ProductionTask[]     @relation("ProductionAssignee")
   deliveries       Delivery[]           @relation("DeliveryCourier")
+  courierShifts    CourierShift[]       @relation("CourierShiftUser")
+  deliveryPhotos   DeliveryPhoto[]      @relation("DeliveryPhotoAuthor")
   employee         Employee?            @relation("EmployeeUser")
   workTasks        WorkTask[]           @relation("WorkTaskAssignee")
   chatMemberships  ConversationMember[]
@@ -1235,6 +1243,8 @@ enum OrderSource {
   PHONE
   OUTLET
   MESSENGER
+  YANDEX_EDA
+  KUPER
   OTHER
 }
 
@@ -1269,6 +1279,12 @@ model Order {
   externalId     String?       @unique
   comment        String?
   createdById    String?
+  /// Секретная ссылка для гостя: /t/<token>.
+  trackingToken  String?       @unique
+  addressLat     Float?
+  addressLng     Float?
+  cancelReason   String?
+  problemReason  String?
   /// Чистая предоплата (аванс): принято минус возвращено. После выдачи — сумма, зачтённая в окончательном расчёте.
   prepaidKop     BigInt        @default(0)
   /// Сумма заказа до сборки по фактическому весу (заполняется при первой сборке).
@@ -1341,35 +1357,116 @@ model DeliveryZone {
   name        String
   priceKop    BigInt   @default(0)
   minOrderKop BigInt?
-  /// Доставка бесплатна, если сумма заказа (после скидки) не меньше этой.
+  /// Доставка бесплатна, если сумма заказа (после скидки) не меньше этой. Порог задаётся, может быть пустым.
   freeFromKop BigInt?
   description String?
   isActive    Boolean  @default(true)
+  /// Точка, к которой относится зона. Пусто — общая зона юрлица (как раньше).
+  outletId    String?
+  outlet      Outlet?  @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  /// Границы любой формы: GeoJSON Polygon {type,coordinates} или круг {type:"Circle",center:[lng,lat],radiusMeters}.
+  geometry    Json?
   createdAt   DateTime @default(now())
   orders      Order[]
+
+  @@index([outletId])
 }
 
 enum DeliveryStatus {
   PLANNED
   ASSIGNED
+  PICKED_UP
   IN_TRANSIT
   DELIVERED
   FAILED
+  PROBLEM
   CANCELLED
 }
 
+enum DeliveryCarrier {
+  OWN
+  AGGREGATOR
+}
+
 model Delivery {
-  id          String         @id @default(cuid())
-  orderId     String         @unique
-  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id          String          @id @default(cuid())
+  orderId     String          @unique
+  order       Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
   courierId   String?
-  courier     User?          @relation("DeliveryCourier", fields: [courierId], references: [id])
-  status      DeliveryStatus @default(PLANNED)
+  courier     User?           @relation("DeliveryCourier", fields: [courierId], references: [id])
+  status      DeliveryStatus  @default(PLANNED)
+  /// Кто везёт: свой курьер или курьер агрегатора.
+  carrier     DeliveryCarrier @default(OWN)
   scheduledAt DateTime?
+  pickedUpAt  DateTime?
   deliveredAt DateTime?
   comment     String?
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  distanceMeters Int?
+  cashToCollectKop BigInt     @default(0)
+  cashCollectedKop BigInt?
+  cashCollectedAt  DateTime?
+  lastLat     Float?
+  lastLng     Float?
+  lastLocatedAt DateTime?
+  tipKop      BigInt          @default(0)
+  tipAt       DateTime?
+  ratingScore Int?
+  ratingAt    DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  photos      DeliveryPhoto[]
+}
+
+/// Условия оплаты курьеров на точке: смена, заказ, километр, чаевые и бонусы включают отдельно.
+model DeliveryPaySettings {
+  id              String   @id @default(cuid())
+  outletId        String   @unique
+  outlet          Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  legalEntityId   String
+  shiftEnabled    Boolean  @default(false)
+  shiftKop        BigInt   @default(0)
+  perOrderEnabled Boolean  @default(false)
+  perOrderKop     BigInt   @default(0)
+  perKmEnabled    Boolean  @default(false)
+  /// Ставка за километр, в копейках.
+  perKmKop        BigInt   @default(0)
+  tipsEnabled     Boolean  @default(true)
+  bonusesEnabled  Boolean  @default(true)
+  updatedById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([legalEntityId])
+}
+
+model CourierShift {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation("CourierShiftUser", fields: [userId], references: [id], onDelete: Cascade)
+  outletId      String
+  outlet        Outlet    @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  legalEntityId String
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+  note          String?
+
+  @@index([userId, endedAt])
+  @@index([outletId, startedAt])
+}
+
+model DeliveryPhoto {
+  id          String   @id @default(cuid())
+  deliveryId  String
+  delivery    Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  storageKey  String
+  createdById String
+  createdBy   User     @relation("DeliveryPhotoAuthor", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([deliveryId])
 }
 
 enum CampaignStatus {
@@ -2068,6 +2165,10 @@ enum EarningKind {
   METRIC
   PENALTY
   ADJUST
+  TIP
+  DELIVERY_SHIFT
+  DELIVERY_ORDER
+  DELIVERY_KM
 }
 
 enum EarningStatus {

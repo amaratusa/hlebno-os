@@ -14,7 +14,7 @@ import { Section } from "@/components/kit/page";
 import { LinesEditor, lineAmount, newLine, parseQty, type EditLine } from "@/components/kit/lines-editor";
 import { api, ApiError } from "@/lib/api-client";
 import { formatRub, kopToInput, parseRubles } from "@/lib/money";
-import { options, ORDER_SOURCE_LABELS } from "@/lib/labels";
+import { options, DELIVERY_CARRIER_LABELS, ORDER_SOURCE_LABELS } from "@/lib/labels";
 
 type Opt = { value: string; label: string };
 export interface OrderOpts {
@@ -24,6 +24,7 @@ export interface OrderOpts {
 export interface OrderInitial {
   id?: string; legalEntityId?: string; outletId?: string | null; customerId?: string | null; source?: string; paymentStatus?: string; dueAt?: string | null;
   isDelivery?: boolean; address?: string | null; zoneId?: string | null; deliveryFeeKop?: number; discountKop?: number; promoCode?: { code: string } | null; comment?: string | null;
+  delivery?: { carrier?: string; cashToCollectKop?: number } | null;
   lines?: { productId: string | null; name: string; qtyMilli: number; priceKop: number }[];
 }
 
@@ -52,6 +53,7 @@ export function OrderForm({ initial, opts, onDone }: { initial: OrderInitial; op
     legalEntityId: initial.legalEntityId ?? opts.entities[0]?.value ?? "", outletId: initial.outletId ?? opts.outlets[0]?.value ?? "", customerId: initial.customerId ?? "",
     source: initial.source ?? "PHONE", paymentStatus: initial.paymentStatus ?? "UNPAID", dueAt: toLocal(initial.dueAt), isDelivery: initial.isDelivery ?? false,
     address: initial.address ?? "", zoneId: initial.zoneId ?? "", fee: initial.deliveryFeeKop ? kopToInput(initial.deliveryFeeKop) : "",
+    carrier: initial.delivery?.carrier ?? "OWN", cash: initial.delivery?.cashToCollectKop ? kopToInput(initial.delivery.cashToCollectKop) : "",
     discount: initial.discountKop && !initial.promoCode ? kopToInput(initial.discountKop) : "", promo: initial.promoCode?.code ?? "", comment: initial.comment ?? "",
   });
   const [lines, setLines] = useState<EditLine[]>(() =>
@@ -81,6 +83,7 @@ export function OrderForm({ initial, opts, onDone }: { initial: OrderInitial; op
       legalEntityId: f.legalEntityId, outletId: f.outletId || null, customerId: f.customerId || null, source: f.source, paymentStatus: f.paymentStatus,
       dueAt: f.dueAt ? new Date(f.dueAt).toISOString() : null, isDelivery: f.isDelivery, address: f.address || null, zoneId: f.zoneId || null,
       deliveryFeeKop: f.fee ? parseRubles(f.fee) ?? 0 : 0, discountKop: disc ?? 0, promoCode: f.promo || null, comment: f.comment || null, lines: out,
+      carrier: f.isDelivery ? f.carrier : undefined, cashToCollectKop: f.isDelivery ? parseRubles(f.cash || "0") ?? 0 : 0,
     };
     setBusy(true);
     try {
@@ -107,6 +110,8 @@ export function OrderForm({ initial, opts, onDone }: { initial: OrderInitial; op
             <div className="grid gap-1.5 sm:col-span-2"><Label htmlFor="o-addr">Адрес</Label><Input id="o-addr" value={f.address} onChange={(e) => set({ address: e.target.value })} /></div>
             <Pick label="Зона" value={f.zoneId} onChange={(v) => set({ zoneId: v })} opts={opts.zones} empty="Без зоны" />
             <div className="grid gap-1.5"><Label htmlFor="o-fee">Стоимость доставки, ₽</Label><Input id="o-fee" className="num" inputMode="decimal" placeholder={zone ? kopToInput(zone.priceKop) : ""} value={f.fee} onChange={(e) => set({ fee: e.target.value })} /></div>
+            <Pick label="Кто везёт" value={f.carrier} onChange={(v) => set({ carrier: v })} opts={options(DELIVERY_CARRIER_LABELS)} />
+            <div className="grid gap-1.5"><Label htmlFor="o-cash">Наложенный платёж, ₽</Label><Input id="o-cash" className="num" inputMode="decimal" value={f.cash} onChange={(e) => set({ cash: e.target.value })} /></div>
           </>
         )}
         <div className="grid gap-1.5"><Label htmlFor="o-promo">Промокод</Label><Input id="o-promo" value={f.promo} onChange={(e) => set({ promo: e.target.value.toUpperCase() })} /></div>
