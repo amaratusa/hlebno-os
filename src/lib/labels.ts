@@ -216,3 +216,6 @@ export function formatQty(milli: number | null | undefined, unit?: string): stri
   const s = (milli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 3 });
   return unit ? `${s} ${unit}` : s;
 }
+
+export const EDO_STATUS_LABELS = { NEW: "Новый", ACCEPTED: "Подписан", REJECTED: "Отклонён", NEEDS_CLARIFICATION: "Нужно уточнение" } as const;
+export const EDO_OPERATOR_LABELS = { EMULATOR: "Эмулятор ЭДО", DIADOC: "Диадок", SABY: "СБИС (Saby)", FILE: "Файл (вручную)" } as const;
