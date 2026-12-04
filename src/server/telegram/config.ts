@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 
 export function telegramConfig(env = process.env) {
-  const { HLEBNO_TELEGRAM_ENABLED, TELEGRAM_APPROVALS_BOT_TOKEN: token, TELEGRAM_APPROVALS_BOT_USERNAME: username, TELEGRAM_APPROVALS_WEBHOOK_SECRET: secret, TELEGRAM_APPROVALS_OS_ORIGIN: raw } = env;
+  const { HLEBNO_TELEGRAM_ENABLED, TELEGRAM_APPROVALS_BOT_TOKEN: rawToken, TELEGRAM_APPROVALS_BOT_USERNAME: username, TELEGRAM_APPROVALS_WEBHOOK_SECRET: secret, TELEGRAM_APPROVALS_OS_ORIGIN: raw } = env;
+  const token = rawToken?.trim();
   if (HLEBNO_TELEGRAM_ENABLED !== "1" || env.DEMO_MODE === "1" || !raw ||
       !token || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token) ||
       !username || !/^[a-z][a-z0-9_]{2,28}bot$/i.test(username) ||

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 /** Run only from a trusted terminal; inject secrets via environment, not argv. */
-const token = process.env.TELEGRAM_APPROVALS_BOT_TOKEN;
+const token = process.env.TELEGRAM_APPROVALS_BOT_TOKEN?.trim();
 const username = process.env.TELEGRAM_APPROVALS_BOT_USERNAME;
 const secret = process.env.TELEGRAM_APPROVALS_WEBHOOK_SECRET;
 const webhook = process.env.TELEGRAM_APPROVALS_WEBHOOK_URL;

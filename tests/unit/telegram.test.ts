@@ -28,6 +28,7 @@ describe("Telegram: границы доверия", () => {
       TELEGRAM_APPROVALS_BOT_USERNAME: "XlebnoTestBot", TELEGRAM_APPROVALS_WEBHOOK_SECRET: "synthetic_secret_test_only_123456", TELEGRAM_APPROVALS_OS_ORIGIN: "https://os.example.test",
     };
     expect(telegramConfig(env)?.origin).toBe("https://os.example.test");
+    expect(telegramConfig({ ...env, TELEGRAM_APPROVALS_BOT_TOKEN: ` ${env.TELEGRAM_APPROVALS_BOT_TOKEN}\n` })?.token).toBe(env.TELEGRAM_APPROVALS_BOT_TOKEN);
     expect(telegramConfig({ ...env, DEMO_MODE: "1" })).toBeNull();
     expect(telegramConfig({ ...env, TELEGRAM_APPROVALS_OS_ORIGIN: "http://os.example.test" })).toBeNull();
     expect(telegramConfig({ ...env, TELEGRAM_APPROVALS_OS_ORIGIN: "https://os.example.test/path" })).toBeNull();
