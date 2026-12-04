@@ -5,7 +5,7 @@ import type { AuthCtx } from "@/server/auth/context";
 const ctx = (email: string) => ({ user: { email } }) as unknown as AuthCtx;
 
 describe("демо-режим", () => {
-  afterEach(() => { delete process.env.DEMO_MODE; delete process.env.DEMO_GUEST_EMAIL; delete process.env.DEMO_GUEST_PASSWORD; });
+  afterEach(() => { delete process.env.DEMO_MODE; delete process.env.DEMO_GUEST_EMAIL; delete process.env.DEMO_GUEST_PASSWORD; delete process.env.BLOB_READ_WRITE_TOKEN; });
 
   it("вне демо ничего не ограничивает", () => {
     expect(() => assertUploadsAllowed()).not.toThrow();
@@ -28,5 +28,12 @@ describe("демо-режим", () => {
     expect(() => assertGuestAllowed(ctx("guest@x.local"), "POST", "/ai/ask")).not.toThrow();
     expect(() => assertGuestAllowed(ctx("guest@x.local"), "POST", "/ai/summary/refresh")).not.toThrow();
     expect(() => assertGuestAllowed(ctx("guest@x.local"), "PATCH", "/settings/ai.allowExternal")).toThrow();
+  });
+
+  it("в демо разрешает загрузку, если подключено постоянное хранилище", () => {
+    process.env.DEMO_MODE = "1";
+    expect(() => assertUploadsAllowed()).toThrow();
+    process.env.BLOB_READ_WRITE_TOKEN = "test-token";
+    expect(() => assertUploadsAllowed()).not.toThrow();
   });
 });

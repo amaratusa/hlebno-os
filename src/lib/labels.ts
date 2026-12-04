@@ -169,9 +169,10 @@ export const PRODUCTION_STATUS_LABELS = { PLANNED: "Запланировано",
 export const PAYMENT_METHOD_LABELS = { CASH: "Наличные", CARD: "Карта", SBP: "СБП", ONLINE: "Онлайн", MIXED: "Смешанная", OTHER: "Другое" } as const;
 export const SALE_SOURCE_LABELS = { MANUAL: "Вручную", IMPORT: "Импорт", IIKO: "iiko", SABY: "Saby", SITE: "Сайт", POS: "Касса" } as const;
 export const ORDER_STATUS_LABELS = { NEW: "Новый", CONFIRMED: "Подтверждён", IN_PRODUCTION: "В производстве", READY: "Готов", DELIVERING: "В доставке", DONE: "Выполнен", CANCELLED: "Отменён" } as const;
-export const ORDER_SOURCE_LABELS = { SITE: "Сайт", PHONE: "Телефон", OUTLET: "В магазине", MESSENGER: "Мессенджер", OTHER: "Другое" } as const;
+export const ORDER_SOURCE_LABELS = { SITE: "Сайт", PHONE: "Телефон", OUTLET: "В магазине", MESSENGER: "Мессенджер", YANDEX_EDA: "Яндекс Еда", KUPER: "Купер", OTHER: "Другое" } as const;
+export const DELIVERY_CARRIER_LABELS = { OWN: "Свой курьер", AGGREGATOR: "Курьер агрегатора" } as const;
 export const ORDER_PAYMENT_LABELS = { UNPAID: "Не оплачен", PARTIAL: "Частично", PAID: "Оплачен", REFUNDED: "Возврат" } as const;
-export const DELIVERY_STATUS_LABELS = { PLANNED: "Ожидает курьера", ASSIGNED: "Назначен курьер", IN_TRANSIT: "В пути", DELIVERED: "Доставлено", FAILED: "Не доставлено", CANCELLED: "Отменено" } as const;
+export const DELIVERY_STATUS_LABELS = { PLANNED: "Ожидает курьера", ASSIGNED: "Назначен курьер", PICKED_UP: "Забран", IN_TRANSIT: "В пути", DELIVERED: "Доставлено", FAILED: "Не доставлено", PROBLEM: "Проблема", CANCELLED: "Отменено" } as const;
 export const CAMPAIGN_STATUS_LABELS = { PLANNED: "Запланирована", ACTIVE: "Идёт", DONE: "Завершена", CANCELLED: "Отменена" } as const;
 export const PAY_TYPE_LABELS = { HOURLY: "Почасовая", SHIFT: "За смену", MONTHLY: "Оклад" } as const;
 export const EMPLOYEE_STATUS_LABELS = { ACTIVE: "Работает", FIRED: "Уволен" } as const;
@@ -216,3 +217,6 @@ export function formatQty(milli: number | null | undefined, unit?: string): stri
   const s = (milli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 3 });
   return unit ? `${s} ${unit}` : s;
 }
+
+export const EDO_STATUS_LABELS = { NEW: "Новый", ACCEPTED: "Подписан", REJECTED: "Отклонён", NEEDS_CLARIFICATION: "Нужно уточнение" } as const;
+export const EDO_OPERATOR_LABELS = { EMULATOR: "Эмулятор ЭДО", DIADOC: "Диадок", SABY: "СБИС (Saby)", FILE: "Файл (вручную)" } as const;

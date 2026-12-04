@@ -8,7 +8,7 @@ import { PurchaseOrderForm } from "../order-form";
 
 export const metadata: Metadata = { title: "Новая заявка" };
 
-export default async function NewPurchasePage({ searchParams }: { searchParams: Promise<{ supplierId?: string; lines?: string }> }) {
+export default async function NewPurchasePage({ searchParams }: { searchParams: Promise<{ supplierId?: string; warehouseId?: string; lines?: string }> }) {
   const ctx = await requirePagePerm("purchasing.edit");
   const sp = await searchParams;
   const [entities, suppliers, warehouses, items] = await Promise.all([legalEntityOptions(ctx), supplierOptions(), warehouseOptions(ctx), stockItemOptions(["RAW", "PACKAGING", "OTHER"])]);
@@ -17,6 +17,7 @@ export default async function NewPurchasePage({ searchParams }: { searchParams: 
     const [itemId, q, p] = s.split(":");
     return { itemId, qtyMilli: Number(q) || 0, priceKop: Number(p) || 0 };
   }).filter((l) => items.some((i) => i.value === l.itemId));
+  const warehouse = warehouses.find(w => w.value === sp.warehouseId);
   const missing = !suppliers.length ? "поставщика" : !warehouses.length ? "склад" : !items.length ? "номенклатуру сырья" : null;
   return (
     <>
@@ -25,7 +26,7 @@ export default async function NewPurchasePage({ searchParams }: { searchParams: 
       {missing ? (
         <EmptyState title={`Сначала заведите ${missing}`} description="Заявка ссылается на поставщика, склад приёмки и позиции номенклатуры." />
       ) : (
-        <PurchaseOrderForm initial={{ supplierId: sp.supplierId, lines }} entities={entities} suppliers={suppliers} warehouses={warehouses}
+        <PurchaseOrderForm initial={{ supplierId: suppliers.some(s => s.value === sp.supplierId) ? sp.supplierId : undefined, warehouseId: warehouse?.value, legalEntityId: warehouse?.legalEntityId, lines }} entities={entities} suppliers={suppliers} warehouses={warehouses}
           items={items.map((i) => ({ value: i.value, label: i.label, unit: i.unit, priceKop: i.costKop }))} />
       )}
     </>

@@ -2,6 +2,7 @@ import { db } from "../db";
 import { forbidden, unauthorized } from "../errors";
 import { hashToken } from "./crypto";
 import { ALL_ENTITIES_ROLES, pinSessionPermissions, resolvePermissions, type Permission } from "./permissions";
+import { factorRequired, PENDING_MS } from "./privileged-policy";
 import type { RoleCode } from "@/lib/labels";
 
 export const SESSION_COOKIE = "hos_session";
@@ -25,8 +26,11 @@ export interface AuthCtx {
   legalEntityIds: string[];
   ip: string | null;
   twoFactorPending: boolean;
+  twoFactorSetupRequired?: boolean;
+  stepUpAt?: Date | null;
   /** Сессия открыта на кассовом компьютере точки (вход по PIN или вход руководителя с экрана кассы). */
   terminal?: { id: string; outletId: string } | null;
+  posSessionOutletId?: string;
   /** Вход по PIN: права урезаны до кассовых, кабинет системы на кассе не открывается. */
   viaPin?: boolean;
   /** Рядовой сотрудник с правом кассы вне кассы точки: касса ему доступна только на кассовом компьютере по PIN. */
@@ -63,6 +67,10 @@ export async function resolveSession(token: string | undefined | null, ip: strin
     await db.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date() } });
   }
   const role = u.role as RoleCode;
+  const required = factorRequired(role);
+  const twoFactorSetupRequired = required && !u.totpEnabled;
+  const twoFactorPending = session.twoFactorPending || (required && !session.secondFactorAt);
+  if ((twoFactorPending && required && now - session.createdAt.getTime() > PENDING_MS) || (required && session.viaPin)) return null;
   let legalEntityIds: string[];
   if (ALL_ENTITIES_ROLES.includes(role)) {
     legalEntityIds = (await db.legalEntity.findMany({ select: { id: true } })).map((e) => e.id);
@@ -74,11 +82,13 @@ export async function resolveSession(token: string | undefined | null, ip: strin
   return {
     sessionId: session.id,
     user: { id: u.id, email: u.email, name: u.name, role, totpEnabled: u.totpEnabled, mustChangePassword: u.mustChangePassword },
-    permissions: session.viaPin ? pinSessionPermissions(base) : cabinetPermissions(base),
+    permissions: twoFactorPending ? new Set() : session.viaPin ? pinSessionPermissions(base) : cabinetPermissions(base),
     posOnTerminal,
     legalEntityIds,
     ip,
-    twoFactorPending: session.twoFactorPending,
+    twoFactorPending,
+    twoFactorSetupRequired,
+    stepUpAt: session.stepUpAt,
     terminal: session.terminal && !session.terminal.revokedAt ? { id: session.terminal.id, outletId: session.terminal.outletId } : null,
     viaPin: session.viaPin,
   };

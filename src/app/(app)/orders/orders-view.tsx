@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,21 +12,24 @@ import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { options, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
 import { ORDER_TONE } from "./shared";
+import { CarrierBadge, SourceBadge } from "@/components/delivery/source-badge";
 
 interface Row {
   id: string; number: number; status: keyof typeof ORDER_STATUS_LABELS; source: keyof typeof ORDER_SOURCE_LABELS; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS;
   dueAt: string | null; createdAt: string; isDelivery: boolean; address: string | null; totalKop: number; prepaidKop?: number; externalId: string | null;
   customer: { name: string; phone: string | null } | null; outlet: { name: string } | null; lines: { name: string }[];
+  delivery?: { carrier?: string; status?: string } | null;
 }
 const OPEN = ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"];
 
 export function OrdersView({ rows, canEdit }: { rows: Row[]; canEdit: boolean }) {
   const router = useRouter();
+  useEffect(() => { const t = setInterval(() => router.refresh(), 8000); return () => clearInterval(t); }, [router]);
   const open = rows.filter((r) => OPEN.includes(r.status));
   const add = canEdit && <Button size="sm" asChild><Link href="/orders/new"><Plus /> Заказ</Link></Button>;
   return (
     <>
-      <PageHeader title="Заказы" description="Предзаказы, заказы по телефону и с сайта (через API с ключом). Статусы: новый → подтверждён → в производстве → готов → в доставке → выполнен." actions={<><ExportMenu kind="orders" />{add}</>} />
+      <PageHeader title="Заказы" description="Единая лента: сайт, телефон, точка, Яндекс Еда и Купер. Значок канала показывает источник. Список обновляется сам." actions={<><ExportMenu kind="orders" />{add}</>} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric label="Новых" value={String(rows.filter((r) => r.status === "NEW").length)} tone={rows.some((r) => r.status === "NEW") ? "warning" : "default"} />
         <Metric label="В работе" value={String(open.length)} />
@@ -50,7 +54,7 @@ export function OrdersView({ rows, canEdit }: { rows: Row[]; canEdit: boolean })
             { key: "c", header: "Клиент / позиции", cell: (r) => (
               <div className="min-w-0 max-w-[340px]"><div className="truncate">{r.customer?.name ?? "Без клиента"}{r.isDelivery && <Pill tone="info" className="ml-1.5">доставка</Pill>}</div><div className="truncate text-xs text-muted-foreground">{r.lines.map((l) => l.name).join(", ")}</div></div>
             ) },
-            { key: "src", header: "Источник", hideSm: true, cell: (r) => <span className="text-muted-foreground">{ORDER_SOURCE_LABELS[r.source]}</span> },
+            { key: "src", header: "Канал", hideSm: true, cell: (r) => <div className="flex flex-wrap gap-1"><SourceBadge source={r.source} />{r.isDelivery && <CarrierBadge carrier={r.delivery?.carrier ?? "OWN"} />}</div> },
             { key: "sum", header: "Сумма", align: "right", sort: (r) => r.totalKop, cell: (r) => <span className="num">{formatRub(r.totalKop)}{r.paymentStatus === "PAID" && <span className="ml-1 text-xs text-olive">✓</span>}{r.paymentStatus === "PARTIAL" && <span className="block text-xs text-warning">внесено {formatRub(r.prepaidKop ?? 0)}</span>}</span> },
             { key: "st", header: "Статус", cell: (r) => <Pill tone={ORDER_TONE[r.status]}>{ORDER_STATUS_LABELS[r.status]}</Pill> },
           ]}

@@ -1,8 +1,9 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { createHash } from "node:crypto";
 import { db } from "../../db";
 import { audit } from "../../audit";
-import { assertEntity, assertPerm, type AuthCtx } from "../../auth/context";
-import { badRequest, notFound } from "../../errors";
+import { assertPerm, type AuthCtx } from "../../auth/context";
+import { badRequest, conflict, notFound } from "../../errors";
 import { serialize } from "../common";
 import { MAX_IMPORT_BYTES, readTable } from "../import";
 import { abc, enoughForAbc, summarize, xyz, type SaleLite } from "@/lib/calc/sales";
@@ -14,7 +15,7 @@ import type { z } from "zod";
 async function outletOf(ctx: AuthCtx, id: string) {
   const o = await db.outlet.findUnique({ where: { id } });
   if (!o) throw notFound("Точка не найдена");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.id, o.legalEntityId);
   return o;
 }
 
@@ -27,8 +28,10 @@ function range(q: { from?: string; to?: string }) {
 export async function listSales(ctx: AuthCtx, q: { from?: string; to?: string; outletId?: string }) {
   assertPerm(ctx, "sales.view");
   const r = range(q);
+  const point = await assignedOutlet(ctx);
+  const outletId = point?.id ?? q.outletId;
   const rows = await db.sale.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, soldAt: { gte: r.gte, lt: r.lt }, ...(q.outletId ? { outletId: q.outletId } : {}) },
+    where: { legalEntityId: { in: ctx.legalEntityIds }, soldAt: { gte: r.gte, lt: r.lt }, outletId },
     include: { outlet: { select: { id: true, name: true } }, lines: true },
     orderBy: { soldAt: "desc" },
     take: 5000,
@@ -67,9 +70,10 @@ export async function createSale(ctx: AuthCtx, input: z.infer<typeof saleSchema>
 
 export async function deleteSale(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "sales.edit");
-  const s = await db.sale.findUnique({ where: { id }, include: { lines: true } });
+  const s = await db.sale.findUnique({ where: { id }, include: { lines: true, posReceipt: { select: { id: true } } } });
   if (!s) throw notFound("Продажа не найдена");
-  assertEntity(ctx, s.legalEntityId);
+  await assertOutlet(ctx, s.outletId, s.legalEntityId);
+  if (s.source === "POS" || s.posReceipt) throw conflict("Кассовый чек нельзя удалить из журнала. Оформите возврат или отмену на кассе.");
   await db.sale.delete({ where: { id } });
   await audit(ctx, "sale.deleted", "sale", id, { summary: `${Number(s.totalKop) / 100} ₽`, before: s });
   return { ok: true };
@@ -134,7 +138,7 @@ export async function prepaymentSummary(legalEntityIds: string[], r: { gte: Date
       select: { kind: true, amountKop: true, cashKop: true, cardKop: true, offsetKop: true },
     }),
     db.order.findMany({
-      where: { legalEntityId: { in: legalEntityIds }, prepaidKop: { gt: 0 }, settledAt: null, status: { not: "CANCELLED" }, ...(outletId ? { OR: [{ outletId }, { outletId: null }] } : {}) },
+      where: { deliverySimulation: false, legalEntityId: { in: legalEntityIds }, prepaidKop: { gt: 0 }, settledAt: null, status: { not: "CANCELLED" }, ...(outletId ? { outletId } : {}) },
       select: { prepaidKop: true },
     }),
   ]);
@@ -151,13 +155,15 @@ export async function prepaymentSummary(legalEntityIds: string[], r: { gte: Date
 export async function salesAnalytics(ctx: AuthCtx, q: { from?: string; to?: string; outletId?: string }) {
   assertPerm(ctx, "sales.view");
   const r = range(q);
+  const point = await assignedOutlet(ctx);
+  const outletId = point?.id ?? q.outletId;
   const [rows, outlets, prepayments] = await Promise.all([
     db.sale.findMany({
-      where: { legalEntityId: { in: ctx.legalEntityIds }, soldAt: { gte: r.gte, lt: r.lt }, ...(q.outletId ? { outletId: q.outletId } : {}) },
+      where: { legalEntityId: { in: ctx.legalEntityIds }, soldAt: { gte: r.gte, lt: r.lt }, outletId },
       include: { lines: true },
     }),
-    db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, select: { id: true, name: true } }),
-    prepaymentSummary(ctx.legalEntityIds, r, q.outletId),
+    db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, id: point?.id }, select: { id: true, name: true } }),
+    prepaymentSummary(ctx.legalEntityIds, r, outletId),
   ]);
   const lite: SaleLite[] = rows.map((s) => ({
     outletId: s.outletId, soldAt: s.soldAt.toISOString(), totalKop: Number(s.totalKop), discountKop: Number(s.discountKop), paymentMethod: s.paymentMethod, isReturn: s.isReturn,

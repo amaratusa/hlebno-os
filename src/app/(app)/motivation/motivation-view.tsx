@@ -21,6 +21,7 @@ import { formatRub, parseRubles } from "@/lib/money";
 import { ROLE_LABELS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { teamEarnings } from "@/server/services/earnings";
+import { RoleNormsSection, TeamCoachSection } from "@/components/coach/role-coach";
 
 type Data = Awaited<ReturnType<typeof teamEarnings>>;
 type RowT = Data["rows"][number];
@@ -117,6 +118,8 @@ export function MotivationView({ data, canPayroll, me }: { data: Data; canPayrol
         />
       </Section>
 
+      <TeamCoachSection />
+      <RoleNormsSection />
       <ExpirySection data={data} />
       <WeakTeamSection data={data} />
       <RatingsSection className="mt-4" />
@@ -543,7 +546,7 @@ function PayrollDialog({ month, canApprove, onClose, onSaved }: { month: string;
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Закрыть</Button>
           {sheet && sheet.status === "APPROVED" && canApprove && <Button variant="outline" onClick={reopen}>Вернуть в черновик</Button>}
-          {sheet && sheet.status !== "APPROVED" && <Button onClick={approve} disabled={!canApprove || !sheet.totalKop} title={canApprove ? undefined : "Утверждает финансист, бухгалтер или собственник"}><Check data-icon="inline-start" />Утвердить и начислить</Button>}
+          {sheet && sheet.status !== "APPROVED" && <Button onClick={approve} disabled={!canApprove || !sheet.totalKop} title={canApprove ? undefined : "Утверждает собственник или генеральный директор"}><Check data-icon="inline-start" />Утвердить и начислить</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

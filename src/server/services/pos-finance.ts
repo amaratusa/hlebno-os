@@ -110,22 +110,27 @@ async function upsertIncome(
   },
 ) {
   const existing = await tx.transaction.findFirst({ where: { importHash: params.importHash } });
-  if (params.amountKop <= 0) {
+  if (params.amountKop === 0) {
     if (existing && existing.status !== "CANCELLED") {
       await tx.transaction.update({ where: { id: existing.id }, data: { status: "CANCELLED", amountKop: BigInt(0) } });
     }
     return existing ? { id: existing.id, skipped: true } : { id: null, skipped: true };
   }
+  const refund = params.amountKop < 0;
+  const categoryId = refund ? (await tx.financeCategory.upsert({
+    where: { name_kind: { name: "Возвраты кассы", kind: "EXPENSE" } }, update: {},
+    create: { name: "Возвраты кассы", kind: "EXPENSE", group: "REVENUE", isSystem: true },
+  })).id : params.categoryId;
   const data = {
     legalEntityId: params.legalEntityId,
     accountId: params.accountId,
     outletId: params.outletId,
-    categoryId: params.categoryId,
-    kind: "INCOME" as const,
+    categoryId,
+    kind: refund ? "EXPENSE" as const : "INCOME" as const,
     status: "COMPLETED" as const,
-    amountKop: BigInt(params.amountKop),
+    amountKop: BigInt(Math.abs(params.amountKop)),
     date: params.date,
-    description: params.description,
+    description: refund ? params.description.replace("Выручка кассы", "Возвраты кассы") : params.description,
     importHash: params.importHash,
     source: params.source,
     sourceId: params.sourceId,
@@ -262,21 +267,13 @@ export async function postClosedShiftFinance(shiftId: string, userId?: string | 
 }
 
 async function postDayRevenue(tx: TxClient, outletId: string, date: string, settings: { cashAccountId: string; cardAccountId: string; legalEntityId?: string }, categoryId: string, userId?: string | null) {
-  const start = parseDateOnly(date);
+  const start = new Date(`${date}T00:00:00+03:00`);
   const next = new Date(start.getTime() + 24 * 3600 * 1000);
+  const window = { gte: start, lt: next };
   const shifts = await tx.posShift.findMany({
-    where: { outletId, status: "CLOSED", closedAt: { gte: start, lt: next } },
+    where: { outletId, status: "CLOSED", OR: [{ closedAt: window }, { closedAt: null, openedAt: window }] },
     include: SHIFT_INCLUDE,
   });
-  // Смены без closedAt (не должно быть у CLOSED) — подстрахуемся по openedAt на эту дату.
-  const more = await tx.posShift.findMany({
-    where: { outletId, status: "CLOSED", id: { notIn: shifts.map((x) => x.id) } },
-    include: SHIFT_INCLUDE,
-  });
-  for (const s of more) {
-    const d = s.closedAt ? shiftBusinessDate(s.closedAt) : shiftBusinessDate(s.openedAt);
-    if (d === date) shifts.push(s);
-  }
   const split = shifts.reduce((a, s) => {
     const p = splitFromTotals(totalsOf(s));
     return { cashKop: a.cashKop + p.cashKop, cardKop: a.cardKop + p.cardKop, netKop: a.netKop + p.netKop };

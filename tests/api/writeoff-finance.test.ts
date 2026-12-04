@@ -81,7 +81,7 @@ describe("акты списания", () => {
     const tech = await userClient("TECHNOLOGIST", { entities: [entityId] });
     const seller = await userClient("SELLER", { entities: [entityId] });
     await db.employee.create({ data: { legalEntityId: entityId, outletId: s.outlet.id, userId: seller.user.id, fullName: "Продавец тест", position: "Продавец" } });
-    const manager = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const manager = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
 
     const draft = await keeper.c.call("POST", "/write-off-acts", {
       warehouseId: s.wh.id, date: "2026-11-21", reason: "TASTING",

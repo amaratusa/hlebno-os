@@ -29,6 +29,9 @@ export const PERMISSIONS = {
   "purchasing.view": "Закупки: заявки поставщикам",
   "purchasing.edit": "Закупки: создание заявок и приёмка",
   "purchasing.approve": "Закупки: подтверждение и отправка заявок",
+  "edo.view": "ЭДО: входящие документы (УПД)",
+  "edo.edit": "ЭДО: сопоставление позиций, приёмка по УПД, получение новых документов",
+  "edo.sign": "ЭДО: подписание, отклонение и запрос уточнения по УПД",
   "sales.view": "Продажи: просмотр и аналитика",
   "sales.edit": "Продажи: ввод и импорт",
   "orders.view": "Заказы: просмотр",
@@ -51,7 +54,8 @@ export const PERMISSIONS = {
   "ai.use": "AI-ассистент",
   "integrations.manage": "Интеграции: настройки и синхронизация",
   "users.manage": "Пользователи и роли",
-  "settings.manage": "Настройки компании, точек, счетов",
+  "settings.manage": "Настройки компании и точек",
+  "finance.accounts.manage": "Финансы: настройка счетов",
   "audit.view": "Журнал действий",
   "messenger.use": "Мессенджер: личные сообщения и чаты, в которых состоит сотрудник",
   "messenger.moderate": "Мессенджер: модерация сообщений, управление группами и каналами",
@@ -65,7 +69,7 @@ export const PERMISSIONS = {
 export type Permission = keyof typeof PERMISSIONS;
 export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as Permission[];
 
-const FINANCE_FULL: Permission[] = ["finance.view", "finance.request", "finance.edit", "finance.approve", "finance.import", "finance.export"];
+const FINANCE_FULL: Permission[] = ["finance.view", "finance.request", "finance.edit", "finance.import", "finance.export"];
 
 /** Базовые наборы разрешений по ролям. Индивидуальные ALLOW/DENY применяются поверх. */
 const TASKS: Permission[] = ["tasks.view", "tasks.edit"];
@@ -77,25 +81,25 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   OWNER: ALL_PERMISSIONS.filter((p) => p !== "earnings.own"),
   CEO: ALL_PERMISSIONS.filter((p) => p !== "users.manage" && p !== "delivery.own" && p !== "earnings.own"),
   ADMIN: [
-    "dashboard.view", "users.manage", "settings.manage", "integrations.manage", "audit.view", "opening.view", "suppliers.view",
-    "assortment.view", "staff.view", "staff.edit", "documents.view", "documents.edit", ...TASKS, ...CHAT, "messenger.moderate", "pos.outletStats", ...EARN,
+    "dashboard.view", "users.manage", "settings.manage", "suppliers.view",
+    "assortment.view", "staff.view", "staff.edit", ...TASKS, ...CHAT, "messenger.moderate", ...EARN,
   ],
   FINANCE_MANAGER: [
-    "dashboard.view", ...FINANCE_FULL, "opening.view", "opening.edit", "opening.payments.confirm",
+    "dashboard.view", ...FINANCE_FULL, "opening.view", "opening.edit",
     "investments.view", "suppliers.view", "suppliers.edit", "audit.view",
-    "sales.view", "analytics.view", "purchasing.view", "purchasing.approve", "warehouse.view", "assortment.view",
+    "sales.view", "analytics.view", "purchasing.view", "purchasing.approve", "warehouse.view", "assortment.view", "edo.view", "edo.edit", "edo.sign",
     "documents.view", "documents.edit", "staff.view", "staff.pay", "marketing.view", "ai.use", ...TASKS, ...CHAT, ...EARN, "earnings.manage",
   ],
   ACCOUNTANT: [
     "dashboard.view", "finance.view", "finance.request", "finance.edit", "finance.import", "finance.export",
     "opening.view", "investments.view", "suppliers.view",
-    "sales.view", "purchasing.view", "warehouse.view", "documents.view", "documents.edit", "staff.view", "staff.pay", ...TASKS, ...CHAT, ...EARN,
+    "sales.view", "purchasing.view", "warehouse.view", "documents.view", "documents.edit", "staff.view", "staff.pay", "edo.view", ...TASKS, ...CHAT, ...EARN,
   ],
   OUTLET_MANAGER: [
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
     "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "warehouse.writeoff.approve", "purchasing.view", "purchasing.edit", "production.view",
-    "assortment.view", "documents.view", "analytics.view", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", "pos.outletStats", ...EARN, "earnings.manage",
+    "edo.view", "edo.edit", "edo.sign", "assortment.view", "documents.view", "analytics.view", "ai.use", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", "pos.outletStats", ...EARN, "earnings.manage",
   ],
   TECHNOLOGIST: [
     "dashboard.view", "suppliers.view", "recipes.view", "recipes.edit", "production.view", "production.edit",
@@ -122,7 +126,19 @@ export function resolvePermissions(role: RoleCode, overrides: { permission: stri
     if (o.effect === "ALLOW") set.add(p);
     else set.delete(p);
   }
+  for (const p of set) if (!roleCanHoldPermission(role, p)) set.delete(p);
   return set;
+}
+
+/** These boundaries are not delegable by an individual override. */
+export function roleCanHoldPermission(role: RoleCode, p: Permission): boolean {
+  if (p === "users.manage" && role !== "OWNER" && role !== "ADMIN") return false;
+  if (["finance.accounts.manage", "finance.approve", "opening.payments.confirm"].includes(p) && role !== "OWNER" && role !== "CEO") return false;
+  if (role === "ADMIN") {
+    if (/^(finance|investments|opening|analytics|ai|sales|documents|edo)\./.test(p) ||
+        ["audit.view", "staff.pay", "earnings.manage", "pos.outletStats", "integrations.manage"].includes(p)) return false;
+  }
+  return true;
 }
 
 /**

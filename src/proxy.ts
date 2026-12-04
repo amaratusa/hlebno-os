@@ -7,7 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(req: NextRequest) {
   const hasSession = req.cookies.has("hos_session");
   const { pathname } = req.nextUrl;
-  const publicPage = ["/login", "/forgot-password", "/reset-password", "/terminal"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/");
+  const publicPage = ["/login", "/forgot-password", "/reset-password", "/terminal"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/") || pathname.startsWith("/t/");
   if (!hasSession && !publicPage) {
     const url = req.nextUrl.clone();
     // Кассовый компьютер точки: вместо формы входа — экран «Добро пожаловать» со списком кассиров.

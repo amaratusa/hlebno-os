@@ -14,12 +14,24 @@ const optDateTime = isoDateTime.nullish().or(z.literal("")).transform((v) => (v 
 const phone = z.string().trim().max(30).regex(/^[+\d\s()-]*$/, "Телефон: цифры, +, пробелы, скобки").nullish().transform((v) => (v ? v : null));
 const email = z.string().trim().toLowerCase().email("Некорректный email").nullish().or(z.literal("")).transform((v) => (v ? v : null));
 const entity = z.string().min(1, "Выберите юрлицо");
+const optCoord = z.preprocess((v) => {
+  if (v === "" || v == null) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}, z.number().optional());
 
 // ── Ассортимент ──
-export const productCategorySchema = z.object({ name: reqText(100), sortOrder: z.number().int().min(0).max(10000).default(0) });
+export const productCategorySchema = z.object({
+  name: reqText(100),
+  /** Префикс артикулов: 2–4 заглавные буквы или цифры. Пусто — подберётся по названию. */
+  skuPrefix: z.string().trim().transform((v) => v.toUpperCase().replace(/[\s-]/g, "")).pipe(z.string().regex(/^([A-ZА-ЯЁ0-9]{2,4})?$/, "Префикс — 2–4 буквы или цифры, например ХЛ")).nullish().transform((v) => (v ? v : null)),
+  sortOrder: z.number().int().min(0).max(10000).default(0),
+});
 export const productSchema = z.object({
   name: reqText(200),
+  /** Пусто — артикул присвоится автоматически по категории (ПРЕФИКС-0001). */
   sku: optText(60),
+  pluCode: z.string().trim().regex(/^\d{1,6}$/, "PLU — до 6 цифр").nullish().or(z.literal("")).transform((v) => (v ? v : null)),
   barcode: z.string().trim().regex(/^\d{8,14}$/, "Штрихкод — 8–14 цифр").nullish().or(z.literal("")).transform((v) => (v ? v : null)),
   categoryId: optId,
   description: optText(4000),
@@ -213,7 +225,7 @@ export const orderBase = z
     legalEntityId: entity,
     outletId: optId,
     customerId: optId,
-    source: z.enum(["SITE", "PHONE", "OUTLET", "MESSENGER", "OTHER"]).default("PHONE"),
+    source: z.enum(["SITE", "PHONE", "OUTLET", "MESSENGER", "YANDEX_EDA", "KUPER", "OTHER"]).default("PHONE"),
     paymentStatus: z.enum(["UNPAID", "PARTIAL", "PAID", "REFUNDED"]).default("UNPAID"),
     dueAt: optDateTime,
     isDelivery: z.boolean().default(false),
@@ -223,19 +235,52 @@ export const orderBase = z
     discountKop: kop.default(0),
     promoCode: optText(40),
     comment: optText(2000),
+    carrier: z.enum(["OWN", "AGGREGATOR"]).optional(),
+    addressLat: z.number().min(-90).max(90).nullish(),
+    addressLng: z.number().min(-180).max(180).nullish(),
+    cashToCollectKop: kop.default(0),
     lines: z.array(orderLine).min(1, "Добавьте хотя бы одну позицию").max(200),
   });
 export const orderRefine = (v: { isDelivery: boolean; address: string | null }, c: z.RefinementCtx) => {
   if (v.isDelivery && !v.address) c.addIssue({ code: "custom", path: ["address"], message: "Для доставки укажите адрес" });
 };
 export const orderSchema = orderBase.superRefine(orderRefine);
-export const orderStatusSchema = z.object({ status: z.enum(["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING", "DONE", "CANCELLED"]) });
-export const deliveryZoneSchema = z.object({ name: reqText(120), priceKop: kop.default(0), minOrderKop: optKop, freeFromKop: optKop, description: optText(1000), isActive: z.boolean().default(true) });
+export const orderStatusSchema = z.object({
+  status: z.enum(["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING", "DONE", "CANCELLED"]),
+  reason: optText(500),
+});
+export const deliveryZoneSchema = z.object({
+  name: reqText(120), priceKop: kop.default(0), minOrderKop: optKop, freeFromKop: optKop,
+  description: optText(1000), isActive: z.boolean().default(true), outletId: optId,
+  geometry: z.unknown().nullish(),
+  circleLat: optCoord, circleLng: optCoord, radiusMeters: optCoord,
+});
 export const deliveryUpdateSchema = z.object({
   courierId: optId,
-  status: z.enum(["PLANNED", "ASSIGNED", "IN_TRANSIT", "DELIVERED", "FAILED", "CANCELLED"]),
+  status: z.enum(["PLANNED", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "FAILED", "PROBLEM", "CANCELLED"]),
   scheduledAt: optDateTime,
   comment: optText(1000),
+  problemReason: optText(500),
+  distanceMeters: z.number().int().min(0).max(1_000_000).nullish(),
+});
+export const deliveryPaySettingsSchema = z.object({
+  shiftEnabled: z.boolean().default(false),
+  shiftKop: kop.default(0),
+  perOrderEnabled: z.boolean().default(false),
+  perOrderKop: kop.default(0),
+  perKmEnabled: z.boolean().default(false),
+  perKmKop: kop.default(0),
+  tipsEnabled: z.boolean().default(true),
+  bonusesEnabled: z.boolean().default(true),
+});
+export const aggregatorStatusSchema = z.object({
+  status: z.enum(["NEW", "ACCEPTED_BY_RESTAURANT", "COOKING", "READY", "TAKEN_BY_COURIER", "DELIVERED", "CANCELLED"]),
+});
+export const emulatorOrderSchema = z.object({
+  source: z.enum(["YANDEX_EDA", "KUPER"]),
+  carrier: z.enum(["OWN", "AGGREGATOR"]).default("AGGREGATOR"),
+  outletId: z.string().min(1),
+  lines: z.array(z.object({ name: reqText(200), qtyMilli: qtyPositive, priceKop: kop })).min(1).max(50).default([{ name: "Хлеб «Демо»", qtyMilli: 1000, priceKop: 12000 }]),
 });
 export const campaignSchema = z
   .object({

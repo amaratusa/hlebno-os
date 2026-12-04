@@ -1,3 +1,4 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { assertPerm, can, type AuthCtx } from "../../auth/context";
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
@@ -21,6 +22,9 @@ export const employeeDef: ResourceDef = {
   include: { outlet: { select: { id: true, name: true } }, user: { select: { id: true, email: true, role: true } } },
   present: hidePay,
   prepare: async (ctx, data, before) => {
+    if (ctx.user.role === "OUTLET_MANAGER" && (data.userId ?? null) !== (before?.userId ?? null)) {
+      throw forbidden("Привязку учётной записи может менять только руководство компании");
+    }
     // Без права staff.pay ставку изменить нельзя: сохраняем прежнюю.
     if (!can(ctx, "staff.pay")) data.rateKop = before ? before.rateKop : null;
     if (data.firedOn && data.hiredOn && (data.firedOn as Date) < (data.hiredOn as Date)) throw badRequest("Дата увольнения раньше приёма", { fieldErrors: { firedOn: ["Раньше приёма"] } });
@@ -37,6 +41,7 @@ export const shiftDef: ResourceDef = {
   prepare: async (ctx, data) => {
     const e = await db.employee.findUnique({ where: { id: data.employeeId as string } });
     if (!e || !ctx.legalEntityIds.includes(e.legalEntityId)) throw badRequest("Сотрудник не найден", { fieldErrors: { employeeId: ["Не найден"] } });
+    await assertOutlet(ctx, e.outletId, e.legalEntityId);
     if (e.status === "FIRED") throw badRequest("Сотрудник уволен");
     if (!data.outletId) data.outletId = e.outletId;
     return data;
@@ -46,8 +51,9 @@ export const shiftDef: ResourceDef = {
 /** Табель за период: часы, смены, оценка начислений (при праве staff.pay). */
 export async function timesheet(ctx: AuthCtx, q: { from: string; to: string }) {
   assertPerm(ctx, "staff.view");
+  const point = await assignedOutlet(ctx);
   const shifts = await db.shift.findMany({
-    where: { date: { gte: parseDateOnly(q.from), lte: parseDateOnly(q.to) }, employee: { legalEntityId: { in: ctx.legalEntityIds } } },
+    where: { outletId: point?.id, date: { gte: parseDateOnly(q.from), lte: parseDateOnly(q.to) }, employee: { legalEntityId: { in: ctx.legalEntityIds } } },
     include: { employee: true },
   });
   const pay = can(ctx, "staff.pay");
@@ -87,7 +93,12 @@ export const workTaskDef: ResourceDef = {
   include: { assignee: { select: { id: true, name: true } } },
   // Без права редактирования чужих задач (tasks.view only) видны только свои.
   where: (ctx) => (can(ctx, "tasks.edit") ? undefined : { assigneeId: ctx.user.id }),
-  prepare: (_c, data, before) => {
+  prepare: async (ctx, data, before) => {
+    const point = await assignedOutlet(ctx);
+    if (point && data.assigneeId) {
+      const employee = await db.employee.findUnique({ where: { userId: data.assigneeId as string }, select: { outletId: true, legalEntityId: true } });
+      if (employee?.outletId !== point.id || employee.legalEntityId !== point.legalEntityId) throw forbidden("Исполнитель должен работать на вашей точке");
+    }
     if (data.status === "DONE" && before?.status !== "DONE") data.completedAt = new Date();
     if (data.status !== "DONE") data.completedAt = null;
     // Награда за задачу: после «Готово» ждёт подтверждения руководителя (раздел «Мотивация»).
@@ -113,8 +124,9 @@ export async function setTaskStatus(ctx: AuthCtx, id: string, status: "TODO" | "
   assertPerm(ctx, "tasks.view");
   const t = await db.workTask.findUnique({ where: { id } });
   if (!t) throw notFound("Задача не найдена");
+  await assertOutlet(ctx, t.outletId);
   if (!can(ctx, "tasks.edit") && t.assigneeId !== ctx.user.id) throw forbidden("Это не ваша задача");
-  const upd = await db.workTask.update({ where: { id }, data: { status, completedAt: status === "DONE" ? new Date() : null, rewardStatus: rewardStatusOnStatus(t, status) as never } });
+  const upd = await db.workTask.update({ where: { id, updatedAt: t.updatedAt }, data: { status, completedAt: status === "DONE" ? new Date() : null, rewardStatus: rewardStatusOnStatus(t, status) as never } });
   await audit(ctx, "work-tasks.status", "work-tasks", id, { summary: `${t.title}: ${t.status} → ${status}` });
   return serialize(upd);
 }

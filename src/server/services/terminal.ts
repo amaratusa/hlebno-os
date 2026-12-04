@@ -1,12 +1,14 @@
+import { factorRequired } from "../auth/privileged-policy";
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
-import { assertEntity, assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
+import { assertPerm, canManageTerminal, type AuthCtx } from "../auth/context";
 export { canManageTerminal };
 import { hashToken, randomToken } from "../auth/crypto";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
 import { verifyPassword } from "../auth/password";
 import { AppError, badRequest, forbidden, notFound, unauthorized } from "../errors";
-import { hit } from "../rate-limit";
+import { hitShared } from "../rate-limit";
 import { isDemo } from "../demo";
 import { checkPin } from "./pos";
 import { DEFAULT_IDLE_LOCK_MIN, PIN_SESSION_TTL_MS } from "@/lib/pos/terminal";
@@ -60,7 +62,7 @@ export async function terminalState(token: string | null | undefined) {
 export async function pinLogin(token: string | null | undefined, userId: string, pin: string, meta: { ip: string | null; userAgent: string | null; previousSessionToken?: string | null }) {
   const t = await readTerminal(token);
   if (!t) throw unauthorized("Этот компьютер не отмечен как касса точки");
-  const wait = hit(`terminal-pin:${t.id}`, TERMINAL_PIN_LIMIT);
+  const wait = await hitShared(`terminal-pin:${t.id}`, TERMINAL_PIN_LIMIT);
   if (wait !== null) throw new AppError(429, `Слишком много попыток с этой кассы. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
   const cashiers = await terminalCashiers(t);
   const c = cashiers.find((x) => x.id === userId);
@@ -87,7 +89,7 @@ export async function unlock(ctx: AuthCtx, input: { pin?: string | null; passwor
   if (input.pin) {
     await checkPin(ctx.user.id, input.pin);
   } else if (input.password) {
-    const wait = hit(`unlock-pass:${ctx.user.id}`, { limit: 8, windowMs: 5 * 60_000 });
+    const wait = await hitShared(`unlock-pass:${ctx.user.id}`, { limit: 8, windowMs: 5 * 60_000 });
     if (wait !== null) throw new AppError(429, `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
     const u = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
     if (!(await verifyPassword(input.password, u.passwordHash))) throw badRequest("Неверный пароль");
@@ -107,15 +109,17 @@ export function canManagerLoginOnTerminal(role: RoleCode, overrides: { permissio
 
 // ───────────────────────── Управление кассами ─────────────────────────
 
-function dto(t: { id: string; name: string; outletId: string; idleLockMin: number; createdAt: Date; lastSeenAt: Date; outlet: { name: string }; createdBy: { name: string } | null }, currentId: string | null) {
-  return { id: t.id, name: t.name, outletId: t.outletId, outletName: t.outlet.name, idleLockMin: t.idleLockMin, createdAt: t.createdAt, lastSeenAt: t.lastSeenAt, createdBy: t.createdBy?.name ?? null, current: t.id === currentId };
+function dto(t: { id: string; name: string; outletId: string; idleLockMin: number; kind?: string; createdAt: Date; lastSeenAt: Date; outlet: { name: string }; createdBy: { name: string } | null }, currentId: string | null) {
+  return { id: t.id, name: t.name, kind: t.kind === "DESKTOP" ? "DESKTOP" : "BROWSER", outletId: t.outletId, outletName: t.outlet.name, idleLockMin: t.idleLockMin, createdAt: t.createdAt, lastSeenAt: t.lastSeenAt, createdBy: t.createdBy?.name ?? null, current: t.id === currentId };
 }
 
 export async function listTerminals(ctx: AuthCtx, currentToken: string | null) {
   assertPerm(ctx, "settings.manage");
-  const current = await readTerminal(currentToken);
+  const point = await assignedOutlet(ctx);
+  const device = await readTerminal(currentToken);
+  const current = device && ctx.legalEntityIds.includes(device.legalEntityId) && (!point || device.outletId === point.id) ? device : null;
   const rows = await db.posTerminal.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, revokedAt: null },
+    where: { legalEntityId: { in: ctx.legalEntityIds }, outletId: point?.id, revokedAt: null },
     include: { outlet: { select: { name: true } }, createdBy: { select: { name: true } } },
     orderBy: [{ outletId: "asc" }, { createdAt: "asc" }],
   });
@@ -127,9 +131,12 @@ export async function registerTerminal(ctx: AuthCtx, input: { outletId: string; 
   assertTerminalManager(ctx);
   const outlet = await db.outlet.findUnique({ where: { id: input.outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
   const prev = await readTerminal(currentToken);
-  if (prev) await revokeById(ctx, prev.id, "Касса в этом браузере заменена");
+  if (prev) {
+    await assertOutlet(ctx, prev.outletId, prev.legalEntityId);
+    await revokeById(ctx, prev.id, "Касса в этом браузере заменена");
+  }
   const count = await db.posTerminal.count({ where: { outletId: outlet.id, revokedAt: null } });
   const token = randomToken();
   const t = await db.posTerminal.create({
@@ -148,7 +155,7 @@ export async function updateTerminal(ctx: AuthCtx, id: string, input: { name?: s
   assertPerm(ctx, "settings.manage");
   const t = await db.posTerminal.findUnique({ where: { id } });
   if (!t || t.revokedAt) throw notFound("Касса не найдена");
-  assertEntity(ctx, t.legalEntityId);
+  await assertOutlet(ctx, t.outletId, t.legalEntityId);
   const u = await db.posTerminal.update({
     where: { id },
     data: { ...(input.name?.trim() ? { name: input.name.trim() } : {}), ...(input.idleLockMin != null ? { idleLockMin: input.idleLockMin } : {}) },
@@ -170,7 +177,7 @@ export async function revokeTerminal(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "settings.manage");
   const t = await db.posTerminal.findUnique({ where: { id } });
   if (!t || t.revokedAt) throw notFound("Касса не найдена");
-  assertEntity(ctx, t.legalEntityId);
+  await assertOutlet(ctx, t.outletId, t.legalEntityId);
   await revokeById(ctx, id, `Касса отключена: ${t.name}`);
   return { ok: true };
 }
@@ -180,7 +187,7 @@ const TERMINAL_OFF_LIMIT = { limit: 10, windowMs: 5 * 60_000 };
 
 /** Проверка email и пароля руководителя прямо на экране кассы (без входа в его кабинет). */
 async function verifyManager(t: TerminalRecord, email: string, password: string, ip: string | null) {
-  const wait = hit(`terminal-off:${t.id}`, TERMINAL_OFF_LIMIT) ?? hit(`loginEmail:${email.toLowerCase()}`, { limit: 10, windowMs: 15 * 60_000 });
+  const wait = (await hitShared(`terminal-off:${t.id}`, TERMINAL_OFF_LIMIT)) ?? (await hitShared(`loginEmail:${email.toLowerCase()}`, { limit: 10, windowMs: 15 * 60_000 }));
   if (wait !== null) throw new AppError(429, `Слишком много попыток. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
   const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() }, include: { permissions: true, memberships: true } });
   const ok = !!user && user.isActive && !(user.lockedUntil && user.lockedUntil.getTime() > Date.now()) && (await verifyPassword(password, user.passwordHash));
@@ -194,7 +201,10 @@ async function verifyManager(t: TerminalRecord, email: string, password: string,
   if (!(perms.has("settings.manage") || perms.has("pos.approve")) || !sameEntity) {
     throw forbidden("Выключить режим кассы может только руководитель этой точки: владелец, управляющий или администратор");
   }
-  if (user.totpEnabled) throw forbidden("У этой учётной записи включена 2FA: нажмите «Вход для руководителя», войдите с кодом и выключите режим кассы в меню кассы");
+  if (role === "OUTLET_MANAGER" && !(await db.employee.findFirst({
+    where: { userId: user.id, status: "ACTIVE", legalEntityId: t.legalEntityId, outletId: t.outletId }, select: { id: true },
+  }))) throw forbidden("Выключить режим кассы может только управляющий этой точки");
+  if (user.totpEnabled || factorRequired(role)) throw forbidden("У этой учётной записи включена 2FA: нажмите «Вход для руководителя», войдите с кодом и выключите режим кассы в меню кассы");
   return user;
 }
 
@@ -208,6 +218,7 @@ export async function forgetCurrentTerminal(ctx: AuthCtx | null, token: string |
   if (!t) return { ok: true };
   let actor: AuthCtx | null = null;
   if (canManageTerminal(ctx) && ctx.legalEntityIds.includes(t.legalEntityId)) {
+    await assertOutlet(ctx, t.outletId, t.legalEntityId);
     actor = ctx;
   } else if (creds?.email && creds.password) {
     const u = await verifyManager(t, creds.email, creds.password, ip);

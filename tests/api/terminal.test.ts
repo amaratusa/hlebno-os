@@ -21,8 +21,8 @@ async function setupTerminal(idleLockMin = 5) {
   return { outlet, admin, terminalId: r.data.terminal.id as string, device };
 }
 
-async function cashier(role: "SELLER" | "OUTLET_MANAGER", pin: string) {
-  const u = await userClient(role, { entities: [entityId] });
+async function cashier(role: "SELLER" | "OUTLET_MANAGER", pin: string, outletId?: string) {
+  const u = await userClient(role, { entities: [entityId], outletId });
   await db.user.update({ where: { id: u.user.id }, data: { posPinHash: await hashPassword(pin) } });
   return u.user;
 }
@@ -66,7 +66,7 @@ describe("касса точки: включение", () => {
 describe("касса точки: вход по PIN", () => {
   it("верный PIN — сессия с кассовыми правами, сразу в кассу; неверный — отказ", async () => {
     const t = await setupTerminal();
-    const anna = await cashier("OUTLET_MANAGER", "2468");
+    const anna = await cashier("OUTLET_MANAGER", "2468", t.outlet.id);
     const dev = t.device();
     expect((await dev.call("POST", "/terminal/login", { userId: anna.id, pin: "1357" })).status).toBe(400);
     const r = await dev.call("POST", "/terminal/login", { userId: anna.id, pin: "2468" });
@@ -111,7 +111,7 @@ describe("касса точки: вход по PIN", () => {
 
   it("кассир по PIN не может управлять кассами и пользователями", async () => {
     const t = await setupTerminal();
-    const m = await cashier("OUTLET_MANAGER", "2468");
+    const m = await cashier("OUTLET_MANAGER", "2468", t.outlet.id);
     const dev = t.device();
     await dev.call("POST", "/terminal/login", { userId: m.id, pin: "2468" });
     expect((await dev.call("GET", "/pos/terminals")).status).toBe(403);
@@ -164,7 +164,7 @@ describe("касса точки: блокировка и выход", () => {
 
   it("закрытие смены не на кассе точки — без выхода", async () => {
     const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: "Точка-обычная", city: "СПб", status: "OPEN" } });
-    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: outlet.id });
     const sh = await seller.c.call("POST", "/pos/shifts", { outletId: outlet.id, openingCashKop: 0 });
     const close = await seller.c.call("POST", `/pos/shifts/${sh.data.shift.id}/close`, { countedCashKop: 0 });
     expect(close.data.loggedOut).toBe(false);
@@ -176,7 +176,7 @@ describe("касса точки: вход руководителя и отклю
   it("по паролю на кассе входит только руководитель", async () => {
     const t = await setupTerminal();
     const seller = await userClient("SELLER", { entities: [entityId] });
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: t.outlet.id });
     const dev = t.device();
     const denied = await dev.call("POST", "/auth/login", { email: seller.user.email, password: PASSWORD });
     expect(denied.status).toBe(403);
@@ -204,7 +204,7 @@ describe("касса точки: вход руководителя и отклю
 
   it("кассир по PIN не выключает режим кассы ни кнопкой, ни прямым запросом", async () => {
     const t = await setupTerminal();
-    const m = await cashier("OUTLET_MANAGER", "2468");
+    const m = await cashier("OUTLET_MANAGER", "2468", t.outlet.id);
     const dev = t.device();
     await dev.call("POST", "/terminal/login", { userId: m.id, pin: "2468" });
     // Даже у управляющей вход по PIN не даёт прав на режим кассы.
@@ -226,7 +226,7 @@ describe("касса точки: вход руководителя и отклю
     expect((await dev.call("DELETE", "/terminal")).status).toBe(401);
     const seller = await userClient("SELLER", { entities: [entityId] });
     expect((await dev.call("POST", "/terminal/off", { email: seller.user.email, password: PASSWORD })).status).toBe(403);
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: t.outlet.id });
     expect((await dev.call("POST", "/terminal/off", { email: mgr.user.email, password: "wrong-password" })).status).toBe(400);
     const otherEntity = await db.legalEntity.create({ data: { name: `ООО Чужое ${Math.random().toString(36).slice(2, 6)}`, inn: String(Date.now()).slice(-10) } });
     const foreign = await userClient("OUTLET_MANAGER", { entities: [otherEntity.id] });
@@ -241,7 +241,7 @@ describe("касса точки: вход руководителя и отклю
   it("руководитель, вошедший на кассе, выключает режим; вход поверх кассира завершает его сессию", async () => {
     const t = await setupTerminal();
     const u = await cashier("SELLER", "2468");
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: t.outlet.id });
     const dev = t.device();
     await dev.call("POST", "/terminal/login", { userId: u.id, pin: "2468" });
     const pinSession = await db.session.findFirstOrThrow({ where: { userId: u.id, terminalId: t.terminalId, revokedAt: null } });
@@ -257,7 +257,7 @@ describe("касса точки: вход руководителя и отклю
 
   it("управляющий (без настроек) может сделать браузер кассой", async () => {
     const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: "Точка-управляющий", city: "СПб", status: "OPEN" } });
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: outlet.id });
     expect((await mgr.c.call("POST", "/pos/terminals", { outletId: outlet.id })).status).toBe(201);
     // Список касс и чужие кассы — по-прежнему только в настройках.
     expect((await mgr.c.call("GET", "/pos/terminals")).status).toBe(403);
@@ -316,7 +316,7 @@ describe("касса в обычном кабинете — только рук�
   });
 
   it("владелец и управляющий открывают кассу в обычном кабинете", async () => {
-    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: (await db.outlet.findFirstOrThrow({ where: { legalEntityId: entityId } })).id });
     expect((await mgr.c.call("GET", "/pos/bootstrap")).status).toBe(200);
     expect((await owner.call("GET", "/pos/bootstrap")).status).toBe(200);
   });

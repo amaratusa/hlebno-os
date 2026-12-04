@@ -41,6 +41,7 @@ model LegalEntity {
   warehouses     Warehouse[]
   purchaseOrders PurchaseOrder[]
   writeOffActs   WriteOffAct[]
+  edoDocuments   EdoDocument[]
 }
 
 enum OutletStatus {
@@ -57,6 +58,9 @@ model Outlet {
   name          String
   city          String
   address       String?
+  /// Координаты точки для расчёта зон и маршрута. Задаются вручную, не из бесплатного геокодера Яндекса.
+  lat           Float?
+  lng           Float?
   status        OutletStatus @default(PLANNED)
   openingDate   DateTime?
   createdAt     DateTime     @default(now())
@@ -75,10 +79,15 @@ model Outlet {
   posDisplaySettings  PosDisplaySettings?
   posRatings          PosRating[]
   posTerminals        PosTerminal[]
+  posPairings         PosTerminalPairing[]
   writeOffActs        WriteOffAct[]
   posFinanceSettings  PosFinanceSettings?
   paymentConfig       OutletPaymentConfig?
   paymentTransactions PaymentTransaction[]
+  edoDocuments        EdoDocument[]
+  deliveryZones       DeliveryZone[]
+  deliveryPaySettings DeliveryPaySettings?
+  courierShifts       CourierShift[]
 
   @@index([legalEntityId])
 }
@@ -113,6 +122,7 @@ model User {
   isActive           Boolean   @default(true)
   totpSecret         String?
   totpEnabled        Boolean   @default(false)
+  lastTotpStep       Int?
   failedLogins       Int       @default(0)
   lockedUntil        DateTime?
   lastLoginAt        DateTime?
@@ -133,6 +143,8 @@ model User {
   backupCodes      BackupCode[]
   productionTasks  ProductionTask[]     @relation("ProductionAssignee")
   deliveries       Delivery[]           @relation("DeliveryCourier")
+  courierShifts    CourierShift[]       @relation("CourierShiftUser")
+  deliveryPhotos   DeliveryPhoto[]      @relation("DeliveryPhotoAuthor")
   employee         Employee?            @relation("EmployeeUser")
   workTasks        WorkTask[]           @relation("WorkTaskAssignee")
   chatMemberships  ConversationMember[]
@@ -149,6 +161,7 @@ model User {
   posDisplays      PosDisplay[]         @relation("PosDisplayCreatedBy")
   posRatings       PosRating[]          @relation("PosRatingCashier")
   posTerminals     PosTerminal[]        @relation("PosTerminalCreatedBy")
+  posPairings      PosTerminalPairing[] @relation("PosTerminalPairingCreatedBy")
   writeOffsCreated    WriteOffAct[]        @relation("WriteOffCreatedBy")
   writeOffsPosted     WriteOffAct[]        @relation("WriteOffPostedBy")
   writeOffsCancelled  WriteOffAct[]        @relation("WriteOffCancelledBy")
@@ -183,6 +196,8 @@ model Session {
   lastSeenAt       DateTime  @default(now())
   revokedAt        DateTime?
   twoFactorPending Boolean   @default(false)
+  secondFactorAt   DateTime?
+  stepUpAt         DateTime?
   ip               String?
   userAgent        String?
   /// Сессия открыта на кассовом компьютере точки.
@@ -618,6 +633,8 @@ model Transaction {
   @@index([legalEntityId, date])
   @@index([status])
   @@index([source, sourceId])
+  @@index([outletId, date])
+  @@index([categoryId])
 }
 
 model ImportBatch {
@@ -670,6 +687,7 @@ model Supplier {
   stockItems     StockItem[]
   purchaseOrders PurchaseOrder[]
   documents      Document[]
+  edoDocuments   EdoDocument[]
 }
 
 model SupplierContact {
@@ -745,15 +763,39 @@ enum WriteOffMode {
 model ProductCategory {
   id        String    @id @default(cuid())
   name      String    @unique
+  /// Префикс артикулов категории (2–4 заглавные буквы/цифры, например ХЛ, ВЫП). Уникален.
+  skuPrefix String?   @unique
   sortOrder Int       @default(0)
   createdAt DateTime  @default(now())
   products  Product[]
 }
 
+/// Атомарный счётчик номеров артикулов по префиксу (ХЛ → 7 значит следующий ХЛ-0008).
+/// Ключ — префикс, а не категория: при смене префикса или категории номера не повторяются.
+model SkuCounter {
+  prefix    String   @id
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+/// Общие для всех экземпляров сервера окна ограничения попыток (PIN, вход, сопряжение касс).
+model RateLimitBucket {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
 model Product {
   id              String           @id @default(cuid())
   name            String
+  /// Артикул: ПРЕФИКС-0001, присваивается автоматически, не меняется при переименовании и смене категории.
   sku             String?          @unique
+  /// Прежний код товара (до перехода на артикулы категорий или до переприсвоения).
+  prevSku         String?
+  /// Код PLU для весов и весовых этикеток (только цифры).
+  pluCode         String?
   barcode         String?
   categoryId      String?
   category        ProductCategory? @relation(fields: [categoryId], references: [id])
@@ -786,6 +828,10 @@ model Product {
   stockItem  StockItem?
   saleLines  SaleLine[]
   orderLines OrderLine[]
+  @@index([categoryId])
+  @@index([barcode])
+  @@index([prevSku])
+  @@index([pluCode])
 }
 
 // ───────────────────────── Склад ─────────────────────────
@@ -841,8 +887,11 @@ model StockItem {
   poLines        PurchaseOrderLine[]
   stocktakeLines StocktakeLine[]
   writeOffLines  WriteOffActLine[]
+  edoLines       EdoDocumentLine[]
+  edoMappings    EdoItemMapping[]
 
   @@index([name])
+  @@index([sku])
 }
 
 enum MovementType {
@@ -896,6 +945,8 @@ model StockMovement {
   @@index([posReceiptLineId])
   @@index([writeOffActId])
   @@index([itemId, date])
+  @@index([purchaseOrderId])
+  @@index([productionTaskId])
 }
 
 enum StocktakeStatus {
@@ -915,6 +966,7 @@ model Stocktake {
   postedAt      DateTime?
   createdAt     DateTime        @default(now())
   lines         StocktakeLine[]
+  @@index([warehouseId, date])
 }
 
 model StocktakeLine {
@@ -927,6 +979,7 @@ model StocktakeLine {
   actualMilli   Int?
 
   @@unique([stocktakeId, itemId])
+  @@index([itemId])
 }
 
 
@@ -995,6 +1048,7 @@ model WriteOffActLine {
   sort        Int         @default(0)
 
   @@index([actId])
+  @@index([itemId])
 }
 
 // ───────────────────────── Закупки ─────────────────────────
@@ -1030,8 +1084,11 @@ model PurchaseOrder {
 
   lines     PurchaseOrderLine[]
   movements StockMovement[]
+  edoDocuments EdoDocument[]
 
   @@unique([number])
+  @@index([supplierId, date])
+  @@index([warehouseId])
 }
 
 model PurchaseOrderLine {
@@ -1043,6 +1100,8 @@ model PurchaseOrderLine {
   qtyMilli      Int
   priceKop      BigInt
   receivedMilli Int           @default(0)
+  @@index([orderId])
+  @@index([itemId])
 }
 
 // ───────────────────────── Технологические карты ─────────────────────────
@@ -1092,6 +1151,7 @@ model Recipe {
   tasks       ProductionTask[]
 
   @@unique([familyId, version])
+  @@index([productId])
 }
 
 model RecipeIngredient {
@@ -1105,6 +1165,8 @@ model RecipeIngredient {
   role      IngredientRole @default(OTHER)
   sortOrder Int            @default(0)
   comment   String?
+  @@index([recipeId])
+  @@index([itemId])
 }
 
 // ───────────────────────── Производство ─────────────────────────
@@ -1141,6 +1203,8 @@ model ProductionTask {
   movements StockMovement[]
 
   @@index([date])
+  @@index([warehouseId, date])
+  @@index([recipeId])
 }
 
 // ───────────────────────── Продажи ─────────────────────────
@@ -1197,6 +1261,8 @@ model SaleLine {
   qtyMilli  Int
   amountKop BigInt
   costKop   BigInt?
+  @@index([saleId])
+  @@index([productId])
 }
 
 // ───────────────────────── Клиенты, заказы, доставка, маркетинг ─────────────────────────
@@ -1235,6 +1301,8 @@ enum OrderSource {
   PHONE
   OUTLET
   MESSENGER
+  YANDEX_EDA
+  KUPER
   OTHER
 }
 
@@ -1258,6 +1326,7 @@ model Order {
   paymentStatus  PaymentStatus @default(UNPAID)
   dueAt          DateTime?
   isDelivery     Boolean       @default(false)
+  deliverySimulation Boolean    @default(false)
   address        String?
   zoneId         String?
   zone           DeliveryZone? @relation(fields: [zoneId], references: [id])
@@ -1269,6 +1338,12 @@ model Order {
   externalId     String?       @unique
   comment        String?
   createdById    String?
+  /// Секретная ссылка для гостя: /t/<token>.
+  trackingToken  String?       @unique
+  addressLat     Float?
+  addressLng     Float?
+  cancelReason   String?
+  problemReason  String?
   /// Чистая предоплата (аванс): принято минус возвращено. После выдачи — сумма, зачтённая в окончательном расчёте.
   prepaidKop     BigInt        @default(0)
   /// Сумма заказа до сборки по фактическому весу (заполняется при первой сборке).
@@ -1287,6 +1362,9 @@ model Order {
 
   @@unique([number])
   @@index([status])
+  @@index([outletId, createdAt])
+  @@index([customerId])
+  @@index([createdAt])
 }
 
 model OrderLine {
@@ -1302,6 +1380,8 @@ model OrderLine {
   packedQtyMilli Int?
   priceKop  BigInt
   amountKop BigInt
+  @@index([orderId])
+  @@index([productId])
 }
 
 /// Платежи по заказу: предоплата, окончательный расчёт, возврат предоплаты. Каждый связан с чеком кассы и сменой.
@@ -1341,35 +1421,120 @@ model DeliveryZone {
   name        String
   priceKop    BigInt   @default(0)
   minOrderKop BigInt?
-  /// Доставка бесплатна, если сумма заказа (после скидки) не меньше этой.
+  /// Доставка бесплатна, если сумма заказа (после скидки) не меньше этой. Порог задаётся, может быть пустым.
   freeFromKop BigInt?
   description String?
   isActive    Boolean  @default(true)
+  /// Точка, к которой относится зона. Пусто — общая зона юрлица (как раньше).
+  outletId    String?
+  outlet      Outlet?  @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  /// Границы любой формы: GeoJSON Polygon {type,coordinates} или круг {type:"Circle",center:[lng,lat],radiusMeters}.
+  geometry    Json?
   createdAt   DateTime @default(now())
   orders      Order[]
+
+  @@index([outletId])
 }
 
 enum DeliveryStatus {
   PLANNED
   ASSIGNED
+  PICKED_UP
   IN_TRANSIT
   DELIVERED
   FAILED
+  PROBLEM
   CANCELLED
 }
 
+enum DeliveryCarrier {
+  OWN
+  AGGREGATOR
+}
+
 model Delivery {
-  id          String         @id @default(cuid())
-  orderId     String         @unique
-  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id          String          @id @default(cuid())
+  orderId     String          @unique
+  order       Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
   courierId   String?
-  courier     User?          @relation("DeliveryCourier", fields: [courierId], references: [id])
-  status      DeliveryStatus @default(PLANNED)
+  courier     User?           @relation("DeliveryCourier", fields: [courierId], references: [id])
+  status      DeliveryStatus  @default(PLANNED)
+  /// Кто везёт: свой курьер или курьер агрегатора.
+  carrier     DeliveryCarrier @default(OWN)
   scheduledAt DateTime?
+  pickedUpAt  DateTime?
   deliveredAt DateTime?
   comment     String?
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  distanceMeters Int?
+  cashToCollectKop BigInt     @default(0)
+  cashCollectedKop BigInt?
+  cashCollectedAt  DateTime?
+  lastLat     Float?
+  lastLng     Float?
+  lastLocatedAt DateTime?
+  tipKop      BigInt          @default(0)
+  tipAt       DateTime?
+  tipConfirmedAt DateTime?
+  tipConfirmedById String?
+  ratingScore Int?
+  ratingAt    DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  photos      DeliveryPhoto[]
+
+  @@index([courierId, status])
+}
+
+/// Условия оплаты курьеров на точке: смена, заказ, километр, чаевые и бонусы включают отдельно.
+model DeliveryPaySettings {
+  id              String   @id @default(cuid())
+  outletId        String   @unique
+  outlet          Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  legalEntityId   String
+  shiftEnabled    Boolean  @default(false)
+  shiftKop        BigInt   @default(0)
+  perOrderEnabled Boolean  @default(false)
+  perOrderKop     BigInt   @default(0)
+  perKmEnabled    Boolean  @default(false)
+  /// Ставка за километр, в копейках.
+  perKmKop        BigInt   @default(0)
+  tipsEnabled     Boolean  @default(true)
+  bonusesEnabled  Boolean  @default(true)
+  updatedById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([legalEntityId])
+}
+
+model CourierShift {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation("CourierShiftUser", fields: [userId], references: [id], onDelete: Cascade)
+  outletId      String
+  outlet        Outlet    @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  legalEntityId String
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+  note          String?
+
+  @@index([userId, endedAt])
+  @@index([outletId, startedAt])
+}
+
+model DeliveryPhoto {
+  id          String   @id @default(cuid())
+  deliveryId  String
+  delivery    Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  storageKey  String
+  createdById String
+  createdBy   User     @relation("DeliveryPhotoAuthor", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([deliveryId])
 }
 
 enum CampaignStatus {
@@ -1447,6 +1612,7 @@ model Employee {
   updatedAt        DateTime       @updatedAt
 
   shifts Shift[]
+  @@index([outletId])
 }
 
 enum ShiftStatus {
@@ -1466,9 +1632,16 @@ model Shift {
   breakMinutes Int         @default(0)
   status       ShiftStatus @default(PLANNED)
   comment      String?
+  /// Фактическая отметка прихода и ухода (для опозданий). Источник: SELF — сотрудник сам, MANAGER — руководитель, DEMO — демо-данные.
+  checkInAt     DateTime?
+  checkOutAt    DateTime?
+  checkInSource String?
+  checkInById   String?
   createdAt    DateTime    @default(now())
 
   @@index([date])
+  @@index([employeeId, date])
+  @@index([outletId, date])
 }
 
 // ───────────────────────── Документы и задачи ─────────────────────────
@@ -1545,6 +1718,7 @@ model WorkTask {
   metricKey   String?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
+  @@index([assigneeId, status])
 }
 
 // ───────────────────────── Бюджеты ─────────────────────────
@@ -1735,6 +1909,7 @@ model PosShift {
 
   @@unique([outletId, number])
   @@index([outletId, status])
+  @@index([outletId, openedAt])
 }
 
 enum PosReceiptType {
@@ -1832,6 +2007,8 @@ model PosReceipt {
   @@index([outletId, soldAt])
   @@index([status])
   @@index([orderId])
+  @@index([cashierId, soldAt])
+  @@index([refundOfId])
 }
 
 /// Группа модификаторов товара (молоко, сироп, дополнительно): правила выбора на кассе.
@@ -1915,6 +2092,8 @@ model PosReceiptLine {
   sort           Int        @default(0)
   movements      StockMovement[]
   modifiers      PosReceiptLineModifier[]
+  @@index([receiptId])
+  @@index([productId])
 }
 
 enum PosCashOpType {
@@ -1933,6 +2112,7 @@ model PosCashOp {
   fiscalStatus FiscalStatus  @default(PENDING)
   fiscalError  String?
   createdAt    DateTime      @default(now())
+  @@index([shiftId])
 }
 
 
@@ -2046,11 +2226,35 @@ model PosTerminal {
   createdAt     DateTime  @default(now())
   lastSeenAt    DateTime  @default(now())
   revokedAt     DateTime?
+  /// BROWSER — браузер, отмеченный кассой; DESKTOP — программа «Хлебно Касса», привязанная по одноразовому коду.
+  kind          String    @default("BROWSER")
+  pairing       PosTerminalPairing?
 
   sessions Session[]
 
   @@index([outletId])
   @@index([legalEntityId])
+}
+
+/// Одноразовый код привязки программы «Хлебно Касса»: в БД только хэш, код живёт ~10 минут.
+model PosTerminalPairing {
+  id            String       @id @default(cuid())
+  legalEntityId String
+  outletId      String
+  outlet        Outlet       @relation(fields: [outletId], references: [id])
+  name          String
+  codeHash      String       @unique
+  createdById   String?
+  createdBy     User?        @relation("PosTerminalPairingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
+  expiresAt     DateTime
+  usedAt        DateTime?
+  cancelledAt   DateTime?
+  terminalId    String?      @unique
+  terminal      PosTerminal? @relation(fields: [terminalId], references: [id], onDelete: SetNull)
+
+  @@index([outletId])
+  @@index([expiresAt])
 }
 
 // ───────────────────────── Мой заработок и персональный коуч ─────────────────────────
@@ -2068,6 +2272,10 @@ enum EarningKind {
   METRIC
   PENALTY
   ADJUST
+  TIP
+  DELIVERY_SHIFT
+  DELIVERY_ORDER
+  DELIVERY_KM
 }
 
 enum EarningStatus {
@@ -2122,6 +2330,14 @@ model EarningSettings {
   weakSpotStreak    Int      @default(3)
   /// Награды за показатели ролей: [{ key, rewardKop, enabled }].
   metricRewards     Json?
+  /// Коуч по должностям: нормы, заданные руководителем { "<метрика>": значение }. Без значения — стартовая норма или подстроенная по фактам.
+  roleNorms         Json?
+  /// Подстраивать стартовые нормы по фактическим сменам должности, когда база накоплена.
+  roleAutoTune      Boolean  @default(true)
+  /// Сколько смен должности нужно, чтобы показывать сравнение с коллегами (до этого — «накапливаем базу»).
+  peerMinShifts     Int      @default(30)
+  /// Включены ли задачи смены по должностям (пекарь, управляющий).
+  roleTasksEnabled  Boolean  @default(true)
   updatedById       String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -2382,4 +2598,162 @@ model PaymentTransaction {
   @@index([receiptId])
   @@index([parentId])
   @@index([status])
+}
+
+// ───────────────────────── ЭДО: входящие УПД ─────────────────────────
+// Оператор ЭДО подключается через адаптер (src/server/edo). Сейчас доступен только «Эмулятор ЭДО»:
+// его «почтовый ящик» (EdoEmulatorDoc) лежит в нашей же базе, наружу ничего не уходит и ничто не подписывается КЭП.
+
+enum EdoOperator {
+  EMULATOR
+  DIADOC
+  SABY
+  /// XML-файл, загруженный вручную (без оператора).
+  FILE
+}
+
+enum EdoStatus {
+  NEW
+  ACCEPTED
+  REJECTED
+  NEEDS_CLARIFICATION
+}
+
+model EdoDocument {
+  id            String      @id @default(cuid())
+  operator      EdoOperator
+  /// Идентификатор документа у оператора (для файла — хэш содержимого). Вместе с оператором уникален.
+  externalId    String
+  legalEntityId String
+  legalEntity   LegalEntity @relation(fields: [legalEntityId], references: [id])
+  /// Точка, которой адресован документ (по заявке или складу приёмки). Пока не определена — null: видят руководители.
+  outletId      String?
+  outlet        Outlet?     @relation(fields: [outletId], references: [id])
+  supplierId    String?
+  supplier      Supplier?   @relation(fields: [supplierId], references: [id])
+  sellerName    String
+  sellerInn     String?
+  sellerKpp     String?
+  buyerName     String?
+  buyerInn      String?
+  /// Номер и дата счёта-фактуры/УПД.
+  number        String
+  docDate       DateTime    @db.Date
+  /// Итоги документа: без НДС, НДС, с НДС (копейки).
+  totalNetKop   BigInt
+  vatKop        BigInt
+  totalKop      BigInt
+  status        EdoStatus   @default(NEW)
+  /// Причина отклонения / запроса уточнения.
+  statusNote    String?
+  /// Исходный XML (как получен, в виде текста).
+  xml           String
+  /// Предупреждения разбора (расхождение итогов, чужой покупатель и т. п.).
+  warnings      Json?
+  purchaseOrderId String?
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  /// Приёмка создана из этого документа.
+  receivedAt    DateTime?
+  receivedById  String?
+  /// Подписание/отклонение: кем и когда. emulated — подпись имитирована (КЭП не использовалась).
+  decidedAt     DateTime?
+  decidedById   String?
+  emulated      Boolean     @default(true)
+  receivedFromOperatorAt DateTime @default(now())
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  lines EdoDocumentLine[]
+
+  @@unique([operator, externalId])
+  @@index([legalEntityId, status])
+  @@index([legalEntityId, docDate])
+  @@index([outletId])
+  @@index([sellerInn])
+}
+
+model EdoDocumentLine {
+  id           String      @id @default(cuid())
+  documentId   String
+  document     EdoDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  lineNo       Int
+  name         String
+  /// Артикул/код товара продавца (КодТов или АртикулТов).
+  code         String?
+  unit         String
+  qtyMilli     Int
+  priceKop     BigInt
+  /// Стоимость без НДС, НДС и с НДС по строке (копейки).
+  netKop       BigInt
+  vatRate      String
+  vatKop       BigInt
+  totalKop     BigInt
+  /// Коды маркировки (КИЗ) без криптохвоста, если переданы поштучно; иначе пусто.
+  markingCodes String[]    @default([])
+  /// Для объёмно-сортового учёта: число единиц по GTIN без перечисления кодов.
+  markingQty   Int?
+  gtin         String?
+  stockItemId  String?
+  stockItem    StockItem?  @relation(fields: [stockItemId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, lineNo])
+  @@index([stockItemId])
+}
+
+/// Запомненное соответствие «строка поставщика → позиция склада»: по ИНН продавца и нормализованному названию (или коду).
+model EdoItemMapping {
+  id          String    @id @default(cuid())
+  sellerInn   String
+  /// Нормализованный ключ строки: «code:...» или «name:...».
+  lineKey     String
+  stockItemId String
+  stockItem   StockItem @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([sellerInn, lineKey])
+  @@index([stockItemId])
+}
+
+/// «Почтовый ящик» эмулятора оператора: документы, которые якобы прислали поставщики. Только для эмулятора.
+model EdoEmulatorDoc {
+  id         String    @id @default(cuid())
+  externalId String    @unique
+  xml        String
+  /// NEW | ACCEPTED | REJECTED | NEEDS_CLARIFICATION
+  status     String    @default("NEW")
+  note       String?
+  receivedAt DateTime  @default(now())
+  decidedAt  DateTime?
+}
+
+enum RoleTaskStatus {
+  ACTIVE
+  ACHIEVED
+  MISSED
+  DISABLED
+}
+
+/// Задача смены коуча по должности (пекарь, управляющий). Цели продавца-кассира — в CoachGoal.
+model RoleCoachTask {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  userId        String
+  role          String
+  date          DateTime       @db.Date
+  /// Показатель из каталога коуча по должностям (src/lib/calc/role-coach.ts).
+  metric        String
+  title         String
+  target        Float
+  rewardKop     BigInt         @default(0)
+  status        RoleTaskStatus @default(ACTIVE)
+  reason        String?
+  progress      Json?
+  demo          Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([userId, date, metric])
+  @@index([legalEntityId, date])
 }

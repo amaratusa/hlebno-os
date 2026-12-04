@@ -1,9 +1,10 @@
+import { assignedOutlet } from "../auth/outlet-scope";
 import type { z } from "zod";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertAnyPerm, assertEntity, assertPerm, type AuthCtx } from "../auth/context";
 import type { Permission } from "../auth/permissions";
-import { badRequest, conflict, notFound } from "../errors";
+import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { asInput, diff, serialize, toDb } from "./common";
 import { resolveLegalEntityId } from "./legal-entity";
 
@@ -43,6 +44,20 @@ export interface ResourceDef<S extends z.ZodObject = z.ZodObject> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- делегаты Prisma различаются по типам; ресурсы описаны декларативно
 const delegate = (def: ResourceDef): any => (db as unknown as Record<string, unknown>)[def.model];
 
+const POINT_RESOURCES = new Set(["employee", "financeBudget", "shift", "warehouse", "workTask"]);
+
+async function pointFilter(ctx: AuthCtx, def: ResourceDef) {
+  if (!POINT_RESOURCES.has(def.model)) return {};
+  const outlet = await assignedOutlet(ctx);
+  return outlet ? { outletId: outlet.id } : {};
+}
+
+async function ensurePoint(ctx: AuthCtx, def: ResourceDef, data: Record<string, unknown>) {
+  const filter = await pointFilter(ctx, def);
+  if (!filter.outletId) return;
+  if (data.outletId && data.outletId !== filter.outletId) throw forbidden("Доступна только назначенная точка");
+  data.outletId = filter.outletId;
+}
 function scopeWhere(ctx: AuthCtx, def: ResourceDef) {
   if (!def.entityScoped) return {};
   if (def.entityOptional) return { OR: [{ legalEntityId: null }, { legalEntityId: { in: ctx.legalEntityIds } }] };
@@ -57,7 +72,7 @@ function present(ctx: AuthCtx, def: ResourceDef, row: unknown) {
 export async function listResource(ctx: AuthCtx, def: ResourceDef) {
   assertAnyPerm(ctx, ...def.view);
   const rows = await delegate(def).findMany({
-    where: { ...scopeWhere(ctx, def), ...(def.where?.(ctx) ?? {}) },
+    where: { ...scopeWhere(ctx, def), ...(def.where?.(ctx) ?? {}), ...await pointFilter(ctx, def) },
     include: def.include,
     orderBy: def.orderBy ?? { createdAt: "desc" },
   });
@@ -65,7 +80,7 @@ export async function listResource(ctx: AuthCtx, def: ResourceDef) {
 }
 
 async function load(ctx: AuthCtx, def: ResourceDef, id: string) {
-  const row = await delegate(def).findFirst({ where: { id, ...scopeWhere(ctx, def), ...(def.where?.(ctx) ?? {}) }, include: def.include });
+  const row = await delegate(def).findFirst({ where: { id, ...scopeWhere(ctx, def), ...(def.where?.(ctx) ?? {}), ...await pointFilter(ctx, def) }, include: def.include });
   if (!row) throw notFound(`${def.label}: запись не найдена`);
   return row as Record<string, unknown>;
 }
@@ -105,6 +120,7 @@ export async function createResource(ctx: AuthCtx, def: ResourceDef, input: Reco
   const parsed = def.schema.parse(resolved) as Record<string, unknown>;
   checkEntity(ctx, def, parsed);
   let data = toDb(parsed);
+  await ensurePoint(ctx, def, data);
   if (def.prepare) data = await def.prepare(ctx, data, null);
   if (def.trackCreator) data.createdById = ctx.user.id;
   const row = await delegate(def).create({ data, include: def.include }).catch(uniqueError);
@@ -123,8 +139,9 @@ export async function updateResource(ctx: AuthCtx, def: ResourceDef, id: string,
   const parsed = def.schema.parse(resolved) as Record<string, unknown>;
   checkEntity(ctx, def, parsed);
   let data = toDb(parsed);
+  await ensurePoint(ctx, def, data);
   if (def.prepare) data = await def.prepare(ctx, data, before);
-  const row = await delegate(def).update({ where: { id }, data, include: def.include }).catch(uniqueError);
+  const row = await delegate(def).update({ where: { id, ...await pointFilter(ctx, def) }, data, include: def.include }).catch(uniqueError);
   const d = diff(strip(before), strip(row));
   if (Object.keys(d.after).length) await audit(ctx, `${def.key}.updated`, def.key, id, { summary: String(row[def.titleField] ?? ""), ...d });
   return present(ctx, def, row);
@@ -135,7 +152,7 @@ export async function deleteResource(ctx: AuthCtx, def: ResourceDef, id: string)
   const before = await load(ctx, def, id);
   if (def.beforeDelete) await def.beforeDelete(ctx, before);
   try {
-    await delegate(def).delete({ where: { id } });
+    await delegate(def).delete({ where: { id, ...await pointFilter(ctx, def) } });
   } catch (e) {
     if (e && typeof e === "object" && (e as { code?: string }).code === "P2003") throw conflict("Запись используется в других данных — удалите или измените их сначала, либо архивируйте запись");
     throw e;

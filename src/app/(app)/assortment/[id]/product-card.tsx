@@ -4,10 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, Boxes, ImageIcon, NotebookPen, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Boxes, ImageIcon, NotebookPen, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Metric, PageHeader, Pill, Section } from "@/components/kit/page";
 import { EntityFormDialog } from "@/components/kit/entity-form";
+import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import { Attachments } from "@/components/kit/attachments";
 import { useConfirm } from "@/components/kit/confirm";
 import { api } from "@/lib/api-client";
@@ -24,17 +25,20 @@ interface Data {
   modifierGroups?: { id: string; name: string; required: boolean; isActive: boolean; options: string[] }[];
 }
 
-export function ProductCard({ data, attachments, options, canEdit, canRecipes, canWarehouse }: {
+export function ProductCard({ data, attachments, covers, options, canEdit, canRecipes, canWarehouse }: {
   data: Data; attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
+  covers: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
   options: { categories: Opt[]; suppliers: Opt[]; outlets: Opt[] }; canEdit: boolean; canRecipes: boolean; canWarehouse: boolean;
 }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
   const p = data.product;
+  const prefix = p.category?.skuPrefix ?? (p.category ? null : "ТОВ");
+  const skuMismatch = !!prefix && !!p.sku && !p.sku.startsWith(`${prefix}-`);
   const outlets = p.outletIds.length ? options.outlets.filter((o) => p.outletIds.includes(o.value)).map((o) => o.label).join(", ") : "Все точки";
   const info: [string, string | null][] = [
-    ["Категория", p.category?.name ?? null], ["Артикул", p.sku], ["Штрихкод", p.barcode], ["Единица", p.unit + (p.isWeighted ? " (весовой)" : "")],
+    ["Категория", p.category?.name ?? null], ["Артикул", p.sku], ["Штрихкод", p.barcode], ["Код PLU (весы)", (p.pluCode as string | null) ?? null], ["Прежний код", (p.prevSku as string | null) ?? null], ["Единица", p.unit + (p.isWeighted ? " (весовой)" : "")],
     ["Вес / выход", p.weightGrams ? `${p.weightGrams} г` : null], ["Срок годности", p.shelfLifeHours ? `${p.shelfLifeHours} ч` : null], ["Хранение", p.storage],
     ["Списание при продаже", WRITE_OFF_MODE_LABELS[p.writeOffMode] ?? null], ["Поставщик", p.supplier?.name ?? "Собственное производство"], ["Точки продаж", outlets], ["Маркировка", p.requiresMarking ? "Требуется" : "Не требуется"],
   ];
@@ -44,7 +48,7 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
       <Link href="/assortment" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Ассортимент</Link>
       <PageHeader
         title={p.name}
-        eyebrow={<div className="flex flex-wrap gap-1">{p.isActive ? <Pill tone="olive">В продаже</Pill> : <Pill>Снят с продажи</Pill>}{p.showOnSite && <Pill tone="info">На сайте</Pill>}</div>}
+        eyebrow={<div className="flex flex-wrap gap-1"><Pill tone="info"><span className="num font-semibold" data-testid="card-sku">{p.sku ?? "без артикула"}</span></Pill>{p.isActive ? <Pill tone="olive">В продаже</Pill> : <Pill>Снят с продажи</Pill>}{p.showOnSite && <Pill tone="info">На сайте</Pill>}</div>}
         actions={canEdit && (
           <>
             <Button size="sm" variant="outline" onClick={async () => {
@@ -64,6 +68,17 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <div className="space-y-4">
           <Section padded title="Карточка">
+            {skuMismatch && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm" data-testid="sku-mismatch">
+                <span>Артикул {p.sku} не совпадает с префиксом категории «{p.category?.name ?? "без категории"}» ({prefix}). Так и задумано: при переносе артикул не меняется, чтобы не ломать историю и этикетки.</span>
+                {canEdit && (
+                  <Button size="sm" variant="outline" onClick={async () => {
+                    if (!(await confirm({ title: "Переприсвоить артикул?", description: `Товар получит новый артикул ${prefix}-… по текущей категории. Прежний ${p.sku} сохранится в карточке и будет находиться при импорте. Этикетки с прежним артикулом нужно будет перепечатать.`, confirmLabel: "Переприсвоить" }))) return;
+                    try { const r = await api<{ sku: string }>("POST", `/products/${p.id}/reassign-sku`); toast.success(`Новый артикул: ${r.sku}`); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+                  }}><RefreshCw /> Переприсвоить</Button>
+                )}
+              </div>
+            )}
             <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
               {info.map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3 border-b border-dashed py-1.5 sm:block sm:border-0 sm:py-0">
@@ -81,7 +96,10 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
               </div>
             )}
           </Section>
-          <Section padded title="Фото и файлы" description="Фото для сайта и витрины, декларации, этикетки.">
+          <Section padded title="Фото на экране покупателя" description="Только фото из этого раздела попадают на кассу и экран покупателя.">
+            <Attachments entityType={PUBLIC_PRODUCT_COVER} entityId={p.id} items={covers} canEdit={canEdit} icon={<ImageIcon />} publishPhoto />
+          </Section>
+          <Section padded title="Служебные файлы" description="Декларации, этикетки и другие файлы. Покупатели их не видят.">
             <Attachments entityType="product" entityId={p.id} items={attachments} canEdit={canEdit} icon={<ImageIcon />} />
           </Section>
         </div>

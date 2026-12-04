@@ -11,7 +11,7 @@ export { DISPLAY_CHANNEL, DISPLAY_STATE_KEY, TERMINAL_KEY, type DisplayMsg };
 
 export interface PosModOption { id: string; name: string; priceDeltaKop: number; isDefault: boolean }
 export interface PosModGroup { id: string; name: string; required: boolean; min: number; max: number; options: PosModOption[] }
-export interface PosProduct { id: string; name: string; sku: string | null; barcode: string | null; groupId: string | null; priceKop: number; unit: string; isWeighted: boolean; color: string | null; imageId: string | null; modifierGroups?: PosModGroup[]; expiry?: { until: string; daysLeft: number; units: number } | null }
+export interface PosProduct { id: string; name: string; sku: string | null; pluCode?: string | null; barcode: string | null; groupId: string | null; priceKop: number; unit: string; isWeighted: boolean; color: string | null; imageId: string | null; modifierGroups?: PosModGroup[]; expiry?: { until: string; daysLeft: number; units: number } | null; stock?: { onHandMilli: number; unit: string; minQtyMilli: number | null } | null }
 export interface PosGroup { id: string; name: string }
 export interface Cashier { id: string; name: string; role: string; canApprove: boolean }
 export interface ShiftTotals {

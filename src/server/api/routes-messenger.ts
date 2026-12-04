@@ -99,7 +99,7 @@ export const messengerRoutes: RouteDef[] = [
           "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="file"; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`,
           "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
-          "Cache-Control": "private, max-age=3600",
+          "Cache-Control": "private, no-store",
         },
       });
     },

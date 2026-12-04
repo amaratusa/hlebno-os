@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "./db";
+import { assignedOutlet } from "./auth/outlet-scope";
 import type { AuthCtx } from "./auth/context";
 import { ROLE_LABELS } from "@/lib/labels";
 
@@ -10,10 +11,12 @@ export async function legalEntityOptions(ctx: AuthCtx): Promise<Opt[]> {
   return (await db.legalEntity.findMany({ where: { id: { in: ctx.legalEntityIds } }, orderBy: { createdAt: "asc" } })).map((e) => ({ value: e.id, label: e.name }));
 }
 export async function outletOptions(ctx: AuthCtx): Promise<(Opt & { legalEntityId: string })[]> {
-  return (await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" } })).map((o) => ({ value: o.id, label: o.name, legalEntityId: o.legalEntityId }));
+  const point = await assignedOutlet(ctx);
+  return (await db.outlet.findMany({ where: { id: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" } })).map((o) => ({ value: o.id, label: o.name, legalEntityId: o.legalEntityId }));
 }
 export async function warehouseOptions(ctx: AuthCtx): Promise<(Opt & { legalEntityId: string })[]> {
-  return (await db.warehouse.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, isArchived: false }, orderBy: { name: "asc" } })).map((w) => ({ value: w.id, label: w.name, legalEntityId: w.legalEntityId }));
+  const point = await assignedOutlet(ctx);
+  return (await db.warehouse.findMany({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, isArchived: false }, orderBy: { name: "asc" } })).map((w) => ({ value: w.id, label: w.name, legalEntityId: w.legalEntityId }));
 }
 export async function supplierOptions(): Promise<Opt[]> {
   return (await db.supplier.findMany({ where: { status: { not: "ARCHIVED" } }, orderBy: { name: "asc" } })).map((s) => ({ value: s.id, label: s.name }));

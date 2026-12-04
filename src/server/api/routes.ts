@@ -13,20 +13,23 @@ import * as sup from "../services/suppliers";
 import * as att from "../services/attachments";
 import * as misc from "../services/misc";
 import { importStatement } from "../services/import";
+import { audit } from "../audit";
 import { buildExport, type ExportKind } from "../services/exports";
 import { fileResponse, toPdf, toXlsx } from "../export";
 import { clientIp, cookieOptions, readCookie, SESSION_COOKIE, SESSION_TTL_MS } from "../auth/context";
 import { readTerminal } from "../services/terminal";
 import { TERMINAL_COOKIE } from "@/lib/pos/terminal";
-import { badRequest } from "../errors";
+import { AppError, badRequest } from "../errors";
 import { opsRoutes } from "./routes-ops";
 import { messengerRoutes } from "./routes-messenger";
 import { posRoutes } from "./routes-pos";
 import { paymentRoutes } from "./routes-payments";
 import { terminalRoutes } from "./routes-terminal";
 import { earningsRoutes } from "./routes-earnings";
+import { edoRoutes } from "./routes-edo";
+import { coachRoutes } from "./routes-coach";
 import * as recovery from "../services/recovery";
-import { hit, LIMITS } from "../rate-limit";
+import { hitShared, LIMITS } from "../rate-limit";
 
 const ok = { ok: true };
 
@@ -35,11 +38,11 @@ export const routes: RouteDef[] = [
   r({
     method: "POST", path: "/auth/login", tag: "Auth", summary: "Вход по email и паролю", auth: false, limit: "login", body: S.loginSchema,
     handler: async ({ req, body }) => {
-      const wait = hit(`loginEmail:${body.email}`, LIMITS.loginEmail);
+      const wait = await hitShared(`loginEmail:${body.email}`, LIMITS.loginEmail);
       if (wait !== null) throw badRequest(`Слишком много попыток входа для этого адреса. Повторите через ${Math.ceil(wait / 60)} мин`);
       const terminal = await readTerminal(readCookie(req.headers.get("cookie"), TERMINAL_COOKIE));
       const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent"), terminalId: terminal?.id ?? null, previousSessionToken: readCookie(req.headers.get("cookie"), SESSION_COOKIE) });
-      return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired }), {
+      return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired, twoFactorSetupRequired: res.twoFactorSetupRequired }), {
         headers: { "Content-Type": "application/json", "Set-Cookie": `${SESSION_COOKIE}=${res.token}; ${cookieOptions(SESSION_TTL_MS / 1000)}` },
       });
     },
@@ -60,9 +63,10 @@ export const routes: RouteDef[] = [
     },
   }),
   r({ method: "GET", path: "/auth/me", tag: "Auth", summary: "Текущий пользователь и права", handler: ({ ctx }) => auth.me(ctx) }),
-  r({ method: "POST", path: "/auth/2fa/setup", tag: "Auth", summary: "Начать настройку 2FA (TOTP)", handler: ({ ctx }) => auth.setup2fa(ctx) }),
-  r({ method: "POST", path: "/auth/2fa/enable", tag: "Auth", summary: "Включить 2FA", body: S.totpSchema, handler: ({ ctx, body }) => auth.enable2fa(ctx, body.code) }),
-  r({ method: "POST", path: "/auth/2fa/disable", tag: "Auth", summary: "Отключить 2FA", body: S.disable2faSchema, handler: ({ ctx, body }) => auth.disable2fa(ctx, body.password, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/setup", tag: "Auth", summary: "Начать настройку 2FA (TOTP)", allowFactorSetup: true, limit: "twoFactor", body: z.object({ password: z.string().min(1).max(200) }), handler: ({ ctx, body }) => auth.setup2fa(ctx, body.password) }),
+  r({ method: "POST", path: "/auth/2fa/enable", tag: "Auth", summary: "Включить 2FA", allowFactorSetup: true, limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.enable2fa(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/step-up", tag: "Auth", summary: "Подтвердить чувствительные действия", limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.stepUp(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/disable", tag: "Auth", summary: "Отключить 2FA", limit: "twoFactor", body: S.disable2faSchema, handler: ({ ctx, body }) => auth.disable2fa(ctx, body.password, body.code) }),
   r({ method: "POST", path: "/auth/password", tag: "Auth", summary: "Сменить пароль", body: S.passwordChangeSchema, handler: ({ ctx, body }) => auth.changePassword(ctx, body.currentPassword, body.newPassword) }),
   r({ method: "GET", path: "/auth/sessions", tag: "Auth", summary: "Активные сессии", handler: ({ ctx }) => auth.listSessions(ctx) }),
   r({ method: "DELETE", path: "/auth/sessions/:id", tag: "Auth", summary: "Завершить сессию", handler: ({ ctx, params }) => auth.revokeSession(ctx, params.id) }),
@@ -141,7 +145,7 @@ export const routes: RouteDef[] = [
   r({ method: "PATCH", path: "/finance/pos-revenue", tag: "Finance", summary: "Сохранить счета и режим переноса выручки кассы", body: O.posFinanceSettingsSchema, handler: ({ ctx, body }) => posFin.upsertPosFinanceSettings(ctx, body) }),
   r({ method: "POST", path: "/finance/pos-revenue/backfill", tag: "Finance", summary: "Перенести выручку уже закрытых смен", body: O.posFinanceBackfillSchema, handler: ({ ctx, body }) => posFin.backfillPosFinance(ctx, body.outletId) }),
   r({
-    method: "POST", path: "/finance/import", tag: "Finance", summary: "Импорт выписки (multipart: file, accountId, mode=preview|commit)", multipart: true,
+    method: "POST", path: "/finance/import", tag: "Finance", summary: "Импорт выписки (multipart: file, accountId, mode=preview|commit)", multipart: true, maxBodyBytes: 6 * 1024 * 1024,
     handler: async ({ ctx, req }) => {
       const form = await req.formData();
       const file = form.get("file");
@@ -179,10 +183,12 @@ export const routes: RouteDef[] = [
     method: "GET", path: "/attachments/:id", tag: "Files", summary: "Скачать файл",
     handler: async ({ ctx, params }) => {
       const { attachment, data } = await att.download(ctx, params.id);
+      const image = attachment.mimeType.startsWith("image/");
+      const disposition = image ? "inline" : "attachment";
       return new Response(new Uint8Array(data), {
         headers: {
           "Content-Type": attachment.mimeType,
-          "Content-Disposition": `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`,
+          "Content-Disposition": `${disposition}; filename="file"; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`,
           "X-Content-Type-Options": "nosniff",
           "Cache-Control": "private, no-store",
         },
@@ -200,13 +206,21 @@ export const routes: RouteDef[] = [
   }),
   r({
     method: "GET", path: "/export/:kind", tag: "Export", summary: "Экспорт в Excel/PDF: transactions, budget, pnl, cashflow, calendar (?format=xlsx|pdf)",
-    handler: async ({ ctx, params, query }) => {
+    handler: async ({ req, ctx, params, query }) => {
       const kinds: ExportKind[] = ["transactions", "budget", "pnl", "cashflow", "calendar"];
       if (!kinds.includes(params.kind as ExportKind)) throw badRequest("Неизвестный тип экспорта");
       const format = query.get("format") === "pdf" ? "pdf" : "xlsx";
-      const { doc, fileName } = await buildExport(ctx, params.kind as ExportKind, query);
-      const buf = format === "pdf" ? await toPdf(doc) : await toXlsx(doc);
-      return fileResponse(buf, fileName, format);
+      try {
+        const { doc, fileName } = await buildExport(ctx, params.kind as ExportKind, query);
+        const buf = format === "pdf" ? await toPdf(doc) : await toXlsx(doc);
+        await audit(ctx, "report.exported", "report", null, { summary: `${params.kind} · ${format}` });
+        return fileResponse(buf, fileName, format);
+      } catch (e) {
+        if (e instanceof AppError && e.code === "step_up_required" && req.headers.get("accept")?.includes("text/html")) {
+          return new Response(null, { status: 303, headers: { Location: "/settings#security-confirmation", "Cache-Control": "no-store" } });
+        }
+        throw e;
+      }
     },
   }),
   ...opsRoutes,
@@ -215,4 +229,6 @@ export const routes: RouteDef[] = [
   ...paymentRoutes,
   ...terminalRoutes,
   ...earningsRoutes,
+  ...edoRoutes,
+  ...coachRoutes,
 ];

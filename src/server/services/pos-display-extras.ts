@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import type { Prisma } from "@/generated/prisma/client";
 import { addDays, todayMsk } from "@/lib/dates";
 import {
@@ -7,10 +7,10 @@ import {
   type DisplayContent, type DisplaySettings, type ProductSlide,
 } from "@/lib/pos/display-content";
 import { db } from "../db";
-import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
+import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../auth/context";
 import { audit } from "../audit";
 import { badRequest, forbidden, notFound } from "../errors";
-import { uploadDir } from "./attachments";
+import { readStoredFile } from "./media-storage";
 
 const keyRe = /^[\w-]{8,64}$/;
 const mskStart = (d: string) => new Date(`${d}T00:00:00+03:00`);
@@ -29,7 +29,7 @@ function parseSettings(row: { slideshowEnabled: boolean; slideSeconds: number; n
 async function outletOf(ctx: AuthCtx, outletId: string) {
   const o = await db.outlet.findUnique({ where: { id: outletId } });
   if (!o) throw notFound("Точка не найдена");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.id, o.legalEntityId);
   return o;
 }
 
@@ -107,7 +107,7 @@ async function buildContent(outletId: string, outletName: string, legalEntityId:
   // Если новинок мало — добираем хитами.
   const more = hitIds.slice(hitCount).filter((id) => !news.includes(id)).slice(0, Math.max(0, max - hits.length - news.length));
 
-  const imgs = await db.attachment.findMany({ where: { entityType: "product", entityId: { in: [...hits, ...news, ...more] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true } });
+  const imgs = await db.attachment.findMany({ where: { entityType: PUBLIC_PRODUCT_COVER, entityId: { in: [...hits, ...news, ...more] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "desc" }, select: { id: true, entityId: true } });
   const photo = new Map<string, string>();
   for (const a of imgs) if (!photo.has(a.entityId)) photo.set(a.entityId, a.id);
 
@@ -138,12 +138,10 @@ export async function displayContent(row: { outletId: string; legalEntityId: str
 /** Фото товара для слайда: только изображение товара, который может продаваться на точке этого экрана. */
 export async function displayPhoto(row: { outletId: string }, attachmentId: string) {
   const a = await db.attachment.findUnique({ where: { id: attachmentId } });
-  if (!a || a.entityType !== "product" || !a.mimeType.startsWith("image/")) throw notFound("Фото не найдено");
+  if (!a || a.entityType !== PUBLIC_PRODUCT_COVER || !a.mimeType.startsWith("image/")) throw notFound("Фото не найдено");
   const p = await db.product.findUnique({ where: { id: a.entityId }, select: { isActive: true, outletIds: true } });
   if (!p || !p.isActive || (p.outletIds.length && !p.outletIds.includes(row.outletId))) throw notFound("Фото не найдено");
-  const full = path.join(/*turbopackIgnore: true*/ uploadDir(), a.storageKey);
-  if (!full.startsWith(uploadDir() + path.sep)) throw notFound();
-  const data = await readFile(full).catch(() => null);
+  const data = await readStoredFile(a.storageKey);
   if (!data) throw notFound("Фото отсутствует в хранилище");
   return { mimeType: a.mimeType, data };
 }
@@ -197,10 +195,12 @@ export async function ratingsReport(ctx: AuthCtx, opts: { outletId?: string | nu
   const to = opts.to && /^\d{4}-\d{2}-\d{2}$/.test(opts.to) ? opts.to : today;
   const from = opts.from && /^\d{4}-\d{2}-\d{2}$/.test(opts.from) ? opts.from : addDays(to, -29);
   if (opts.outletId) await outletOf(ctx, opts.outletId);
+  const point = await assignedOutlet(ctx);
+  const outletId = point?.id ?? ctx.terminal?.outletId ?? opts.outletId ?? undefined;
   const rows = await db.posRating.findMany({
     where: {
       legalEntityId: { in: ctx.legalEntityIds },
-      ...(opts.outletId ? { outletId: opts.outletId } : {}),
+      outletId,
       ...(wide ? {} : { cashierId: ctx.user.id }),
       createdAt: { gte: mskStart(from), lt: mskStart(addDays(to, 1)) },
     },

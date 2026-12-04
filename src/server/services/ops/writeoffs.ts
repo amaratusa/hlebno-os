@@ -1,3 +1,4 @@
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertEntity, can, type AuthCtx } from "../../auth/context";
@@ -36,6 +37,8 @@ function assertCreate(ctx: AuthCtx) {
 }
 
 async function sellerOutletIds(ctx: AuthCtx): Promise<string[] | null> {
+  const point = await assignedOutlet(ctx);
+  if (point) return [point.id];
   // Продавец без права просмотра склада видит и создаёт акты только по своей точке.
   if (can(ctx, "warehouse.view") || can(ctx, "warehouse.edit") || can(ctx, "warehouse.writeoff.approve")) return null;
   const emp = await db.employee.findFirst({ where: { userId: ctx.user.id, status: "ACTIVE" }, select: { outletId: true } });
@@ -129,7 +132,7 @@ export async function getWriteOffAct(ctx: AuthCtx, id: string) {
   assertAnyPerm(ctx, "warehouse.view", "warehouse.writeoff", "warehouse.edit");
   const act = await db.writeOffAct.findUnique({ where: { id }, include: actInclude });
   if (!act) throw notFound("Акт списания не найден");
-  assertEntity(ctx, act.legalEntityId);
+  await assertOutlet(ctx, act.outletId, act.legalEntityId);
   const allowed = await sellerOutletIds(ctx);
   if (allowed && (!act.outletId || !allowed.includes(act.outletId))) throw forbidden();
   const warns = act.status === "DRAFT" ? await warningsFor(act.legalEntityId, act.warehouseId, act.lines.map((l) => ({ itemId: l.itemId, qtyMilli: l.qtyMilli, unitCostKop: Number(l.unitCostKop) }))) : [];
@@ -168,7 +171,7 @@ export async function updateWriteOffAct(ctx: AuthCtx, id: string, input: z.infer
   assertCreate(ctx);
   const before = await db.writeOffAct.findUnique({ where: { id }, include: { lines: true } });
   if (!before) throw notFound("Акт списания не найден");
-  assertEntity(ctx, before.legalEntityId);
+  await assertOutlet(ctx, before.outletId, before.legalEntityId);
   if (before.status !== "DRAFT") throw conflict("Изменить можно только черновик");
   const allowed = await sellerOutletIds(ctx);
   if (allowed && (!before.outletId || !allowed.includes(before.outletId))) throw forbidden();
@@ -253,7 +256,7 @@ export async function postWriteOffAct(ctx: AuthCtx, id: string) {
   if (!canApprove(ctx)) throw forbidden("Проводить акт списания может управляющий точкой, собственник или генеральный директор");
   const act = await db.writeOffAct.findUnique({ where: { id }, include: { lines: { include: { item: true } } } });
   if (!act) throw notFound("Акт списания не найден");
-  assertEntity(ctx, act.legalEntityId);
+  await assertOutlet(ctx, act.outletId, act.legalEntityId);
   if (act.status !== "DRAFT") throw conflict("Акт уже проведён или отменён");
   if (!act.lines.length) throw badRequest("В акте нет позиций");
   const warns = await warningsFor(act.legalEntityId, act.warehouseId, act.lines.map((l) => ({ itemId: l.itemId, qtyMilli: l.qtyMilli, unitCostKop: Number(l.unitCostKop) })));
@@ -312,7 +315,7 @@ export async function cancelWriteOffAct(ctx: AuthCtx, id: string, reason?: strin
   if (!canApprove(ctx)) throw forbidden("Отменить проведённый акт может управляющий точкой, собственник или генеральный директор");
   const act = await db.writeOffAct.findUnique({ where: { id }, include: { lines: true } });
   if (!act) throw notFound("Акт списания не найден");
-  assertEntity(ctx, act.legalEntityId);
+  await assertOutlet(ctx, act.outletId, act.legalEntityId);
   if (act.status !== "POSTED") throw conflict("Отменить можно только проведённый акт");
   const cancelled = await db.$transaction(async (tx) => {
     const upd = await tx.writeOffAct.updateMany({ where: { id, status: "POSTED" }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: ctx.user.id, cancelReason: reason ?? null } });
@@ -346,7 +349,7 @@ export async function deleteWriteOffAct(ctx: AuthCtx, id: string) {
   assertCreate(ctx);
   const act = await db.writeOffAct.findUnique({ where: { id } });
   if (!act) throw notFound("Акт списания не найден");
-  assertEntity(ctx, act.legalEntityId);
+  await assertOutlet(ctx, act.outletId, act.legalEntityId);
   if (act.status !== "DRAFT") throw conflict("Удалить можно только черновик");
   const allowed = await sellerOutletIds(ctx);
   if (allowed && (!act.outletId || !allowed.includes(act.outletId))) throw forbidden();

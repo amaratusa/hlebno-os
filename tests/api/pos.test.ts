@@ -28,8 +28,8 @@ async function openShift(c: Client, outletId: string, cash = 500_000) {
   return r.data.shift;
 }
 
-async function manager(pin = "4826") {
-  const m = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+async function manager(outletId: string, pin = "4826") {
+  const m = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId });
   await db.user.update({ where: { id: m.user.id }, data: { posPinHash: await hashPassword(pin) } });
   return { ...m, pin };
 }
@@ -113,7 +113,7 @@ describe("касса: продажа, оплата и склад", () => {
   it("скидка выше лимита требует PIN управляющего", async () => {
     const s = await setup();
     const seller = await terminalSeller(s.outlet.id);
-    const m = await manager();
+    const m = await manager(s.outlet.id);
     await openShift(seller.c, s.outlet.id);
     const base = { outletId: s.outlet.id, tenderedKop: 100_000, lines: [{ productId: s.bread.id, qtyMilli: 5000, priceKop: 16000 }] };
     const small = await seller.c.call("POST", "/pos/receipts", { ...base, clientId: uid(), discountBp: 500 });
@@ -135,7 +135,7 @@ describe("касса: возвраты и аннулирование", () => {
   it("частичный возврат: нужен управляющий, деньги — тем же способом, товар на склад, продажа-возврат в аналитике", async () => {
     const s = await setup();
     const seller = await terminalSeller(s.outlet.id);
-    const m = await manager("7391");
+    const m = await manager(s.outlet.id, "7391");
     await openShift(seller.c, s.outlet.id);
     const sale = await seller.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, cardKop: 20_000, tenderedKop: 12_000, lines: [{ productId: s.bread.id, qtyMilli: 2000, priceKop: 16000 }] });
     const rec = sale.data.receipt;
@@ -164,7 +164,7 @@ describe("касса: возвраты и аннулирование", () => {
 
   it("аннулирование непробитого чека отменяет продажу и списание; пробитый можно только вернуть", async () => {
     const s = await setup();
-    const m = await manager("5072");
+    const m = await manager(s.outlet.id, "5072");
     await openShift(m.c, s.outlet.id);
     const sale = await m.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] });
     expect((await m.c.call("POST", `/pos/receipts/${sale.data.receipt.id}/cancel`, { reason: "Ошибка кассира" })).status).toBe(409);
@@ -180,7 +180,7 @@ describe("касса: возвраты и аннулирование", () => {
 describe("касса: смена, X и Z-отчёт", () => {
   it("внесение, изъятие и итоги Z-отчёта сходятся с чеками", async () => {
     const s = await setup();
-    const m = await manager("6184");
+    const m = await manager(s.outlet.id, "6184");
     const sh = await openShift(m.c, s.outlet.id, 300_000);
     expect(sh.openFiscalStatus).toBe("DONE");
     const p = (b: object) => m.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, ...b });
@@ -230,7 +230,7 @@ describe("касса: доступ, PIN и режим ККТ на кассово
       expect((await u.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`)).status).toBe(403);
       expect((await u.c.call("POST", "/pos/shifts", { outletId: s.outlet.id })).status).toBe(403);
     }
-    const seller = await userClient("SELLER", { entities: [entityId] });
+    const seller = await userClient("SELLER", { entities: [entityId], outletId: s.outlet.id });
     // В обычном кабинете продавцу касса недоступна — только на кассовом компьютере по PIN.
     expect((await seller.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`)).status).toBe(403);
     const atTerminal = await terminalSeller(s.outlet.id);
@@ -314,7 +314,7 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     expect(ib.data.outlet).toBeUndefined();
     expect(ib.data.mine.shiftKop).toBe(16_000);
     expect(ib.data.mine.shiftReceipts).toBe(1);
-    const mgr = await manager();
+    const mgr = await manager(s.outlet.id);
     const im = await mgr.c.call("GET", `/pos/insights?outletId=${s.outlet.id}`);
     expect(im.status).toBe(200);
     expect(im.data.scope).toBe("outlet");
@@ -344,8 +344,8 @@ describe("касса: доступ, PIN и режим ККТ на кассово
 
   it("умная касса: смена кассира по PIN переключает личные цифры; продавец не получает итоги точки", async () => {
     const s = await setup();
-    const mgr = await manager();
-    const seller = await userClient("SELLER", { entities: [entityId] });
+    const mgr = await manager(s.outlet.id);
+    const seller = await userClient("SELLER", { entities: [entityId], outletId: s.outlet.id });
     expect((await seller.c.call("POST", "/pos/pin", { pin: "2580" })).status).toBe(200);
     const sh = await openShift(mgr.c, s.outlet.id);
     expect((await mgr.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, tenderedKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] })).status).toBe(201);
@@ -368,8 +368,8 @@ describe("касса: доступ, PIN и режим ККТ на кассово
 
   it("быстрая смена кассира по PIN: чек записывается на вошедшего кассира", async () => {
     const s = await setup();
-    const terminal = await userClient("OUTLET_MANAGER", { entities: [entityId] });
-    const second = await userClient("SELLER", { entities: [entityId] });
+    const terminal = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
+    const second = await userClient("SELLER", { entities: [entityId], outletId: s.outlet.id });
     expect((await second.c.call("POST", "/pos/pin", { pin: "1111" })).status).toBe(400);
     expect((await second.c.call("POST", "/pos/pin", { pin: "2580" })).status).toBe(200);
     const list = await terminal.c.call("GET", `/pos/cashiers?outletId=${s.outlet.id}`);
@@ -384,7 +384,7 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     const r = await terminal.c.call("POST", "/pos/receipts", { clientId: uid(), outletId: s.outlet.id, cardKop: 16_000, lines: [{ productId: s.bread.id, qtyMilli: 1000, priceKop: 16000 }] });
     expect(r.data.receipt.cashierId).toBe(second.user.id);
     // Чужая cookie кассира не действует в другой сессии.
-    const stranger = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const stranger = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
     stranger.c.cookie = `${stranger.c.cookie}; ${cashierCookie}`;
     const boot = await stranger.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);
     expect(boot.data.cashier.id).toBe(stranger.user.id);
@@ -393,8 +393,8 @@ describe("касса: доступ, PIN и режим ККТ на кассово
 
   it("вход по PIN сохраняется при повторном открытии кассы, закрытие смены сбрасывает сессию кассира", async () => {
     const s = await setup();
-    const terminal = await userClient("OUTLET_MANAGER", { entities: [entityId] });
-    const cashier = await userClient("SELLER", { entities: [entityId] });
+    const terminal = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: s.outlet.id });
+    const cashier = await userClient("SELLER", { entities: [entityId], outletId: s.outlet.id });
     expect((await cashier.c.call("POST", "/pos/pin", { pin: "2580" })).status).toBe(200);
     const sessionCookie = terminal.c.cookie;
     const before = await terminal.c.call("GET", `/pos/bootstrap?outletId=${s.outlet.id}`);

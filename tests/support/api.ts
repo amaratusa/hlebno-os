@@ -65,7 +65,7 @@ export function client(): Client {
 export const PASSWORD = "Test-Password-123";
 
 /** Создаёт пользователя с ролью и (опционально) доступом к юрлицам, возвращает авторизованный клиент. */
-export async function userClient(role: RoleCode, opts: { entities?: string[]; email?: string } = {}) {
+export async function userClient(role: RoleCode, opts: { entities?: string[]; email?: string; outletId?: string } = {}) {
   const email = opts.email ?? `${role.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
   const user = await db.user.create({
     data: {
@@ -73,6 +73,10 @@ export async function userClient(role: RoleCode, opts: { entities?: string[]; em
       memberships: { create: (opts.entities ?? []).map((legalEntityId) => ({ legalEntityId })) },
     },
   });
+  if (opts.outletId) {
+    const o = await db.outlet.findUniqueOrThrow({ where: { id: opts.outletId } });
+    await db.employee.create({ data: { userId: user.id, outletId: o.id, legalEntityId: o.legalEntityId, fullName: user.name, position: "Тестовая должность" } });
+  }
   const c = client();
   const r = await c.call("POST", "/auth/login", { email, password: PASSWORD });
   if (r.status !== 200) throw new Error(`login failed ${r.status}`);

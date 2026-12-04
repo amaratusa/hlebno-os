@@ -13,6 +13,7 @@ import { OrderPayPanel, PayPills, useOrderCtx, type PosOrder } from "@/app/pos/p
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, formatQty, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
+import { CarrierBadge, SourceBadge } from "@/components/delivery/source-badge";
 import { OrderForm, type OrderOpts } from "../order-form";
 import { NEXT, ORDER_TONE } from "../shared";
 
@@ -23,7 +24,8 @@ interface Order {
   customer: { id: string; name: string; phone: string | null } | null; outlet: { name: string } | null; zone: { name: string } | null; promoCode: { code: string } | null;
   lines: { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli?: number | null; priceKop: number; amountKop: number }[];
   prepaidKop?: number; orderedTotalKop?: number | null; assembledAt?: string | null;
-  delivery: { status: keyof typeof DELIVERY_STATUS_LABELS; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
+  trackingToken?: string | null; cancelReason?: string | null;
+  delivery: { status: keyof typeof DELIVERY_STATUS_LABELS; carrier?: string; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
 }
 
 /** «Оплата и расчёт»: предоплата, сборка по факту, выдача и отмена с возвратом — те же операции, что на кассе. */
@@ -50,8 +52,9 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
   const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
   const closed = o.status === "DONE" || o.status === "CANCELLED";
-  const setStatus = async (status: string, msg: string) => {
-    try { await api("POST", `/orders/${o.id}/status`, { status }); toast.success(msg); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+  const aggregator = o.delivery?.carrier === "AGGREGATOR";
+  const setStatus = async (status: string, msg: string, reason?: string) => {
+    try { await api("POST", `/orders/${o.id}/status`, { status, reason }); toast.success(msg); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
   };
   const subtotal = o.lines.reduce((s, l) => s + l.amountKop, 0);
 
@@ -60,13 +63,13 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
       <Link href="/orders" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Заказы</Link>
       <PageHeader
         title={`Заказ №${o.number}`}
-        eyebrow={<div className="flex gap-1"><Pill tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABELS[o.status]}</Pill><Pill tone={o.paymentStatus === "PAID" ? "olive" : o.paymentStatus === "PARTIAL" ? "warning" : "neutral"}>{ORDER_PAYMENT_LABELS[o.paymentStatus]}</Pill></div>}
+        eyebrow={<div className="flex flex-wrap gap-1"><Pill tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABELS[o.status]}</Pill><Pill tone={o.paymentStatus === "PAID" ? "olive" : o.paymentStatus === "PARTIAL" ? "warning" : "neutral"}>{ORDER_PAYMENT_LABELS[o.paymentStatus]}</Pill><SourceBadge source={o.source} /><CarrierBadge carrier={o.delivery?.carrier} /></div>}
         description={`${ORDER_SOURCE_LABELS[o.source]}${o.externalId ? ` · №${o.externalId} на сайте` : ""} · создан ${formatDateTime(o.createdAt)}${o.dueAt ? ` · к ${formatDateTime(o.dueAt)}` : ""}`}
         actions={canEdit && !edit && (
           <>
-            {NEXT[o.status]?.filter((n) => n.to !== "DELIVERING" || o.isDelivery).map((n) => <Button key={n.to} size="sm" onClick={() => setStatus(n.to, `Статус: ${ORDER_STATUS_LABELS[n.to as keyof typeof ORDER_STATUS_LABELS]}`)}>{n.label}</Button>)}
+            {NEXT[o.status]?.filter((n) => (n.to !== "DELIVERING" || (o.isDelivery && !aggregator)) && !(aggregator && n.to === "DONE")).map((n) => <Button key={n.to} size="sm" onClick={() => setStatus(n.to, `Статус: ${ORDER_STATUS_LABELS[n.to as keyof typeof ORDER_STATUS_LABELS]}`)}>{n.label}</Button>)}
             {!closed && <Button size="sm" variant="outline" onClick={() => setEdit(true)}><Pencil /> Изменить</Button>}
-            {!closed && <Button size="sm" variant="ghost" onClick={async () => { if (await confirm({ title: "Отменить заказ?", confirmLabel: "Отменить заказ", destructive: true })) setStatus("CANCELLED", "Заказ отменён"); }}><Ban /> Отменить</Button>}
+            {!closed && <Button size="sm" variant="ghost" onClick={async () => { const reason = window.prompt("Причина отмены"); if (!reason) return; if (await confirm({ title: "Отменить заказ?", confirmLabel: "Отменить заказ", destructive: true })) setStatus("CANCELLED", "Заказ отменён", reason); }}><Ban /> Отменить</Button>}
             {(o.status === "NEW" || o.status === "CANCELLED") && <Button size="sm" variant="ghost" onClick={async () => {
               if (!(await confirm({ title: "Удалить заказ?", confirmLabel: "Удалить", destructive: true }))) return;
               await api("DELETE", `/orders/${o.id}`); toast.success("Заказ удалён"); router.push("/orders");
@@ -108,8 +111,11 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
                 <div className="space-y-1 text-sm">
                   <div>{o.address}</div>
                   {o.zone && <div className="text-muted-foreground">Зона: {o.zone.name}</div>}
+                  {aggregator && <div className="text-muted-foreground">Везёт курьер агрегатора — в ОС только кухня.</div>}
                   {o.delivery?.courier && <div className="text-muted-foreground">Курьер: {o.delivery.courier.name}</div>}
                   {o.delivery?.deliveredAt && <div className="text-muted-foreground">Доставлено: {formatDateTime(o.delivery.deliveredAt)}</div>}
+                  {o.trackingToken && <div>Ссылка для гостя: <a className="text-olive break-all hover:underline" href={`/t/${o.trackingToken}`}>/t/{o.trackingToken.slice(0, 8)}…</a></div>}
+                  {o.cancelReason && <div className="text-destructive">Отмена: {o.cancelReason}</div>}
                 </div>
                 <Button size="sm" variant="outline" className="mt-3" asChild><Link href="/delivery">Управление доставкой</Link></Button>
               </Section>

@@ -38,13 +38,13 @@ async function main() {
   const cats = Object.fromEntries((await db.productCategory.findMany()).map((c) => [c.name, c.id]));
 
   for (const [sku, name, cat, price, cost] of WEIGHTED) {
-    if (await db.product.findUnique({ where: { sku } })) continue;
+    if (await db.product.findFirst({ where: { OR: [{ sku }, { prevSku: sku }] } })) continue;
     await db.product.create({ data: { sku, name, categoryId: cats[cat], priceKop: BigInt(price * 100), manualCostKop: BigInt(cost * 100), unit: "кг", isWeighted: true, isActive: true, shelfLifeHours: 720 } });
   }
 
   // Большой капучино — для подсказки «предложите размер больше».
   const small = await db.product.findFirst({ where: { name: "Капучино 300 мл" } });
-  if (small && !(await db.product.findUnique({ where: { sku: "00015" } }))) {
+  if (small && !(await db.product.findFirst({ where: { OR: [{ sku: "00015" }, { prevSku: "00015" }] } }))) {
     await db.product.create({ data: { sku: "00015", name: "Капучино 400 мл", categoryId: small.categoryId, priceKop: (small.priceKop ?? BigInt(0)) + BigInt(6000), manualCostKop: small.manualCostKop, unit: small.unit, isActive: true, shelfLifeHours: small.shelfLifeHours, outletIds: small.outletIds } });
   }
 

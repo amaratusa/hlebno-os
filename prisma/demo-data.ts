@@ -36,7 +36,7 @@ const PRODUCTS: [string, string, string, number, number, number][] = [
 
 async function main() {
   if (process.env.DEMO_DATA !== "1") throw new Error("Только для демо-базы: запустите с DEMO_DATA=1");
-  if (await db.product.findFirst({ where: { sku: "DEMO-001" } })) return console.log("Демо-данные уже есть.");
+  if (await db.product.findFirst({ where: { OR: [{ sku: "DEMO-001" }, { prevSku: "DEMO-001" }] } })) return console.log("Демо-данные уже есть.");
   const owner = await db.user.findFirst({ where: { role: "OWNER" }, orderBy: { createdAt: "asc" } });
   const entity = await db.legalEntity.findFirstOrThrow({ orderBy: { createdAt: "asc" } });
   const outlet = await db.outlet.findFirstOrThrow({ where: { legalEntityId: entity.id } });

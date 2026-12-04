@@ -1,3 +1,5 @@
+import { isPurchaseReceiptComplete } from "@/lib/calc/purchase-receipt";
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
@@ -12,7 +14,7 @@ import type { z } from "zod";
 
 const include = {
   supplier: { select: { id: true, name: true, email: true, phone: true } },
-  warehouse: { select: { id: true, name: true } },
+  warehouse: { select: { id: true, name: true, outletId: true } },
   lines: { include: { item: { select: { id: true, name: true, unit: true } } } },
 };
 
@@ -23,14 +25,15 @@ function totals<T extends { lines: { qtyMilli: number; priceKop: bigint }[] }>(o
 
 export async function listPurchaseOrders(ctx: AuthCtx) {
   assertPerm(ctx, "purchasing.view");
-  const rows = await db.purchaseOrder.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, include, orderBy: { number: "desc" } });
+  const point = await assignedOutlet(ctx);
+  const rows = await db.purchaseOrder.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds }, warehouse: point ? { outletId: point.id } : undefined }, include, orderBy: { number: "desc" } });
   return rows.map(totals);
 }
 
 async function load(ctx: AuthCtx, id: string) {
   const o = await db.purchaseOrder.findUnique({ where: { id }, include });
   if (!o) throw notFound("Заявка не найдена");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.warehouse.outletId, o.legalEntityId);
   return o;
 }
 
@@ -43,6 +46,7 @@ async function checkRefs(ctx: AuthCtx, input: z.infer<typeof purchaseOrderSchema
   assertEntity(ctx, input.legalEntityId);
   const w = await db.warehouse.findUnique({ where: { id: input.warehouseId } });
   if (!w || w.legalEntityId !== input.legalEntityId) throw badRequest("Склад не относится к выбранному юрлицу", { fieldErrors: { warehouseId: ["Другое юрлицо"] } });
+  await assertOutlet(ctx, w.outletId, w.legalEntityId);
   if (!(await db.supplier.findUnique({ where: { id: input.supplierId } }))) throw notFound("Поставщик не найден");
 }
 
@@ -97,7 +101,7 @@ export async function transitionPurchaseOrder(ctx: AuthCtx, id: string, action: 
   const o = await load(ctx, id);
   if (!t.from.includes(o.status)) throw conflict(`Действие недоступно для заявки в статусе ${o.status}`);
   if (action === "cancel" && o.lines.some((l) => l.receivedMilli > 0)) throw conflict("По заявке уже есть приёмка");
-  const upd = await db.purchaseOrder.updateMany({ where: { id, status: o.status }, data: t.data(ctx.user.id) as never });
+  const upd = await db.purchaseOrder.updateMany({ where: { id, status: o.status, ...(action === "cancel" ? { lines: { none: { receivedMilli: { gt: 0 } } } } : {}) }, data: t.data(ctx.user.id) as never });
   if (upd.count === 0) throw conflict("Заявку уже изменили — обновите страницу");
   await audit(ctx, `purchase.${action}`, "purchaseOrder", id, { summary: `Заявка №${o.number} ${t.label}` });
   return getPurchaseOrder(ctx, id);
@@ -118,19 +122,27 @@ export async function receivePurchaseOrder(ctx: AuthCtx, id: string, input: z.in
   assertAnyPerm(ctx, "purchasing.edit", "warehouse.edit");
   const o = await load(ctx, id);
   if (o.status !== "APPROVED" && o.status !== "SENT") throw conflict("Принять можно подтверждённую или отправленную заявку");
-  const lines = new Map(o.lines.map((l) => [l.id, l]));
-  let amount = 0;
-  for (const r of input.lines) if (!lines.has(r.lineId)) throw badRequest("Строка не из этой заявки");
+  const received = input.lines.filter(r => r.qtyMilli > 0);
+  if (!received.length) throw badRequest("Укажите фактически принятый товар");
+  if (new Set(input.lines.map(r => r.lineId)).size !== input.lines.length) throw badRequest("Строка приёмки повторяется");
   if (input.createExpense) {
     if (!input.accountId) throw badRequest("Выберите счёт для расхода", { fieldErrors: { accountId: ["Обязательное поле"] } });
     if (!can(ctx, "finance.edit") && !can(ctx, "finance.request")) throw forbidden("Нет прав на создание расходов в финансах");
   }
-  await db.$transaction(async (tx) => {
-    const fresh = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
-    if (fresh?.status !== "APPROVED" && fresh?.status !== "SENT") throw conflict("Заявку уже приняли");
+  const result = await db.$transaction(async (tx) => {
+    // Lock the order before reading quantities so parallel receipts cannot consume the same remainder.
+    const locked = await tx.purchaseOrder.updateMany({ where: { id, status: { in: ["APPROVED", "SENT"] } }, data: { updatedAt: new Date() } });
+    if (!locked.count) throw conflict("Заявка больше недоступна для приёмки");
+    const lines = new Map((await tx.purchaseOrderLine.findMany({ where: { orderId: id } })).map(l => [l.id, l]));
     for (const r of input.lines) {
-      if (r.qtyMilli <= 0) continue;
+      const l = lines.get(r.lineId);
+      if (!l) throw badRequest("Строка не из этой заявки");
+      if (r.qtyMilli > l.qtyMilli - l.receivedMilli) throw badRequest("Приёмка превышает оставшееся количество по заявке");
+    }
+    let amount = 0;
+    for (const r of received) {
       const l = lines.get(r.lineId)!;
+      l.receivedMilli += r.qtyMilli;
       amount += Math.round((r.qtyMilli * Number(l.priceKop)) / 1000);
       await tx.stockMovement.create({
         data: {
@@ -142,21 +154,23 @@ export async function receivePurchaseOrder(ctx: AuthCtx, id: string, input: z.in
       await tx.purchaseOrderLine.update({ where: { id: l.id }, data: { receivedMilli: { increment: r.qtyMilli } } });
       await tx.stockItem.update({ where: { id: l.itemId }, data: { costKop: l.priceKop } });
     }
-    await tx.purchaseOrder.update({ where: { id }, data: { status: "RECEIVED", receivedAt: new Date() } });
+    const complete = isPurchaseReceiptComplete(lines.values());
+    if (complete) await tx.purchaseOrder.update({ where: { id }, data: { status: "RECEIVED", receivedAt: new Date() } });
     if (input.createExpense && amount > 0) {
       const acc = await tx.account.findUnique({ where: { id: input.accountId! } });
-      if (!acc || acc.legalEntityId !== o.legalEntityId) throw badRequest("Счёт другого юрлица");
+      if (!acc || acc.isArchived || acc.legalEntityId !== o.legalEntityId || (acc.outletId !== null && acc.outletId !== o.warehouse.outletId)) throw badRequest("Выберите действующий счёт этой точки или общий счёт компании");
       const cat = await tx.financeCategory.findFirst({ where: { kind: "EXPENSE", name: { contains: "Сырь" } } });
       await tx.transaction.create({
         data: {
-          legalEntityId: o.legalEntityId, accountId: acc.id, kind: "EXPENSE", status: can(ctx, "finance.edit") ? "PLANNED" : "PENDING_APPROVAL",
+          legalEntityId: o.legalEntityId, outletId: o.warehouse.outletId, accountId: acc.id, kind: "EXPENSE", status: can(ctx, "finance.edit") ? "PLANNED" : "PENDING_APPROVAL",
           amountKop: BigInt(amount), date: parseDateOnly(input.date), description: `Оплата по заявке №${o.number}`, counterparty: o.supplier.name,
           supplierId: o.supplierId, categoryId: cat?.id ?? null, createdById: ctx.user.id,
         },
       });
     }
+    return { amount, complete };
   });
-  await audit(ctx, "purchase.received", "purchaseOrder", id, { summary: `Заявка №${o.number} принята на ${amount / 100} ₽` });
+  await audit(ctx, "purchase.received", "purchaseOrder", id, { summary: `Заявка №${o.number}: ${result.complete ? "полная" : "частичная"} приёмка на ${result.amount / 100} ₽` });
   return getPurchaseOrder(ctx, id);
 }
 
@@ -166,34 +180,56 @@ export async function receivePurchaseOrder(ctx: AuthCtx, id: string, input: z.in
  */
 export async function purchaseRecommendations(ctx: AuthCtx, days = 7) {
   assertPerm(ctx, "purchasing.view");
+  const point = await assignedOutlet(ctx);
   const from = parseDateOnly(todayMsk());
   const to = parseDateOnly(addDays(todayMsk(), days));
-  const [items, bal, tasks, openOrders] = await Promise.all([
-    db.stockItem.findMany({ where: { isArchived: false, kind: { in: ["RAW", "PACKAGING"] } }, include: { supplier: { select: { id: true, name: true } } } }),
-    computeBalances(ctx.legalEntityIds),
+  const warehouseFilter = { isArchived: false, ...(point ? { outletId: point.id } : {}) };
+  const entityFilter = { legalEntityId: { in: ctx.legalEntityIds } };
+  const [warehouses, items, bal, tasks, openOrders] = await Promise.all([
+    db.warehouse.findMany({ where: { ...warehouseFilter, ...entityFilter }, select: { id: true, name: true, legalEntityId: true, outletId: true }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
+    db.stockItem.findMany({ where: { isArchived: false, kind: { in: ["RAW", "PACKAGING"] } }, include: { supplier: { select: { id: true, name: true, status: true } } } }),
+    computeBalances(ctx.legalEntityIds, undefined, point?.id),
     db.productionTask.findMany({
-      where: { legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: from, lte: to } },
+      where: { warehouse: warehouseFilter, ...entityFilter, status: { in: ["PLANNED", "IN_PROGRESS"] }, date: { gte: from, lte: to } },
       include: { recipe: { include: { ingredients: { include: { item: true } } } } },
     }),
-    db.purchaseOrderLine.findMany({ where: { order: { legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["DRAFT", "APPROVED", "SENT"] } } } }),
+    db.purchaseOrderLine.findMany({
+      where: { order: { warehouse: warehouseFilter, ...entityFilter, status: "SENT", OR: [{ expectedDate: null }, { expectedDate: { lte: to } }] } },
+      select: { itemId: true, qtyMilli: true, receivedMilli: true, order: { select: { warehouseId: true } } },
+    }),
   ]);
-  const onHand = new Map<string, number>();
-  for (const b of bal) onHand.set(b.itemId, (onHand.get(b.itemId) ?? 0) + b.qtyMilli);
-  const planned = new Map<string, number>();
+  const stock = new Map(warehouses.map(w => [w.id, new Map<string, { onHandMilli: number; plannedUseMilli: number; onOrderMilli: number }>()]));
+  const add = (warehouseId: string, itemId: string, column: "onHandMilli" | "plannedUseMilli" | "onOrderMilli", qty: number) => {
+    const rows = stock.get(warehouseId);
+    if (!rows) return;
+    const r = rows.get(itemId) ?? { onHandMilli: 0, plannedUseMilli: 0, onOrderMilli: 0 };
+    r[column] += qty;
+    rows.set(itemId, r);
+  };
+  for (const b of bal) add(b.warehouseId, b.itemId, "onHandMilli", b.qtyMilli);
   for (const t of tasks) {
     const need = scaleIngredients(
       { yieldQty: t.recipe.yieldQty, ingredients: t.recipe.ingredients.map((i) => ({ itemId: i.itemId, name: i.item.name, unit: i.item.unit, qtyMilli: i.qtyMilli, role: i.role, unitCostKop: null })) },
       t.plannedQty,
     );
-    for (const n of need) planned.set(n.itemId, (planned.get(n.itemId) ?? 0) + n.qtyMilli);
+    for (const n of need) add(t.warehouseId, n.itemId, "plannedUseMilli", n.qtyMilli);
   }
-  const onOrder = new Map<string, number>();
-  for (const l of openOrders) onOrder.set(l.itemId, (onOrder.get(l.itemId) ?? 0) + l.qtyMilli - l.receivedMilli);
-  return items
-    .map((i) => {
-      const row = { onHandMilli: onHand.get(i.id) ?? 0, minMilli: i.minQtyMilli, plannedUseMilli: planned.get(i.id) ?? 0, onOrderMilli: onOrder.get(i.id) ?? 0 };
-      return { itemId: i.id, name: i.name, unit: i.unit, supplier: i.supplier, costKop: i.costKop === null ? null : Number(i.costKop), ...row, recommendMilli: purchaseNeed(row) };
-    })
-    .filter((r) => r.recommendMilli > 0)
-    .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  for (const l of openOrders) add(l.order.warehouseId, l.itemId, "onOrderMilli", Math.max(0, l.qtyMilli - l.receivedMilli));
+
+  // If a minimum is set on a new item that has never been placed, suggest one warehouse, not a duplicate order at every point.
+  const unplacedWarehouse = warehouses.find(w => !w.outletId) ?? warehouses[0];
+  const placed = new Set([...stock.values()].flatMap(rows => [...rows.keys()]));
+  const byItem = new Map(items.map(item => [item.id, item]));
+  if (unplacedWarehouse) for (const item of items) {
+    if (!placed.has(item.id) && (item.minQtyMilli ?? 0) > 0) add(unplacedWarehouse.id, item.id, "onHandMilli", 0);
+  }
+  return warehouses.flatMap(warehouse => [...stock.get(warehouse.id)!].flatMap(([itemId, quantities]) => {
+    const item = byItem.get(itemId);
+    if (!item) return [];
+    const row = { ...quantities, minMilli: item.minQtyMilli };
+    // Keep an existing deficit visible even when it is covered by a delivery that has not arrived.
+    if (!purchaseNeed({ ...row, onOrderMilli: 0 })) return [];
+    const supplier = item.supplier && item.supplier.status !== "ARCHIVED" ? { id: item.supplier.id, name: item.supplier.name } : null;
+    return [{ warehouse: { id: warehouse.id, name: warehouse.name }, itemId, name: item.name, unit: item.unit, supplier, costKop: item.costKop === null ? null : Number(item.costKop), ...row, recommendMilli: purchaseNeed(row) }];
+  })).sort((a, b) => a.warehouse.name.localeCompare(b.warehouse.name, "ru") || a.name.localeCompare(b.name, "ru"));
 }

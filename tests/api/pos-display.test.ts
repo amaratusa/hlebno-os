@@ -18,9 +18,41 @@ beforeAll(async () => {
 });
 
 describe("экран покупателя: серверная синхронизация", () => {
+  it("экран получает только фото, отдельно опубликованное для покупателей", async () => {
+    const { outlet, key } = await setup();
+    const cashierDisplay = await owner.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
+    expect(cashierDisplay.status).toBe(200);
+    const product = await db.product.create({ data: { name: "Товар для проверки фото", priceKop: BigInt(1000), isActive: true, outletIds: [outlet.id] } });
+    const pixels = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9o894AAAAASUVORK5CYII=", "base64"));
+    const upload = (entityType: string, file: File) => {
+      const form = new FormData();
+      form.set("entityId", product.id);
+      form.set("entityType", entityType);
+      form.set("file", file);
+      return owner.call("POST", "/attachments", form);
+    };
+    const internal = await upload("product", new File([pixels], "internal.png", { type: "image/png" }));
+    expect(internal.status).toBe(201);
+    expect(internal.data.entityType).toBe("product");
+    const privateFile = await owner.call("GET", `/attachments/${internal.data.id}`);
+    expect(privateFile.status).toBe(200);
+    expect(privateFile.res.headers.get("cache-control")).toBe("private, no-store");
+    expect((await client().call("GET", `/attachments/${internal.data.id}`)).status).toBe(401);
+    const display = (id: string) => client().call("GET", `/pos/display/photo?token=${cashierDisplay.data.token}&id=${id}`);
+    expect((await display(internal.data.id)).status).toBe(404);
+    const bad = await upload("public-product-cover", new File(["not an image"], "fake.png", { type: "image/png" }));
+    expect(bad.status).toBe(400);
+    const photo = await upload("public-product-cover", new File([pixels], "published.png", { type: "image/png" }));
+    expect(photo.status).toBe(201);
+    const visible = await display(photo.data.id);
+    expect(visible.status).toBe(200);
+    expect(visible.res.headers.get("content-type")).toContain("image/png");
+    expect(visible.res.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   it("касса публикует чек, другой клиент без BroadcastChannel видит его сразу; ссылка работает без входа", async () => {
     const { outlet, key } = await setup();
-    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: outlet.id });
     const session = await seller.c.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
     expect(session.status).toBe(200);
     expect(session.data.code).toMatch(/^[A-Z2-9]{6}$/);
@@ -82,7 +114,7 @@ describe("экран покупателя: серверная синхрониз
 
   it("опаздывающий запрос не затирает более новое состояние; вошедший видит экран без ключа терминала", async () => {
     const { outlet, key } = await setup();
-    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const seller = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: outlet.id });
     await seller.c.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key });
     const cart = { type: "cart" as const, lines: [{ name: "Багет", qty: "1 шт", amountKop: 16000 }], subtotalKop: 16000, discountKop: 0, totalKop: 16000 };
     const paid = { type: "paid" as const, totalKop: 16000, changeKop: 0, qr: null, emulated: true };

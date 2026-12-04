@@ -199,12 +199,13 @@ describe("заказы, доставка, клиенты, маркетинг", (
   });
 
   it("промокод, зона доставки, курьер меняет только свою доставку", async () => {
+    const point = await db.outlet.findFirstOrThrow({ where: { legalEntityId: entityId } });
     const promo = await owner.call("POST", "/promo-codes", { code: `HLEB${RUN}`.toUpperCase().slice(0, 20), discountBp: 1000, maxUses: 1 });
     expect(promo.status).toBe(201);
     const zone = ids(await owner.call("POST", "/delivery-zones", { name: `Приморский ${RUN}`, priceKop: 20_000, minOrderKop: 50_000 }));
     const small = await owner.call("POST", "/orders", { legalEntityId: entityId, isDelivery: true, address: "ул. Тестовая, 1", zoneId: zone, lines: [{ name: "Хлеб", qtyMilli: 1_000, priceKop: 10_000 }] });
     expect(small.status).toBe(400);
-    const o = await owner.call("POST", "/orders", { legalEntityId: entityId, isDelivery: true, address: "ул. Тестовая, 1", zoneId: zone, promoCode: promo.data.code, lines: [{ name: "Торт", qtyMilli: 1_000, priceKop: 100_000 }] });
+    const o = await owner.call("POST", "/orders", { legalEntityId: entityId, isDelivery: true, outletId: point.id, address: "ул. Тестовая, 1", zoneId: zone, promoCode: promo.data.code, lines: [{ name: "Торт", qtyMilli: 1_000, priceKop: 100_000 }] });
     expect(o.status).toBe(201);
     expect(o.data.discountKop).toBe(10_000);
     expect(o.data.deliveryFeeKop).toBe(20_000);
@@ -215,7 +216,9 @@ describe("заказы, доставка, клиенты, маркетинг", (
     const { c: courier, user } = await userClient("COURIER", { entities: [entityId] });
     expect((await courier.call("GET", "/orders")).status).toBe(403);
     expect((await courier.call("GET", "/deliveries")).data.length).toBe(0);
-    await owner.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: user.id, status: "PLANNED" });
+    expect((await owner.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: user.id, status: "PLANNED" })).status).toBe(200);
+    expect((await courier.call("GET", "/deliveries")).data.length).toBe(0);
+    expect((await courier.call("POST", "/courier/shift/open", { outletId: point.id })).status).toBe(201);
     const mine = await courier.call("GET", "/deliveries");
     expect(mine.data.length).toBe(1);
     expect(mine.data[0].status).toBe("ASSIGNED");
@@ -243,14 +246,14 @@ describe("заказы, доставка, клиенты, маркетинг", (
 
 describe("сотрудники, документы, задачи", () => {
   it("ставка скрыта без права staff.pay; табель считает часы", async () => {
-    const e = await owner.call("POST", "/employees", { legalEntityId: entityId, fullName: `Сотрудник ${RUN}`, position: "Пекарь", payType: "HOURLY", rateKop: 30_000 });
+    const e = await owner.call("POST", "/employees", { legalEntityId: entityId, outletId, fullName: `Сотрудник ${RUN}`, position: "Пекарь", payType: "HOURLY", rateKop: 30_000 });
     expect(e.status).toBe(201);
     expect((await owner.call("POST", "/shifts", { employeeId: e.data.id, date: "2026-11-15", startTime: "06:00", endTime: "14:30", breakMinutes: 30, status: "DONE" })).status).toBe(201);
     const ts = await owner.call("GET", "/timesheet?from=2026-11-15&to=2026-11-15");
     const row = ts.data.find((r: { employeeId: string }) => r.employeeId === e.data.id);
     expect(row.minutes).toBe(480);
     expect(row.accrualKop).toBe(240_000);
-    const { c } = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    const { c } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId });
     const seen = await c.call("GET", `/employees/${e.data.id}`);
     expect(seen.data.rateKop).toBeNull();
     const upd = await c.call("PATCH", `/employees/${e.data.id}`, { position: "Старший пекарь", rateKop: 1 });
@@ -302,6 +305,8 @@ describe("задачи, поиск, уведомления", () => {
   it("индивидуальное разрешение tasks.edit позволяет продавцу создавать и видеть чужие задачи", async () => {
     const { c, user } = await userClient("SELLER", { entities: [entityId] });
     expect((await owner.call("PATCH", `/users/${user.id}`, { permissions: [{ permission: "tasks.edit", effect: "ALLOW" }] })).status).toBe(200);
+    expect((await c.call("GET", "/work-tasks")).status).toBe(401);
+    expect((await c.call("POST", "/auth/login", { email: user.email, password: PASSWORD })).status).toBe(200);
     const created = await c.call("POST", "/work-tasks", { title: `По разрешению ${RUN}` });
     expect(created.status).toBe(201);
     const other = await owner.call("POST", "/work-tasks", { title: `Видна с edit ${RUN}` });
@@ -400,10 +405,10 @@ describe("безопасность: восстановление, резервн
     expect(login.status).toBe(200);
   });
 
-  it("резервный код входа одноразовый; администратор сбрасывает 2FA", async () => {
+  it("резервный код входа одноразовый; собственник сбрасывает 2FA бухгалтера", async () => {
     const { c, user } = await userClient("ACCOUNTANT", { entities: [entityId] });
-    const setup = await c.call("POST", "/auth/2fa/setup");
-    await c.call("POST", "/auth/2fa/enable", { code: totpCode(setup.data.secret) });
+    const setup = await c.call("POST", "/auth/2fa/setup", { password: PASSWORD });
+    await c.call("POST", "/auth/2fa/enable", { code: totpCode(setup.data.secret), password: PASSWORD });
     const codes = await c.call("POST", "/auth/2fa/backup-codes", { password: PASSWORD });
     expect(codes.data.codes).toHaveLength(10);
     const c2 = client();
@@ -415,7 +420,8 @@ describe("безопасность: восстановление, резервн
     await c3.call("POST", "/auth/login", { email: user.email, password: PASSWORD });
     expect((await c3.call("POST", "/auth/2fa/backup", { code: codes.data.codes[0] })).status).toBe(401);
     const { c: admin } = await userClient("ADMIN");
-    expect((await admin.call("POST", `/users/${user.id}/reset-2fa`)).status).toBe(200);
+    expect((await admin.call("POST", `/users/${user.id}/reset-2fa`)).status).toBe(403);
+    expect((await owner.call("POST", `/users/${user.id}/reset-2fa`)).status).toBe(200);
     const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(u.totpEnabled).toBe(false);
     expect(await db.backupCode.count({ where: { userId: user.id } })).toBe(0);

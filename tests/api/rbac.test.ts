@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { ownerClient, userClient } from "../support/api";
+import { client, ownerClient, userClient, PASSWORD } from "../support/api";
 import { db } from "@/server/db";
 
 let entityId: string;
@@ -42,7 +42,10 @@ describe("права доступа (проверка на сервере)", () 
     const { c, user } = await userClient("FINANCE_MANAGER", { entities: [entityId] });
     expect((await c.call("GET", "/finance/report")).status).toBe(200);
     expect((await owner.call("PATCH", `/users/${user.id}`, { permissions: [{ permission: "finance.view", effect: "DENY" }] })).status).toBe(200);
-    expect((await c.call("GET", "/finance/report")).status).toBe(403);
+    expect((await c.call("GET", "/finance/report")).status).toBe(401);
+    const next = client();
+    expect((await next.call("POST", "/auth/login", { email: user.email, password: PASSWORD })).status).toBe(200);
+    expect((await next.call("GET", "/finance/report")).status).toBe(403);
   });
 
   it("сотрудник без доступа к юрлицу не видит его данные", async () => {
