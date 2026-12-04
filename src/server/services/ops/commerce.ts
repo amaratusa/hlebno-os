@@ -303,6 +303,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
     return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason });
   }
   if (full && input.courierId) {
+    if (!d.order.outletId) throw badRequest("Сначала выберите точку заказа");
     const u = await db.user.findFirst({
       where: { id: input.courierId, isActive: true, role: "COURIER", memberships: { some: { legalEntityId: d.order.legalEntityId } } },
       include: { employee: { select: { status: true, outletId: true } } },
