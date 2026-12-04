@@ -21,8 +21,9 @@ export async function audit(
   entityType: string,
   entityId: string | null,
   data: { summary?: string; before?: unknown; after?: unknown } = {},
+  client: Pick<typeof db, "auditLog"> = db,
 ) {
-  await db.auditLog.create({
+  await client.auditLog.create({
     data: {
       userId: ctx?.user.id ?? null,
       ip: ctx?.ip ?? null,

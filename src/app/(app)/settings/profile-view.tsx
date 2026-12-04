@@ -19,9 +19,10 @@ type Sess = { id: string; createdAt: string; lastSeenAt: string; ip: string | nu
 
 function err(e: unknown) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
 
-export function ProfileView({ user, privileged, sessions }: {
+export function ProfileView({ user, privileged, factorMandatory, sessions }: {
   user: { name: string; email: string; role: RoleCode; totpEnabled: boolean; mustChangePassword: boolean };
   privileged: boolean;
+  factorMandatory: boolean;
   sessions: Sess[];
 }) {
   const router = useRouter();
@@ -30,6 +31,8 @@ export function ProfileView({ user, privileged, sessions }: {
   const [setupPassword, setSetupPassword] = useState("");
   const [code, setCode] = useState("");
   const [disable, setDisable] = useState({ password: "", code: "" });
+  const [freshCode, setFreshCode] = useState("");
+  const [factorBusy, setFactorBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function changePassword(e: React.FormEvent) {
@@ -85,14 +88,27 @@ export function ProfileView({ user, privileged, sessions }: {
         >
           {user.totpEnabled ? (
             <>
-            <form onSubmit={disable2fa} className="space-y-3">
+            {factorMandatory ? <form onSubmit={async (e) => {
+              e.preventDefault();
+              setFactorBusy(true);
+              try {
+                await api("POST", "/auth/2fa/step-up", { code: freshCode });
+                setFreshCode("");
+                toast.success("Подтверждено на 5 минут. Вернитесь к нужному действию.");
+              } catch (e) { err(e); } finally { setFactorBusy(false); }
+            }} className="space-y-2" id="security-confirmation">
+              <p className="text-sm text-muted-foreground">Защита обязательна. Перед изменением прав или выгрузкой финансов введите новый код из приложения.</p>
+              <Label htmlFor="fresh-factor">Новый код</Label>
+              <Input id="fresh-factor" autoComplete="one-time-code" inputMode="numeric" value={freshCode} onChange={(e) => setFreshCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+              <Button size="sm" type="submit" disabled={factorBusy || freshCode.length !== 6}>Подтвердить действие</Button>
+            </form> : <form onSubmit={disable2fa} className="space-y-3">
               <p className="text-sm text-muted-foreground">Чтобы отключить, введите пароль и текущий код.</p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input type="password" placeholder="Пароль" aria-label="Пароль" value={disable.password} onChange={(e) => setDisable({ ...disable, password: e.target.value })} required />
                 <Input inputMode="numeric" placeholder="Код" aria-label="Код" maxLength={6} value={disable.code} onChange={(e) => setDisable({ ...disable, code: e.target.value })} required />
               </div>
               <Button type="submit" size="sm" variant="outline">Отключить 2FA</Button>
-            </form>
+            </form>}
             <BackupCodes />
             </>
           ) : setup ? (

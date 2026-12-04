@@ -1,3 +1,4 @@
+import { assertFreshFactor } from "../auth/privileged-policy";
 import { assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest } from "../errors";
 import type { TableDoc } from "../export";
@@ -15,6 +16,7 @@ export type ExportKind = "transactions" | "budget" | "pnl" | "cashflow" | "calen
 export async function buildExport(ctx: AuthCtx, kind: ExportKind, q: URLSearchParams): Promise<{ doc: TableDoc; fileName: string }> {
   if (kind === "budget") {
     assertPerm(ctx, "opening.view");
+    assertFreshFactor(ctx);
     const projectId = q.get("projectId");
     if (!projectId) throw badRequest("Не указан проект");
     const data = await budgetExportRows(ctx, projectId);
@@ -54,6 +56,7 @@ export async function buildExport(ctx: AuthCtx, kind: ExportKind, q: URLSearchPa
   }
 
   assertPerm(ctx, "finance.export");
+  assertFreshFactor(ctx);
   const { from, to } = defaultPeriod(q.get("from") ?? undefined, q.get("to") ?? undefined);
   const period = `Период: ${formatDate(from)} — ${formatDate(to)}`;
 

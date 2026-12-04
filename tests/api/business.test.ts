@@ -75,7 +75,7 @@ describe("смета открытия: оплаты и подтверждени�
 });
 
 describe("финансы: согласование и отчёты", () => {
-  it("заявка управляющего уходит на согласование, видна только ему; финменеджер согласует", async () => {
+  it("заявка управляющего уходит на согласование, видна только ему; финменеджер не согласует, гендиректор согласует", async () => {
     const { c: manager } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: (await db.outlet.findFirstOrThrow({ where: { legalEntityId: entityId } })).id });
     const req = await manager.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 25_000, date: "2026-01-20", accountId, description: "Упаковка", recurrence: "NONE" });
     expect(req.status).toBe(201);
@@ -86,7 +86,9 @@ describe("финансы: согласование и отчёты", () => {
     expect((await manager.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" })).status).toBe(403);
 
     const { c: fm } = await userClient("FINANCE_MANAGER", { entities: [entityId] });
-    const ap = await fm.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" });
+    expect((await fm.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" })).status).toBe(403);
+    const { c: ceo } = await userClient("CEO");
+    const ap = await ceo.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" });
     expect(ap.status).toBe(200);
     expect(ap.data.status).toBe("PLANNED");
     expect((await fm.call("PATCH", `/transactions/${req.data.id}`, { status: "COMPLETED" })).data.status).toBe("COMPLETED");

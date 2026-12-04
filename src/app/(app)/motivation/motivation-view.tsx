@@ -546,7 +546,7 @@ function PayrollDialog({ month, canApprove, onClose, onSaved }: { month: string;
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Закрыть</Button>
           {sheet && sheet.status === "APPROVED" && canApprove && <Button variant="outline" onClick={reopen}>Вернуть в черновик</Button>}
-          {sheet && sheet.status !== "APPROVED" && <Button onClick={approve} disabled={!canApprove || !sheet.totalKop} title={canApprove ? undefined : "Утверждает финансист, бухгалтер или собственник"}><Check data-icon="inline-start" />Утвердить и начислить</Button>}
+          {sheet && sheet.status !== "APPROVED" && <Button onClick={approve} disabled={!canApprove || !sheet.totalKop} title={canApprove ? undefined : "Утверждает собственник или генеральный директор"}><Check data-icon="inline-start" />Утвердить и начислить</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

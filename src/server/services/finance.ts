@@ -1,3 +1,4 @@
+import { assertFreshFactor } from "../auth/privileged-policy";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
@@ -34,7 +35,8 @@ export async function listAccounts(ctx: AuthCtx) {
 }
 
 export async function createAccount(ctx: AuthCtx, input: z.infer<typeof accountSchema>) {
-  assertPerm(ctx, "settings.manage");
+  assertPerm(ctx, "finance.accounts.manage");
+  assertFreshFactor(ctx);
   assertEntity(ctx, input.legalEntityId);
   const a = await db.account.create({ data: toDb(input) });
   await audit(ctx, "account.created", "account", a.id, { summary: a.name, after: a });
@@ -43,7 +45,8 @@ export async function createAccount(ctx: AuthCtx, input: z.infer<typeof accountS
 
 const ACCOUNT_KEYS = Object.keys(accountSchema.shape);
 export async function updateAccount(ctx: AuthCtx, id: string, patch: Record<string, unknown>) {
-  assertPerm(ctx, "settings.manage");
+  assertPerm(ctx, "finance.accounts.manage");
+  assertFreshFactor(ctx);
   const before = await db.account.findUnique({ where: { id } });
   if (!before) throw notFound("Счёт не найден");
   assertEntity(ctx, before.legalEntityId);
@@ -189,6 +192,7 @@ export async function createTransaction(ctx: AuthCtx, input: z.infer<typeof tran
   } else if (input.kind === "EXPENSE" && !can(ctx, "finance.approve") && status !== "CANCELLED") {
     status = "PENDING_APPROVAL";
   }
+  if (input.kind === "EXPENSE" && status !== "PENDING_APPROVAL" && status !== "CANCELLED") assertFreshFactor(ctx);
   const point = await assignedOutlet(ctx);
   if (point && !input.outletId) input = { ...input, outletId: point.id };
   const legalEntityId = await validateTxRefs(ctx, input);
@@ -197,7 +201,7 @@ export async function createTransaction(ctx: AuthCtx, input: z.infer<typeof tran
       ...toDb({ ...input, status }),
       legalEntityId,
       createdById: ctx.user.id,
-      ...(status !== "PENDING_APPROVAL" && input.kind === "EXPENSE" ? { approvedById: ctx.user.id, approvedAt: new Date() } : {}),
+      ...(status !== "PENDING_APPROVAL" && status !== "CANCELLED" && input.kind === "EXPENSE" ? { approvedById: ctx.user.id, approvedAt: new Date() } : {}),
     },
     include: txInclude,
   });
@@ -239,6 +243,7 @@ export async function updateTransaction(ctx: AuthCtx, id: string, patch: Record<
 
 export async function approveTransaction(ctx: AuthCtx, id: string, decision: "approve" | "reject") {
   assertPerm(ctx, "finance.approve");
+  assertFreshFactor(ctx);
   const before = await db.transaction.findUnique({ where: { id } });
   if (!before) throw notFound("Операция не найдена");
   await assertOutlet(ctx, before.outletId, before.legalEntityId);

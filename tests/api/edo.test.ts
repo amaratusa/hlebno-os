@@ -407,7 +407,7 @@ describe("ЭДО: права и область доступа", () => {
 });
 
 describe("ЭДО: настройки и эмулятор", () => {
-  it("оператор: эмулятор по умолчанию, Диадок и СБИС выбрать нельзя; настройки только у владельца/админа", async () => {
+  it("оператор: эмулятор по умолчанию, Диадок и СБИС выбрать нельзя; настройки у владельца и гендиректора, не у администратора", async () => {
     const s = await owner.call("GET", "/edo/settings");
     expect(s.status).toBe(200);
     expect(s.data.operator).toBe("EMULATOR");
@@ -419,7 +419,9 @@ describe("ЭДО: настройки и эмулятор", () => {
     const fm = await userClient("FINANCE_MANAGER", { entities: [] });
     expect((await fm.c.call("PATCH", "/edo/settings", { vatInCost: false })).status).toBe(403);
     const admin = await userClient("ADMIN");
-    expect((await admin.c.call("GET", "/edo/settings")).status).toBe(200);
+    expect((await admin.c.call("GET", "/edo/settings")).status).toBe(403);
+    const ceo = await userClient("CEO");
+    expect((await ceo.c.call("GET", "/edo/settings")).status).toBe(200);
     expect((await owner.call("GET", "/edo/overview")).data.emulated).toBe(true);
   });
 

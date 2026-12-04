@@ -1,4 +1,5 @@
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
+import { assertFreshFactor } from "../auth/privileged-policy";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, type AuthCtx } from "../auth/context";
@@ -182,7 +183,10 @@ async function createLinkedTransaction(ctx: AuthCtx, legalEntityId: string, acco
 
 export async function createPayment(ctx: AuthCtx, itemId: string, input: z.infer<typeof budgetPaymentSchema>) {
   assertPerm(ctx, "opening.edit");
-  if (input.confirmed) assertPerm(ctx, "opening.payments.confirm");
+  if (input.confirmed) {
+    assertPerm(ctx, "opening.payments.confirm");
+    assertFreshFactor(ctx);
+  }
   const item = await loadItem(ctx, itemId);
   const data = toDb(input) as { amountKop: bigint; paidAt: Date };
   let transactionId: string | null = null;
@@ -212,6 +216,7 @@ export async function createPayment(ctx: AuthCtx, itemId: string, input: z.infer
 
 export async function confirmPayment(ctx: AuthCtx, id: string, accountId: string | null) {
   assertPerm(ctx, "opening.payments.confirm");
+  assertFreshFactor(ctx);
   const p = await db.budgetPayment.findUnique({ where: { id }, include: { item: { include: { project: true } } } });
   if (!p) throw notFound("Оплата не найдена");
   await assertOutlet(ctx, p.item.project.outletId, p.item.project.legalEntityId);
@@ -240,6 +245,7 @@ export async function deletePayment(ctx: AuthCtx, id: string) {
   const p = await db.budgetPayment.findUnique({ where: { id }, include: { item: { include: { project: true } } } });
   if (!p) throw notFound("Оплата не найдена");
   assertPerm(ctx, p.confirmed ? "opening.payments.confirm" : "opening.edit");
+  if (p.confirmed) assertFreshFactor(ctx);
   await assertOutlet(ctx, p.item.project.outletId, p.item.project.legalEntityId);
   if (p.transactionId) throw badRequest("Оплата связана с финансовой операцией — сначала отмените операцию в «Финансах»");
   await db.budgetPayment.delete({ where: { id } });

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { after } from "next/server";
+import { assertFreshFactor } from "../auth/privileged-policy";
 import { db } from "../db";
 import { audit } from "../audit";
 import { assertPerm, can, type AuthCtx } from "../auth/context";
@@ -1371,7 +1372,8 @@ async function payrollCategory() {
 /** Утверждение: снимок листа и начисление ФОТ в финансах (плановый расход на конец месяца, выплату проводит бухгалтерия). */
 export async function approvePayroll(ctx: AuthCtx, month: string) {
   assertPerm(ctx, "earnings.manage");
-  if (!can(ctx, "staff.pay") && !can(ctx, "finance.edit")) throw forbidden("Утверждает расчётный лист финансист, бухгалтер или собственник");
+  assertPerm(ctx, "finance.approve");
+  assertFreshFactor(ctx);
   const sheet = await payrollSheet(ctx, month);
   if (!("preview" in sheet) || !sheet.preview) throw conflict("Расчётный лист уже утверждён");
   const legalEntityId = sheet.legalEntityId as string;
@@ -1400,8 +1402,8 @@ export async function approvePayroll(ctx: AuthCtx, month: string) {
 
 /** Вернуть лист в черновик: плановое начисление в финансах отменяется. */
 export async function reopenPayroll(ctx: AuthCtx, month: string) {
-  assertPerm(ctx, "earnings.manage");
-  if (!can(ctx, "staff.pay") && !can(ctx, "finance.edit")) throw forbidden("Недостаточно прав");
+  assertPerm(ctx, "earnings.manage", "finance.approve");
+  assertFreshFactor(ctx);
   const legalEntityId = await managerEntity(ctx);
   const sheet = await db.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });
   if (!sheet || sheet.status !== "APPROVED") throw notFound("Утверждённый лист не найден");

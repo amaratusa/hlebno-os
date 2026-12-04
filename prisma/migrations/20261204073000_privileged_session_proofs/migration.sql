@@ -1,0 +1,2 @@
+ALTER TABLE "User" ADD COLUMN "lastTotpStep" INTEGER;
+ALTER TABLE "Session" ADD COLUMN "secondFactorAt" TIMESTAMP(3), ADD COLUMN "stepUpAt" TIMESTAMP(3);

@@ -45,7 +45,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             </div>
           </div>
         )}
-        <LoginForm initialStep={ctx?.twoFactorPending ? "2fa" : "password"} next={terminal ? "/pos" : "/"} />
+        <LoginForm initialStep={ctx?.twoFactorSetupRequired ? "setup" : ctx?.twoFactorPending ? "2fa" : "password"} next={terminal ? "/pos" : "/"} />
         <p className="mt-8 text-xs text-muted-foreground">Доступ только для сотрудников. Учётные записи создаёт администратор.</p>
       </div>
     </div>

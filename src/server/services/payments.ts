@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "../db";
 import { audit } from "../audit";
+import { assertFreshFactor } from "../auth/privileged-policy";
 import { assertEntity, assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { isDemo } from "../demo";
@@ -49,6 +50,7 @@ export async function getPaymentSettings(ctx: AuthCtx, outletId: string) {
 
 export async function updatePaymentSettings(ctx: AuthCtx, input: z.infer<typeof paymentSettingsSchema>) {
   const o = await settingsOutlet(ctx, input.outletId);
+  assertFreshFactor(ctx);
   const card = PROVIDER_BY_ID.get(input.cardProvider);
   if (!card || !card.channels.includes("CARD")) throw badRequest("Для карты выберите провайдера из списка");
   const sbp = input.sbpProvider === "none" ? null : PROVIDER_BY_ID.get(input.sbpProvider);

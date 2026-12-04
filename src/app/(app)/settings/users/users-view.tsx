@@ -23,8 +23,8 @@ type Opt = { value: string; label: string }[];
 type Override = "" | "ALLOW" | "DENY";
 const ALL_ENTITY_ROLES: RoleCode[] = ["OWNER", "CEO", "ADMIN"];
 
-export function UsersView({ users, entities, permissions, rolePermissions, me }: {
-  users: User[]; entities: Opt; permissions: Record<string, string>; rolePermissions: Record<string, string[]>; me: { id: string; isOwner: boolean };
+export function UsersView({ users, entities, permissions, rolePermissions, protectedRoles, deniedByRole, me }: {
+  users: User[]; entities: Opt; permissions: Record<string, string>; rolePermissions: Record<string, string[]>; protectedRoles: RoleCode[]; deniedByRole: Record<string, string[]>; me: { id: string; isOwner: boolean };
 }) {
   const router = useRouter();
   const [edit, setEdit] = useState<User | "new" | null>(null);
@@ -69,6 +69,8 @@ export function UsersView({ users, entities, permissions, rolePermissions, me }:
           entities={entities}
           permissions={permissions}
           rolePermissions={rolePermissions}
+          protectedRoles={protectedRoles}
+          deniedByRole={deniedByRole}
           me={me}
           onClose={() => setEdit(null)}
           onSaved={() => { setEdit(null); router.refresh(); }}
@@ -78,8 +80,8 @@ export function UsersView({ users, entities, permissions, rolePermissions, me }:
   );
 }
 
-function UserDialog({ user, entities, permissions, rolePermissions, me, onClose, onSaved }: {
-  user: User | null; entities: Opt; permissions: Record<string, string>; rolePermissions: Record<string, string[]>; me: { id: string; isOwner: boolean }; onClose: () => void; onSaved: () => void;
+function UserDialog({ user, entities, permissions, rolePermissions, protectedRoles, deniedByRole, me, onClose, onSaved }: {
+  user: User | null; entities: Opt; permissions: Record<string, string>; rolePermissions: Record<string, string[]>; protectedRoles: RoleCode[]; deniedByRole: Record<string, string[]>; me: { id: string; isOwner: boolean }; onClose: () => void; onSaved: () => void;
 }) {
   const self = user?.id === me.id;
   const [name, setName] = useState(user?.name ?? "");
@@ -90,8 +92,8 @@ function UserDialog({ user, entities, permissions, rolePermissions, me, onClose,
   const [ents, setEnts] = useState<string[]>(user?.legalEntityIds ?? []);
   const [ov, setOv] = useState<Record<string, Override>>(Object.fromEntries((user?.permissions ?? []).map((p) => [p.permission, p.effect])));
   const [busy, setBusy] = useState(false);
-  const locked = !!user && user.role === "OWNER" && !me.isOwner;
-  const roles = ROLES.filter((r) => me.isOwner || r !== "OWNER");
+  const locked = !!user && protectedRoles.includes(user.role) && !me.isOwner && !self;
+  const roles = ROLES.filter((r) => me.isOwner || !protectedRoles.includes(r) || r === user?.role);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -122,7 +124,7 @@ function UserDialog({ user, entities, permissions, rolePermissions, me, onClose,
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{user ? user.name : "Новый пользователь"}</DialogTitle>
-          <DialogDescription>{locked ? "Учётную запись собственника изменяет только собственник." : self ? "Свою роль и разрешения изменить нельзя." : "Изменение роли, блокировка или сброс пароля завершают сессии пользователя."}</DialogDescription>
+          <DialogDescription>{locked ? "Эту привилегированную учётную запись может изменить только собственник." : self ? "Свою роль и разрешения изменить нельзя." : "Изменение роли, блокировка или сброс пароля завершают сессии пользователя."}</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
           <fieldset disabled={locked} className="grid gap-3 sm:grid-cols-2">
@@ -163,13 +165,14 @@ function UserDialog({ user, entities, permissions, rolePermissions, me, onClose,
               <div className="divide-y rounded-lg border">
                 {Object.entries(permissions).map(([p, label]) => {
                   const base = rolePermissions[role]?.includes(p);
+                  const bounded = deniedByRole[role]?.includes(p);
                   return (
                     <div key={p} className="flex items-center gap-2 px-3 py-1.5 text-sm">
                       <span className="flex-1">{label}</span>
-                      <Select value={ov[p] || "ROLE"} onValueChange={(v) => setOv({ ...ov, [p]: v === "ROLE" ? "" : (v as Override) })}>
+                      <Select disabled={bounded} value={bounded ? "ROLE" : ov[p] || "ROLE"} onValueChange={(v) => setOv({ ...ov, [p]: v === "ROLE" ? "" : (v as Override) })}>
                         <SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="ROLE">По роли ({base ? "есть" : "нет"})</SelectItem>
+                          <SelectItem value="ROLE">{bounded ? "Закрыто для роли" : `По роли (${base ? "есть" : "нет"})`}</SelectItem>
                           <SelectItem value="ALLOW">Разрешить</SelectItem>
                           <SelectItem value="DENY">Запретить</SelectItem>
                         </SelectContent>
@@ -199,7 +202,7 @@ function AccessRecovery({ user, onChanged }: { user: User; onChanged: () => void
     try { setLink(await api("POST", `/users/${user.id}/reset-link`)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); } finally { setBusy(false); }
   }
   async function reset2fa() {
-    if (!window.confirm(`Сбросить 2FA для ${user.name}? Пользователь войдёт только по паролю и должен будет настроить 2FA заново.`)) return;
+    if (!window.confirm(`Сбросить 2FA для ${user.name}? Пользователю потребуется настроить 2FA заново при следующем входе.`)) return;
     setBusy(true);
     try { await api("POST", `/users/${user.id}/reset-2fa`); toast.success("2FA сброшена, сессии пользователя завершены"); onChanged(); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); } finally { setBusy(false); }
   }

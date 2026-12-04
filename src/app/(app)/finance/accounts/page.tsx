@@ -15,7 +15,7 @@ export default async function AccountsPage() {
       accounts={accounts}
       entities={entities.map((e) => ({ value: e.id, label: e.name }))}
       outlets={outlets.map((o) => ({ value: o.id, label: o.name }))}
-      canManage={can(ctx, "settings.manage")}
+      canManage={can(ctx, "finance.accounts.manage")}
     />
   );
 }

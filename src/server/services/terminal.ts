@@ -1,3 +1,4 @@
+import { factorRequired } from "../auth/privileged-policy";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
@@ -203,7 +204,7 @@ async function verifyManager(t: TerminalRecord, email: string, password: string,
   if (role === "OUTLET_MANAGER" && !(await db.employee.findFirst({
     where: { userId: user.id, status: "ACTIVE", legalEntityId: t.legalEntityId, outletId: t.outletId }, select: { id: true },
   }))) throw forbidden("Выключить режим кассы может только управляющий этой точки");
-  if (user.totpEnabled) throw forbidden("У этой учётной записи включена 2FA: нажмите «Вход для руководителя», войдите с кодом и выключите режим кассы в меню кассы");
+  if (user.totpEnabled || factorRequired(role)) throw forbidden("У этой учётной записи включена 2FA: нажмите «Вход для руководителя», войдите с кодом и выключите режим кассы в меню кассы");
   return user;
 }
 
