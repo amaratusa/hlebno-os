@@ -6,12 +6,15 @@ import { assertGuestAllowed } from "../demo";
 
 export type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
+export type AfterResponse = (task: () => Promise<void>) => void;
+
 export interface HandlerArgs<B> {
   req: Request;
   ctx: AuthCtx;
   params: Record<string, string>;
   query: URLSearchParams;
   body: B;
+  afterResponse?: AfterResponse;
 }
 
 export interface RouteDef<B = unknown> {
@@ -120,7 +123,7 @@ async function boundedBody(req: Request, limit: number): Promise<ArrayBuffer> {
   return bytes.buffer;
 }
 
-export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
+export function createDispatcher(routes: RouteDef[], prefix = "/api/v1", afterResponse?: AfterResponse) {
   return async function dispatch(req: Request): Promise<Response> {
     try {
       const url = new URL(req.url);
@@ -176,7 +179,7 @@ export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
           body = raw;
         } else body = raw;
       }
-      const result = await route.handler({ req: handlerRequest, ctx: ctx as AuthCtx, params, query: url.searchParams, body });
+      const result = await route.handler({ req: handlerRequest, ctx: ctx as AuthCtx, params, query: url.searchParams, body, afterResponse });
       if (result instanceof Response) return result;
       return json(result ?? { ok: true }, route.created ? 201 : 200);
     } catch (e) {
