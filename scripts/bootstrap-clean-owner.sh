@@ -53,8 +53,8 @@ if [[ "$BOOTSTRAP_OWNER_PASSWORD" != "$repeat" || "${#BOOTSTRAP_OWNER_PASSWORD}"
 fi
 unset repeat
 export BOOTSTRAP_OWNER_EMAIL BOOTSTRAP_OWNER_PASSWORD
-node --import tsx --input-type=module <<'JS'
-import {passwordProblems} from "./src/server/auth/password.ts";
+node --import tsx --input-type=commonjs <<'JS'
+const {passwordProblems} = require("./src/server/auth/password.ts");
 const p=process.env.BOOTSTRAP_OWNER_PASSWORD ?? "";
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.BOOTSTRAP_OWNER_EMAIL?.trim() ?? "") ||
     Buffer.byteLength(p, "utf8")>72 || passwordProblems(p)) {
