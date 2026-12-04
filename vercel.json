@@ -1,7 +1,9 @@
 {
   "git": {
     "deploymentEnabled": {
-      "fix/privileged-role-security": false
+      "fix/privileged-role-security": false,
+      "release/hlebno-os-2026-12-04": false
     }
-  }
+  },
+  "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Merge HLEBNO OS release [repo-only-20261204]'"
 }
