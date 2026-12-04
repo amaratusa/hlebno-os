@@ -13,12 +13,23 @@ if (env.VERCEL_ENV !== "production" || env.HLEBNO_OWNER_RELEASE !== "1" || env.D
     env.TELEGRAM_APPROVALS_OS_ORIGIN !== origin || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token ?? "") ||
     !/^[A-Za-z0-9_-]{32,128}$/.test(secret ?? "")) stop("unexpected project, feature or secret setup");
 async function tg(method, payload = {}) {
-  const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+  let response;
+  try {
+    response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
     method: "POST", headers: {"content-type":"application/json"},
-    redirect: "error", signal: AbortSignal.timeout(8000), body: JSON.stringify(payload),
+    redirect: "error", signal: AbortSignal.timeout(16000), body: JSON.stringify(payload),
   });
-  const data = await response.json();
-  if (!response.ok || data.ok !== true) throw new Error("bot API request rejected");
+  } catch (e) {
+    const tag = e?.name === "TimeoutError" ? "timeout" : "network";
+    stop(method + " failed: " + tag);
+  }
+  let data;
+  try { data = await response.json(); }
+  catch { stop(method + " did not return JSON (HTTP " + response.status + ")"); }
+  if (!response.ok || data.ok !== true) {
+    const code = Number.isInteger(data.error_code) ? data.error_code : 0;
+    stop(method + " rejected by Telegram (HTTP " + response.status + ", API " + code + ")");
+  }
   return data.result;
 }
 let stage = "verifying the closed cabinet and protected Telegram route";
