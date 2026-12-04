@@ -7,7 +7,8 @@ vi.mock("../../src/server/db", () => ({ db: { $queryRaw: mock.query, $executeRaw
 afterEach(() => {
   resetRateLimits();
   vi.unstubAllEnvs();
-  vi.clearAllMocks();
+  mock.query.mockReset();
+  mock.execute.mockReset();
 });
 
 describe("общее окно привязки кассы", () => {
@@ -25,6 +26,19 @@ describe("общее окно привязки кассы", () => {
     expect(await hitShared("test:pair:same", window, at + 100, strict)).toBeGreaterThan(0);
     resetRateLimits();
     expect(await hitShared("test:pair:same", window, at + 2100, strict)).toBeNull();
+  });
+
+  it("отказ очистки не отменяет решение общего счётчика", async () => {
+    vi.stubEnv("RATE_LIMIT", "on");
+    mock.query.mockResolvedValueOnce([{ count: 2, resetAt: new Date(at + 2000) }]);
+    mock.execute.mockRejectedValueOnce(new Error("смоделированный отказ очистки"));
+    expect(await hitShared("test:cleanup:refusal", window, at)).toBeGreaterThan(0);
+  });
+
+  it("без ответа общей базы проверка пароля не продолжится по локальному лимиту", async () => {
+    vi.stubEnv("RATE_LIMIT", "on");
+    mock.query.mockResolvedValueOnce([]);
+    await expect(hitShared("test:login:unavailable", window, at)).rejects.toMatchObject({ status: 503, code: "shared_rate_limit_unavailable" });
   });
 
   it("если счётчик недоступен, привязка останавливается с 503", async () => {
