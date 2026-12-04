@@ -1,3 +1,4 @@
+import { isPurchaseReceiptComplete } from "@/lib/calc/purchase-receipt";
 import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
@@ -153,7 +154,7 @@ export async function receivePurchaseOrder(ctx: AuthCtx, id: string, input: z.in
       await tx.purchaseOrderLine.update({ where: { id: l.id }, data: { receivedMilli: { increment: r.qtyMilli } } });
       await tx.stockItem.update({ where: { id: l.itemId }, data: { costKop: l.priceKop } });
     }
-    const complete = [...lines.values()].every(l => l.receivedMilli >= l.qtyMilli);
+    const complete = isPurchaseReceiptComplete(lines.values());
     if (complete) await tx.purchaseOrder.update({ where: { id }, data: { status: "RECEIVED", receivedAt: new Date() } });
     if (input.createExpense && amount > 0) {
       const acc = await tx.account.findUnique({ where: { id: input.accountId! } });

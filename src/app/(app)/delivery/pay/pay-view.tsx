@@ -54,10 +54,10 @@ export function PaySettingsView({ outlets, canEdit }: { outlets: { value: string
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
           {money("shiftKop", "За смену, ₽", "shiftEnabled")}
           {money("perOrderKop", "За заказ, ₽", "perOrderEnabled")}
-          {money("perKmKop", "За километр, ₽", "perKmEnabled")}
+          {money("perKmKop", "За расчётный километр, ₽", "perKmEnabled")}
         </div>
         <div className="mt-4 flex flex-col gap-2 text-sm">
-          <label className="flex items-center gap-2"><Checkbox checked={s.tipsEnabled} onCheckedChange={(v) => setS({ ...s, tipsEnabled: !!v })} /> Чаевые (курьер или гость по ссылке трекинга)</label>
+          <label className="flex items-center gap-2"><Checkbox checked={s.tipsEnabled} onCheckedChange={(v) => setS({ ...s, tipsEnabled: !!v })} /> Включить подтверждённые руководителем чаевые</label>
           <label className="flex items-center gap-2"><Checkbox checked={s.bonusesEnabled} onCheckedChange={(v) => setS({ ...s, bonusesEnabled: !!v })} /> Бонусы (в том числе «доставка вовремя»)</label>
         </div>
         {canEdit && <Button className="mt-4" size="sm" disabled={busy || !outletId} onClick={save}>Сохранить</Button>}

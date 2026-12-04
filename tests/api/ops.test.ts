@@ -199,12 +199,13 @@ describe("заказы, доставка, клиенты, маркетинг", (
   });
 
   it("промокод, зона доставки, курьер меняет только свою доставку", async () => {
+    const point = await db.outlet.findFirstOrThrow({ where: { legalEntityId: entityId } });
     const promo = await owner.call("POST", "/promo-codes", { code: `HLEB${RUN}`.toUpperCase().slice(0, 20), discountBp: 1000, maxUses: 1 });
     expect(promo.status).toBe(201);
     const zone = ids(await owner.call("POST", "/delivery-zones", { name: `Приморский ${RUN}`, priceKop: 20_000, minOrderKop: 50_000 }));
     const small = await owner.call("POST", "/orders", { legalEntityId: entityId, isDelivery: true, address: "ул. Тестовая, 1", zoneId: zone, lines: [{ name: "Хлеб", qtyMilli: 1_000, priceKop: 10_000 }] });
     expect(small.status).toBe(400);
-    const o = await owner.call("POST", "/orders", { legalEntityId: entityId, isDelivery: true, address: "ул. Тестовая, 1", zoneId: zone, promoCode: promo.data.code, lines: [{ name: "Торт", qtyMilli: 1_000, priceKop: 100_000 }] });
+    const o = await owner.call("POST", "/orders", { legalEntityId: entityId, isDelivery: true, outletId: point.id, address: "ул. Тестовая, 1", zoneId: zone, promoCode: promo.data.code, lines: [{ name: "Торт", qtyMilli: 1_000, priceKop: 100_000 }] });
     expect(o.status).toBe(201);
     expect(o.data.discountKop).toBe(10_000);
     expect(o.data.deliveryFeeKop).toBe(20_000);
@@ -215,7 +216,9 @@ describe("заказы, доставка, клиенты, маркетинг", (
     const { c: courier, user } = await userClient("COURIER", { entities: [entityId] });
     expect((await courier.call("GET", "/orders")).status).toBe(403);
     expect((await courier.call("GET", "/deliveries")).data.length).toBe(0);
-    await owner.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: user.id, status: "PLANNED" });
+    expect((await owner.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: user.id, status: "PLANNED" })).status).toBe(200);
+    expect((await courier.call("GET", "/deliveries")).data.length).toBe(0);
+    expect((await courier.call("POST", "/courier/shift/open", { outletId: point.id })).status).toBe(201);
     const mine = await courier.call("GET", "/deliveries");
     expect(mine.data.length).toBe(1);
     expect(mine.data[0].status).toBe("ASSIGNED");

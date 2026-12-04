@@ -112,6 +112,24 @@ describe("ЭДО: получение и разбор", () => {
     expect(dl.status).toBe(200);
     expect(dl.res.headers.get("content-type")).toContain("xml");
   });
+  it("один УПД из ЭДО и ручной загрузки сохраняется один раз", async () => {
+    const w = await world();
+    const number = `MULTI-${tag()}`;
+    const upload = (fileId: string) => {
+      const xml = buildUpdXml({ number, fileId, date: "2026-12-03", seller: { name: w.supplier.name, inn: w.sellerInn, kpp: null }, buyer: { name: w.entity.name, inn: w.buyerInn, kpp: null }, lines: [flourLine(w), butterLine(w)] });
+      const f = new FormData();
+      f.set("file", new File([xml], "document.xml", { type: "application/xml" }));
+      return owner.call("POST", "/edo/documents/upload", f);
+    };
+    const manual = await upload("MANUAL-1");
+    expect(manual.status).toBe(201);
+    const incoming = await mailbox(w, [flourLine(w), butterLine(w)], { number });
+    expect((await owner.call("POST", "/edo/sync")).status).toBe(200);
+    expect(await db.edoDocument.count({ where: { legalEntityId: w.entity.id, number } })).toBe(1);
+    expect(await db.edoDocument.count({ where: { externalId: incoming.externalId } })).toBe(0);
+    expect((await upload("MANUAL-SECOND-COPY")).status).toBe(409);
+  });
+
 });
 
 describe("ЭДО: сопоставление и приёмка", () => {
@@ -177,6 +195,33 @@ describe("ЭДО: сопоставление и приёмка", () => {
     expect(Number(butter.costKop)).toBe(64800);
     const audit = await db.auditLog.findFirstOrThrow({ where: { action: "edo.received", entityId: d.id } });
     expect(audit.summary).toContain("расхождений принято");
+  });
+
+  it("частичный УПД оставляет заявку открытой, следующий закрывает только оставшееся", async () => {
+    const w = await world();
+    const first = await importDoc(w, [flourLine(w, { qty: 40 })]);
+    expect((await owner.call("POST", `/edo/documents/${first.id}/receipt`, { acceptDiscrepancy: true })).status).toBe(200);
+    const open = await db.purchaseOrder.findUniqueOrThrow({ where: { id: w.po.id }, include: { lines: true } });
+    expect(open).toMatchObject({ status: "APPROVED", receivedAt: null });
+    expect(open.lines.find((l) => l.itemId === w.flour.id)).toMatchObject({ qtyMilli: 100_000, receivedMilli: 40_000 });
+    expect(open.lines.find((l) => l.itemId === w.butter.id)?.receivedMilli).toBe(0);
+    const last = await importDoc(w, [flourLine(w, { qty: 60 }), butterLine(w)]);
+    expect((await owner.call("POST", `/edo/documents/${last.id}/receipt`, {})).status).toBe(200);
+    const complete = await db.purchaseOrder.findUniqueOrThrow({ where: { id: w.po.id }, include: { lines: true } });
+    expect(complete.status).toBe("RECEIVED");
+    expect(complete.lines.every((l) => l.qtyMilli === l.receivedMilli)).toBe(true);
+    expect(await db.stockMovement.count({ where: { purchaseOrderId: w.po.id, type: "RECEIPT" } })).toBe(3);
+  });
+
+  it("существующая копия УПД не создаёт вторую складскую приёмку", async () => {
+    const w = await world();
+    const first = await importDoc(w, [flourLine(w, { qty: 40 })]);
+    const legacy = await importDoc(w, [flourLine(w, { qty: 40 })]);
+    await db.edoDocument.update({ where: { id: legacy.id }, data: { number: first.number } });
+    expect((await owner.call("POST", `/edo/documents/${first.id}/receipt`, { acceptDiscrepancy: true })).status).toBe(200);
+    const repeated = await owner.call("POST", `/edo/documents/${legacy.id}/receipt`, { acceptDiscrepancy: true });
+    expect(repeated.status).toBe(409);
+    expect(await db.stockMovement.count({ where: { purchaseOrderId: w.po.id, type: "RECEIPT" } })).toBe(1);
   });
 
   it("без заявки: создаётся принятая заявка на выбранный склад; единицы пересчитываются (г → кг)", async () => {
@@ -327,14 +372,38 @@ describe("ЭДО: права и область доступа", () => {
     expect(rec.status).toBe(200);
     const s = await mgrA.c.call("POST", `/edo/documents/${a.id}/sign`, { confirmEmulation: true });
     expect(s.status).toBe(200);
-    // Склад чужой точки выбрать нельзя.
+    // Для УПД без связанной заявки нельзя подставить склад чужой точки.
     const c = await importDoc(w, [flourLine(w)]);
-    await owner.call("PATCH", `/edo/documents/${c.id}`, { outletId: w.outletA.id });
+    await owner.call("PATCH", `/edo/documents/${c.id}`, { outletId: w.outletA.id, purchaseOrderId: null });
     expect((await mgrA.c.call("POST", `/edo/documents/${c.id}/receipt`, { warehouseId: w.whB.id })).status).toBe(403);
     // Управляющий без назначенной точки ничего не видит.
     const lost = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
     expect((await lost.c.call("GET", "/edo/documents")).status).toBe(403);
   });
+  it("при ручной загрузке управляющий привязывает только заявку своей точки и не получает чужие варианты", async () => {
+    const w = await world();
+    const local = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
+    await db.employee.create({ data: { legalEntityId: w.entity.id, outletId: w.outletA.id, userId: local.user.id, fullName: "Управляющий А", position: "Управляющий" } });
+    const foreign = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
+    await db.employee.create({ data: { legalEntityId: w.entity.id, outletId: w.outletB.id, userId: foreign.user.id, fullName: "Управляющий Б", position: "Управляющий" } });
+    const number = `L-${tag()}`;
+    const xml = buildUpdXml({ number, date: "2026-12-03", seller: { name: w.supplier.name, inn: w.sellerInn, kpp: null }, buyer: { name: w.entity.name, inn: w.buyerInn, kpp: null }, lines: [flourLine(w)] });
+    const form = () => { const f = new FormData(); f.set("file", new File([xml], "upd.xml", { type: "text/xml" })); return f; };
+    const denied = await foreign.c.call("POST", "/edo/documents/upload", form());
+    expect(denied.status).toBe(403);
+    expect(await db.edoDocument.count({ where: { number, legalEntityId: w.entity.id } })).toBe(0);
+    const foreignOrder = await db.purchaseOrder.create({
+      data: { legalEntityId: w.entity.id, supplierId: w.supplier.id, warehouseId: w.whB.id, status: "APPROVED", date: new Date("2026-12-01"),
+        lines: { create: { itemId: w.flour.id, qtyMilli: 10_000, priceKop: BigInt(5000) } } },
+    });
+    const accepted = await local.c.call("POST", "/edo/documents/upload", form());
+    expect(accepted.status).toBe(201);
+    expect(accepted.data.doc).toMatchObject({ outletId: w.outletA.id, purchaseOrderId: w.po.id });
+    expect(accepted.data.candidates.some((candidate: { id: string }) => candidate.id === foreignOrder.id)).toBe(false);
+    expect(accepted.data.warehouses.map((wh: { id: string }) => wh.id)).toEqual([w.whA.id]);
+    expect((await local.c.call("POST", "/edo/sync")).status).toBe(403);
+  });
+
 });
 
 describe("ЭДО: настройки и эмулятор", () => {

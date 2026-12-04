@@ -163,7 +163,7 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "POST", path: "/deliveries/:id/claim", tag: "Delivery", summary: "Курьер берёт готовый заказ", handler: ({ ctx, params }) => deliv.claimDelivery(ctx, params.id) }),
   r({ method: "POST", path: "/courier/location", tag: "Delivery", summary: "Координаты курьера, пока приложение на экране", body: z.object({ lat: z.number(), lng: z.number(), deliveryId: z.string().min(1) }), handler: ({ ctx, body }) => deliv.pingLocation(ctx, body) }),
   r({ method: "POST", path: "/deliveries/:id/cash", tag: "Delivery", summary: "Подтвердить наложенный платёж", body: z.object({ collectedKop: z.number().int() }), handler: ({ ctx, params, body }) => deliv.collectCash(ctx, params.id, body.collectedKop) }),
-  r({ method: "POST", path: "/deliveries/:id/tip", tag: "Delivery", summary: "Указать чаевые по доставке", body: z.object({ tipKop: z.number().int() }), handler: ({ ctx, params, body }) => deliv.setTip(ctx, params.id, body.tipKop) }),
+  r({ method: "POST", path: "/deliveries/:id/tip", tag: "Delivery", summary: "Подтвердить уже полученные чаевые по доставке", body: z.object({ tipKop: z.number().int().min(1).max(10_000_000), confirmed: z.literal(true) }), handler: ({ ctx, params, body }) => deliv.setTip(ctx, params.id, body) }),
   r({ method: "POST", path: "/deliveries/:id/photos", tag: "Delivery", summary: "Фотоотчёт доставки (multipart: file)", multipart: true, created: true, handler: async ({ ctx, params, req }) => {
     const form = await req.formData();
     const file = form.get("file");
@@ -172,7 +172,7 @@ export const opsRoutes: RouteDef[] = [
   } }),
   r({ method: "GET", path: "/delivery-photos/:id", tag: "Delivery", summary: "Файл фотоотчёта", handler: async ({ ctx, params }) => {
     const { buf, mimeType, fileName } = await deliv.readPhoto(ctx, params.id);
-    return new Response(new Uint8Array(buf), { headers: { "Content-Type": mimeType, "Content-Disposition": `inline; filename="${fileName}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" } });
+    return new Response(new Uint8Array(buf), { headers: { "Content-Type": mimeType, "Content-Disposition": `inline; filename="${fileName}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });
   } }),
   r({ method: "GET", path: "/delivery/pay-settings", tag: "Delivery", summary: "Схема оплаты курьеров точки", handler: ({ ctx, query }) => {
     const outletId = query.get("outletId");
@@ -259,6 +259,6 @@ export const opsRoutes: RouteDef[] = [
   } }),
   r({ method: "GET", path: "/public/orders/:externalId", tag: "Public", summary: "Статус заказа с сайта (X-Api-Key)", auth: false, limit: "publicApi", handler: async ({ req, params }) => { assertSiteKey(req); return com.siteOrderStatus(params.externalId); } }),
   r({ method: "GET", path: "/public/track/:token", tag: "Public", summary: "Страница трекинга заказа по секретному токену", auth: false, limit: "publicApi", handler: ({ params }) => deliv.guestTrack(params.token) }),
-  r({ method: "POST", path: "/public/track/:token/tip", tag: "Public", summary: "Чаевые курьеру со страницы трекинга", auth: false, limit: "publicApi", body: z.object({ tipKop: z.number().int() }), handler: ({ params, body }) => deliv.guestTip(params.token, body.tipKop) }),
+  r({ method: "POST", path: "/public/track/:token/tip", tag: "Public", summary: "Онлайн-чаевые недоступны без эквайринга", auth: false, limit: "publicApi", body: z.object({ tipKop: z.number().int() }), handler: () => deliv.guestTip() }),
   r({ method: "POST", path: "/public/track/:token/rating", tag: "Public", summary: "Оценка доставки со страницы трекинга", auth: false, limit: "publicApi", body: z.object({ score: z.number().int() }), handler: ({ params, body }) => deliv.guestRate(params.token, body.score) }),
 ];

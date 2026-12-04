@@ -1,3 +1,5 @@
+import { notFound } from "next/navigation";
+import { deliveryEmulatorEnabled } from "@/server/demo";
 import type { Metadata } from "next";
 import { requirePagePerm } from "@/server/auth/server-ctx";
 import { can } from "@/server/auth/context";
@@ -9,6 +11,7 @@ export const metadata: Metadata = { title: "Эмулятор агрегатор�
 
 export default async function EmulatorPage() {
   const ctx = await requirePagePerm("delivery.edit");
+  if (!deliveryEmulatorEnabled()) notFound();
   return (
     <>
       <DeliveryNav zones pay={can(ctx, "earnings.manage") || true} emulator />

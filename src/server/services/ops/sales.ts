@@ -138,7 +138,7 @@ export async function prepaymentSummary(legalEntityIds: string[], r: { gte: Date
       select: { kind: true, amountKop: true, cashKop: true, cardKop: true, offsetKop: true },
     }),
     db.order.findMany({
-      where: { legalEntityId: { in: legalEntityIds }, prepaidKop: { gt: 0 }, settledAt: null, status: { not: "CANCELLED" }, ...(outletId ? { outletId } : {}) },
+      where: { deliverySimulation: false, legalEntityId: { in: legalEntityIds }, prepaidKop: { gt: 0 }, settledAt: null, status: { not: "CANCELLED" }, ...(outletId ? { outletId } : {}) },
       select: { prepaidKop: true },
     }),
   ]);

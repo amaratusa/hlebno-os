@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { isCashierPage } from "../shared/ipc-policy";
 import { panelApi } from "./panel-api";
 import type { KassaBridge, QueueStatus } from "../shared/hardware";
 
@@ -7,13 +8,13 @@ import type { KassaBridge, QueueStatus } from "../shared/hardware";
  * (главный процесс дополнительно проверяет отправителя каждого вызова).
  */
 const origin = (process.argv.find((a) => a.startsWith("--kassa-origin=")) ?? "").slice("--kassa-origin=".length);
-if (origin && location.origin === origin) {
+if (process.isMainFrame && origin && isCashierPage(location.href, origin)) {
   const bridge: KassaBridge = {
     version: process.argv.find((a) => a.startsWith("--kassa-version="))?.slice(16) ?? "0",
     queueStorage: {
       getItem: (k) => ipcRenderer.sendSync("kassa:journal:get", k) as string | null,
-      setItem: (k, v) => { ipcRenderer.sendSync("kassa:journal:set", k, v); },
-      removeItem: (k) => { ipcRenderer.sendSync("kassa:journal:remove", k); },
+      setItem: (k, v) => { if (ipcRenderer.sendSync("kassa:journal:set", k, v) !== true) throw new Error("Не удалось сохранить очередь офлайн-чеков"); },
+      removeItem: (k) => { if (ipcRenderer.sendSync("kassa:journal:remove", k) !== true) throw new Error("Не удалось обновить очередь офлайн-чеков"); },
     },
     hardware: {
       list: () => ipcRenderer.invoke("kassa:hw:list"),
@@ -52,4 +53,4 @@ if (origin && location.origin === origin) {
 }
 
 // Страницы программы (file://): «Нет связи», ввод кода привязки.
-if (location.protocol === "file:") contextBridge.exposeInMainWorld("panel", panelApi);
+if (process.isMainFrame && location.protocol === "file:" && location.pathname.endsWith("/panel/panel.html")) contextBridge.exposeInMainWorld("panel", panelApi);

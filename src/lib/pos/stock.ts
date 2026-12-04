@@ -70,3 +70,7 @@ export function applyStockDeltas<T extends ProductWithStock>(products: T[], delt
     return { ...p, stock: { ...p.stock, onHandMilli: p.stock.onHandMilli + q } };
   });
 }
+
+export function canShowExactStock(state: { online: boolean; currentOutlet: string | null; verifiedOutlet: string | null; queued: number }) {
+  return state.online && state.currentOutlet !== null && state.currentOutlet === state.verifiedOutlet && state.queued === 0;
+}

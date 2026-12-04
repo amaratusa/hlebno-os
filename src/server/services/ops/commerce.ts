@@ -95,13 +95,13 @@ const orderInclude = {
 export async function listOrders(ctx: AuthCtx) {
   assertPerm(ctx, "orders.view");
   const point = await assignedOutlet(ctx);
-  const rows = await db.order.findMany({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
+  const rows = await db.order.findMany({ where: { deliverySimulation: false, outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, include: orderInclude, orderBy: { number: "desc" }, take: 2000 });
   return rows.map(orderView);
 }
 
 async function loadOrder(ctx: AuthCtx, id: string) {
   const o = await db.order.findUnique({ where: { id }, include: orderInclude });
-  if (!o) throw notFound("Заказ не найден");
+  if (!o || o.deliverySimulation) throw notFound("Заказ не найден");
   await assertOutlet(ctx, o.outletId, o.legalEntityId);
   return o;
 }
@@ -252,6 +252,7 @@ export async function deleteOrder(ctx: AuthCtx, id: string) {
 /** Заказ с сайта ХЛЕБНО (по ключу SITE_API_KEY). Идемпотентно по externalId. */
 export async function createSiteOrder(input: z.infer<typeof orderSchema> & { externalId: string; customer?: { name: string; phone?: string | null; email?: string | null; pdConsent: boolean } }) {
   const existing = await db.order.findUnique({ where: { externalId: input.externalId } });
+  if (existing?.deliverySimulation) throw conflict("Этот внешний идентификатор зарезервирован");
   if (existing) return { id: existing.id, number: existing.number, status: existing.status, duplicate: true };
   let customerId: string | null = null;
   if (input.customer) {
@@ -269,17 +270,19 @@ export async function createSiteOrder(input: z.infer<typeof orderSchema> & { ext
 
 export async function siteOrderStatus(externalId: string) {
   const o = await db.order.findUnique({ where: { externalId }, include: { delivery: true } });
-  if (!o) throw notFound("Заказ не найден");
+  if (!o || o.deliverySimulation) throw notFound("Заказ не найден");
   return { number: o.number, status: o.status, paymentStatus: o.paymentStatus, delivery: o.delivery ? { status: o.delivery.status, deliveredAt: o.delivery.deliveredAt } : null };
 }
 
 // ── Доставка ──
 export async function listDeliveries(ctx: AuthCtx) {
   assertAnyPerm(ctx, "delivery.view", "delivery.own");
-  const point = await assignedOutlet(ctx);
+  const point = await deliv.fixedOutlet(ctx);
+  const shift = !can(ctx, "delivery.view") ? await deliv.currentCourierShift(ctx) : null;
   const own = !can(ctx, "delivery.view");
+  if (own && (!shift || (point && shift.outletId !== point))) return [];
   const rows = await db.delivery.findMany({
-    where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id, carrier: "OWN" } : {}) },
+    where: { order: { deliverySimulation: false, outletId: own ? shift!.outletId : point ?? undefined, legalEntityId: { in: ctx.legalEntityIds } }, ...(own ? { courierId: ctx.user.id, carrier: "OWN" } : {}) },
     include: {
       courier: { select: { id: true, name: true } },
       order: { select: { id: true, number: true, address: true, addressLat: true, addressLng: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, status: true, source: true, trackingToken: true, zone: { select: { name: true } }, customer: { select: { name: true, phone: true } }, outlet: { select: { id: true, name: true, lat: true, lng: true, address: true } } } },
@@ -293,15 +296,21 @@ export async function listDeliveries(ctx: AuthCtx) {
 export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<typeof deliveryUpdateSchema>) {
   assertAnyPerm(ctx, "delivery.edit", "delivery.own");
   const d = await db.delivery.findUnique({ where: { id }, include: { order: true } });
-  if (!d) throw notFound("Доставка не найдена");
+  if (!d || d.order.deliverySimulation) throw notFound("Доставка не найдена");
   await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
-    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason, distanceMeters: input.distanceMeters });
+    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason });
   }
   if (full && input.courierId) {
-    const u = await db.user.findUnique({ where: { id: input.courierId } });
-    if (!u || !u.isActive) throw badRequest("Курьер не найден");
+    if (!d.order.outletId) throw badRequest("Сначала выберите точку заказа");
+    const u = await db.user.findFirst({
+      where: { id: input.courierId, isActive: true, role: "COURIER", memberships: { some: { legalEntityId: d.order.legalEntityId } } },
+      include: { employee: { select: { status: true, outletId: true } } },
+    });
+    if (!u || (u.employee && (u.employee.status !== "ACTIVE" || (u.employee.outletId && u.employee.outletId !== d.order.outletId)))) {
+      throw badRequest("Курьер недоступен для этой точки");
+    }
   }
   const data: Record<string, unknown> = { status: input.status };
   if (full) {

@@ -113,7 +113,7 @@ export const posRoutes: RouteDef[] = [
       if (!id) throw badRequest("Укажите фото");
       const row = await displayX.resolveDisplay({ token: query.get("token"), terminalKey: query.get("terminalKey") });
       const { mimeType, data } = await displayX.displayPhoto(row, id);
-      return new Response(new Uint8Array(data), { headers: { "Content-Type": mimeType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" } });
+      return new Response(new Uint8Array(data), { headers: { "Content-Type": mimeType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });
     },
   }),
   r({

@@ -202,9 +202,9 @@ function mergeData(stats: { revenueKop: number; receipts: number; data: ShiftDat
 export class Budget {
   private used = new Map<string, number>();
   constructor(private s: SettingsRow) {}
-  static async load(s: SettingsRow, months: string[]) {
+  static async load(s: SettingsRow, months: string[], tx: Pick<typeof db, "earningEntry"> = db) {
     const b = new Budget(s);
-    const rows = await db.earningEntry.groupBy({ by: ["month", "outletId"], where: { legalEntityId: s.legalEntityId, month: { in: months }, kind: { in: [...BONUS_KINDS] }, status: { not: "REJECTED" } }, _sum: { amountKop: true } });
+    const rows = await tx.earningEntry.groupBy({ by: ["month", "outletId"], where: { legalEntityId: s.legalEntityId, month: { in: months }, kind: { in: [...BONUS_KINDS] }, status: { not: "REJECTED" } }, _sum: { amountKop: true } });
     for (const r of rows) {
       const v = num(r._sum.amountKop);
       b.add(r.month, null, v);

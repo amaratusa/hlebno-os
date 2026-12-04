@@ -95,6 +95,8 @@ describe("код привязки программы кассы", () => {
     let last = 0;
     for (let i = 0; i < 8; i++) last = (await c.call("POST", "/terminal/pair", { code: wrong }, ip)).status;
     expect(last).toBe(400);
+    // Новый экземпляр программы не знает о локальных попытках, но общее окно сохраняется.
+    resetRateLimits();
     const blocked = await c.call("POST", "/terminal/pair", { code: p.code }, ip);
     expect(blocked.status).toBe(429);
     // код при этом не сгорел

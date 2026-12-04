@@ -1,8 +1,11 @@
+import { isPurchaseReceiptComplete } from "@/lib/calc/purchase-receipt";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { db } from "../db";
 import { audit } from "../audit";
+import { findSameEdoDocument, lockEdoIdentity } from "./edo-identity";
 import { assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
+import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 import { serialize } from "./common";
 import { logSync } from "../integrations/http";
@@ -19,23 +22,16 @@ const OPEN_ORDER = ["APPROVED", "SENT"] as const;
 
 // ───────────────────────── Доступ (по юрлицам и точке) ─────────────────────────
 
-/**
- * Точка, к которой привязан пользователь: управляющий — по карточке сотрудника, кассовый компьютер — по терминалу.
- * Семантика совпадает с auth/outlet-scope.ts из PR #1 (после его слияния этот помощник можно заменить импортом).
- */
+/** Назначение сотрудника и ограничение кассовой сессии проверяются одновременно. */
 async function scopedOutlet(ctx: AuthCtx): Promise<string | null> {
-  if (ctx.terminal?.outletId) return ctx.terminal.outletId;
-  if (ctx.user.role !== "OUTLET_MANAGER") return null;
-  const e = await db.employee.findUnique({ where: { userId: ctx.user.id }, select: { status: true, legalEntityId: true, outlet: { select: { id: true, legalEntityId: true } } } });
-  if (!e?.outlet || e.status !== "ACTIVE" || e.legalEntityId !== e.outlet.legalEntityId) throw forbidden("Управляющему не назначена действующая точка");
-  assertEntity(ctx, e.outlet.legalEntityId);
-  return e.outlet.id;
+  const assigned = await assignedOutlet(ctx);
+  const fixed = ctx.posSessionOutletId ?? ctx.terminal?.outletId ?? null;
+  if (assigned && fixed && fixed !== assigned.id) throw forbidden("Доступна только назначенная точка");
+  return assigned?.id ?? fixed;
 }
 
-async function assertDocScope(ctx: AuthCtx, doc: { legalEntityId: string; outletId: string | null }) {
-  assertEntity(ctx, doc.legalEntityId);
-  const own = await scopedOutlet(ctx);
-  if (own && doc.outletId !== own) throw forbidden("Доступна только назначенная точка");
+export function canSyncEdo(ctx: AuthCtx) {
+  return can(ctx, "edo.edit") && ctx.user.role !== "OUTLET_MANAGER" && !ctx.posSessionOutletId && !ctx.terminal?.outletId;
 }
 
 const docInclude = {
@@ -43,13 +39,12 @@ const docInclude = {
   supplier: { select: { id: true, name: true, inn: true } },
   outlet: { select: { id: true, name: true } },
   legalEntity: { select: { id: true, name: true, inn: true } },
-  purchaseOrder: { select: { id: true, number: true, status: true, warehouseId: true } },
 };
 
 async function loadDoc(ctx: AuthCtx, id: string) {
   const doc = await db.edoDocument.findUnique({ where: { id }, include: docInclude });
   if (!doc) throw notFound("Документ не найден");
-  await assertDocScope(ctx, doc);
+  await assertOutlet(ctx, doc.outletId, doc.legalEntityId);
   return doc;
 }
 
@@ -110,9 +105,12 @@ async function autoMap(tx: Tx, sellerInn: string | null, lines: { code: string |
   });
 }
 
-async function importParsed(ctx: AuthCtx | null, operator: "EMULATOR" | "DIADOC" | "SABY" | "FILE", externalId: string, xml: string, parsed: ParsedUpd, receivedAt: Date): Promise<{ id: string } | { skipped: string }> {
+async function importParsed(ctx: AuthCtx, operator: "EMULATOR" | "DIADOC" | "SABY" | "FILE", externalId: string, xml: string, parsed: ParsedUpd, receivedAt: Date): Promise<{ id: string } | { skipped: string }> {
   const buyer = await resolveBuyer(parsed);
   if (!buyer) return { skipped: "Не удалось определить юрлицо-покупателя по ИНН" };
+  assertEntity(ctx, buyer.entityId);
+  const own = await scopedOutlet(ctx);
+  if (own) await assertOutlet(ctx, own, buyer.entityId);
   const inn = parsed.seller.inn;
   const supplier = inn ? await db.supplier.findFirst({ where: { inn, status: { not: "ARCHIVED" } }, orderBy: { createdAt: "asc" } }) : null;
   const mapped = await autoMap(db, inn, parsed.lines);
@@ -125,7 +123,7 @@ async function importParsed(ctx: AuthCtx | null, operator: "EMULATOR" | "DIADOC"
   if (supplier) {
     const ids = mapped.filter((x): x is string => !!x);
     const orders = ids.length
-      ? await db.purchaseOrder.findMany({ where: { supplierId: supplier.id, legalEntityId: buyer.entityId, status: { in: [...OPEN_ORDER] }, lines: { some: { itemId: { in: ids } } } }, include: { lines: true, warehouse: { select: { outletId: true } } } })
+      ? await db.purchaseOrder.findMany({ where: { supplierId: supplier.id, legalEntityId: buyer.entityId, status: { in: [...OPEN_ORDER] }, ...(own ? { warehouse: { outletId: own } } : {}), lines: { some: { itemId: { in: ids } } } }, include: { lines: true, warehouse: { select: { outletId: true } } } })
       : [];
     const scored = orders.map((o) => ({ o, overlap: o.lines.filter((l) => ids.includes(l.itemId)).length })).sort((a, b) => b.overlap - a.overlap || b.o.number - a.o.number);
     if (scored.length && (scored.length === 1 || scored[0].overlap > scored[1].overlap)) {
@@ -133,26 +131,34 @@ async function importParsed(ctx: AuthCtx | null, operator: "EMULATOR" | "DIADOC"
       outletId = scored[0].o.warehouse.outletId;
     }
   }
+  if (own && outletId !== own) {
+    throw forbidden("Для загрузки нужна однозначная заявка своей точки. Документ без заявки загружает руководитель.");
+  }
   if (!outletId) {
     const outlets = await db.outlet.findMany({ where: { legalEntityId: buyer.entityId }, select: { id: true }, take: 2 });
     if (outlets.length === 1) outletId = outlets[0].id;
   }
   try {
-    const doc = await db.edoDocument.create({
-      data: {
-        operator, externalId, legalEntityId: buyer.entityId, outletId, supplierId: supplier?.id ?? null, purchaseOrderId: orderId,
-        sellerName: parsed.seller.name, sellerInn: inn, sellerKpp: parsed.seller.kpp, buyerName: parsed.buyer?.name ?? null, buyerInn: parsed.buyer?.inn ?? null,
-        number: parsed.number, docDate: parseDateOnly(parsed.date), totalNetKop: BigInt(parsed.totalNetKop), vatKop: BigInt(parsed.vatKop), totalKop: BigInt(parsed.totalKop),
-        xml, warnings: warnings as never, emulated: operator === "EMULATOR", receivedFromOperatorAt: receivedAt,
-        lines: {
-          create: parsed.lines.map((l, i) => ({
-            lineNo: l.lineNo, name: l.name, code: l.code, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), netKop: BigInt(l.netKop), vatRate: l.vatRate,
-            vatKop: BigInt(l.vatKop), totalKop: BigInt(l.totalKop), markingCodes: l.markingCodes, markingQty: l.markingQty, gtin: l.gtin, stockItemId: mapped[i],
-          })),
+    const identity = { legalEntityId: buyer.entityId, sellerInn: inn, sellerKpp: parsed.seller.kpp, sellerName: parsed.seller.name, number: parsed.number, docDate: parseDateOnly(parsed.date) };
+    return await db.$transaction(async (tx) => {
+      await lockEdoIdentity(tx, identity);
+      if (await findSameEdoDocument(tx, identity)) return { skipped: "duplicate" };
+      const doc = await tx.edoDocument.create({
+        data: {
+          operator, externalId, legalEntityId: buyer.entityId, outletId, supplierId: supplier?.id ?? null, purchaseOrderId: orderId,
+          sellerName: parsed.seller.name, sellerInn: inn, sellerKpp: parsed.seller.kpp, buyerName: parsed.buyer?.name ?? null, buyerInn: parsed.buyer?.inn ?? null,
+          number: parsed.number, docDate: parseDateOnly(parsed.date), totalNetKop: BigInt(parsed.totalNetKop), vatKop: BigInt(parsed.vatKop), totalKop: BigInt(parsed.totalKop),
+          xml, warnings: warnings as never, emulated: operator === "EMULATOR", receivedFromOperatorAt: receivedAt,
+          lines: {
+            create: parsed.lines.map((l, i) => ({
+              lineNo: l.lineNo, name: l.name, code: l.code, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), netKop: BigInt(l.netKop), vatRate: l.vatRate,
+              vatKop: BigInt(l.vatKop), totalKop: BigInt(l.totalKop), markingCodes: l.markingCodes, markingQty: l.markingQty, gtin: l.gtin, stockItemId: mapped[i],
+            })),
+          },
         },
-      },
+      });
+      return { id: doc.id };
     });
-    return { id: doc.id };
   } catch (e) {
     if ((e as { code?: string }).code === "P2002") return { skipped: "duplicate" };
     throw e;
@@ -161,7 +167,7 @@ async function importParsed(ctx: AuthCtx | null, operator: "EMULATOR" | "DIADOC"
 
 /** Забрать новые входящие у оператора. Загружаются все новые документы; список видит только то, что доступно пользователю. */
 export async function syncEdo(ctx: AuthCtx) {
-  assertPerm(ctx, "edo.edit");
+  if (!canSyncEdo(ctx)) throw forbidden("Общий входящий ЭДО получает только руководитель с доступом ко всем точкам");
   const adapter = await currentAdapter();
   let remote;
   try {
@@ -221,11 +227,18 @@ export async function listEdoDocuments(ctx: AuthCtx) {
   const own = await scopedOutlet(ctx);
   const rows = await db.edoDocument.findMany({
     where: { legalEntityId: { in: ctx.legalEntityIds }, ...(own ? { outletId: own } : {}) },
-    include: { supplier: { select: { id: true, name: true } }, outlet: { select: { id: true, name: true } }, purchaseOrder: { select: { id: true, number: true } }, lines: { select: { stockItemId: true } } },
+    include: { supplier: { select: { id: true, name: true } }, outlet: { select: { id: true, name: true } }, purchaseOrder: { select: { id: true, number: true, legalEntityId: true, warehouse: { select: { outletId: true } } } }, lines: { select: { stockItemId: true } } },
     orderBy: [{ receivedFromOperatorAt: "desc" }, { createdAt: "desc" }],
     take: 500,
   });
-  return rows.map((r) => ({ ...serialize({ ...r, lines: undefined, xml: undefined }), lineCount: r.lines.length, unmapped: r.lines.filter((l) => !l.stockItemId).length, hasWarnings: Array.isArray(r.warnings) && r.warnings.length > 0 }));
+  return rows.map((r) => {
+    const order = r.purchaseOrder;
+    const visible = order?.legalEntityId === r.legalEntityId && (!own || order.warehouse.outletId === own);
+    return {
+      ...serialize({ ...r, lines: undefined, xml: undefined, purchaseOrderId: visible ? order.id : null, purchaseOrder: visible ? { id: order.id, number: order.number } : null }),
+      lineCount: r.lines.length, unmapped: r.lines.filter((l) => !l.stockItemId).length, hasWarnings: Array.isArray(r.warnings) && r.warnings.length > 0,
+    };
+  });
 }
 
 export async function edoOverview(ctx: AuthCtx) {
@@ -237,12 +250,14 @@ export async function edoOverview(ctx: AuthCtx) {
 export async function getEdoDocument(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "edo.view");
   const doc = await loadDoc(ctx, id);
+  const own = await scopedOutlet(ctx);
   const withVat = await vatInCost();
-  const po = doc.purchaseOrderId ? await db.purchaseOrder.findUnique({ where: { id: doc.purchaseOrderId }, include: { lines: { include: { item: { select: { name: true } } } }, warehouse: { select: { id: true, name: true, outletId: true } } } }) : null;
+  const po = doc.purchaseOrderId ? await db.purchaseOrder.findFirst({ where: { id: doc.purchaseOrderId, legalEntityId: doc.legalEntityId, ...(own ? { warehouse: { outletId: own } } : {}) }, include: { lines: { include: { item: { select: { name: true } } } }, warehouse: { select: { id: true, name: true, outletId: true } } } }) : null;
   const itemUnits = new Map(doc.lines.filter((l) => l.stockItem).map((l) => [l.id, l.stockItem!.unit]));
-  const orderLines = po ? po.lines.map((l) => ({ itemId: l.itemId, itemName: l.item.name, qtyMilli: l.qtyMilli, receivedMilli: l.receivedMilli, priceKop: Number(l.priceKop) })) : null;
-  const orderTotal = po ? po.lines.reduce((s, l) => s + Math.round((l.qtyMilli * Number(l.priceKop)) / 1000), 0) : undefined;
-  // После приёмки сверять с заявкой уже нечего (остаток заявки обнулён самой приёмкой) — остаются только замечания разбора.
+  const pending = po?.lines.filter((line) => line.receivedMilli < line.qtyMilli);
+  const orderLines = pending ? pending.map((l) => ({ itemId: l.itemId, itemName: l.item.name, qtyMilli: l.qtyMilli, receivedMilli: l.receivedMilli, priceKop: Number(l.priceKop) })) : null;
+  const orderTotal = pending?.reduce((s, l) => s + Math.round(((l.qtyMilli - l.receivedMilli) * Number(l.priceKop)) / 1000), 0);
+  // Уже принятый документ не сверяем с остатком заявки: он мог измениться после приёмки.
   const discrepancies: Discrepancy[] = doc.receivedAt ? [] : compareDocument(
     doc.lines.map((l) => ({ lineNo: l.lineNo, name: l.name, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: effPrice(l, withVat), stockItemId: l.stockItemId, itemUnit: itemUnits.get(l.id) ?? null })),
     orderLines, orderTotal, Number(withVat ? doc.totalKop : doc.totalNetKop),
@@ -252,24 +267,23 @@ export async function getEdoDocument(ctx: AuthCtx, id: string) {
   const [items, candidates, warehouses] = await Promise.all([
     db.stockItem.findMany({ where: { isArchived: false }, select: { id: true, name: true, unit: true }, orderBy: { name: "asc" } }),
     doc.supplierId
-      ? db.purchaseOrder.findMany({ where: { supplierId: doc.supplierId, legalEntityId: doc.legalEntityId, status: { in: [...OPEN_ORDER] } }, select: { id: true, number: true, date: true, status: true, warehouse: { select: { name: true, outletId: true } }, lines: { select: { qtyMilli: true, priceKop: true } } }, orderBy: { number: "desc" } })
+      ? db.purchaseOrder.findMany({ where: { supplierId: doc.supplierId, legalEntityId: doc.legalEntityId, status: { in: [...OPEN_ORDER] }, ...(own ? { warehouse: { outletId: own } } : {}) }, select: { id: true, number: true, date: true, status: true, warehouse: { select: { name: true, outletId: true } }, lines: { select: { qtyMilli: true, priceKop: true } } }, orderBy: { number: "desc" } })
       : Promise.resolve([]),
-    db.warehouse.findMany({ where: { legalEntityId: doc.legalEntityId, isArchived: false }, select: { id: true, name: true, outletId: true }, orderBy: { name: "asc" } }),
+    db.warehouse.findMany({ where: { legalEntityId: doc.legalEntityId, isArchived: false, ...(own ? { outletId: own } : {}) }, select: { id: true, name: true, outletId: true }, orderBy: { name: "asc" } }),
   ]);
-  const own = await scopedOutlet(ctx);
   const suggestions: Record<string, { id: string; name: string; unit: string }[]> = {};
   for (const l of doc.lines) if (!l.stockItemId) suggestions[l.id] = suggestItems(l.name, items);
   const blocking = discrepancies.some((d) => d.blocking);
   const open = doc.status === "NEW" || doc.status === "NEEDS_CLARIFICATION";
   return {
-    doc: serialize({ ...doc, xml: undefined }),
+    doc: serialize({ ...doc, xml: undefined, purchaseOrderId: po?.id ?? null, purchaseOrder: po ? { id: po.id, number: po.number, status: po.status, warehouseId: po.warehouseId } : null }),
     emulated: doc.operator === "EMULATOR",
     vatInCost: withVat,
     discrepancies,
     items,
     candidates: serialize(candidates.map((o) => ({ id: o.id, number: o.number, date: o.date, status: o.status, warehouse: o.warehouse.name, totalKop: o.lines.reduce((s, l) => s + Math.round((l.qtyMilli * Number(l.priceKop)) / 1000), 0) }))),
     suggestions,
-    warehouses: own ? warehouses.filter((w) => w.outletId === own) : warehouses,
+    warehouses,
     can: {
       edit: can(ctx, "edo.edit") && doc.status !== "REJECTED",
       sign: can(ctx, "edo.sign") && open,
@@ -326,6 +340,15 @@ export async function patchEdoDocument(ctx: AuthCtx, id: string, input: z.infer<
   const doc = await loadDoc(ctx, id);
   if (doc.status === "REJECTED") throw conflict("Документ отклонён");
   if (doc.receivedAt) throw conflict("Приёмка по документу уже создана");
+  const own = await scopedOutlet(ctx);
+  if (own && input.outletId !== undefined) throw forbidden("Точку документа назначает руководитель");
+  const linked = input.purchaseOrderId
+    ? await db.purchaseOrder.findFirst({
+        where: { id: input.purchaseOrderId, legalEntityId: doc.legalEntityId, ...(own ? { warehouse: { outletId: own } } : {}) },
+        include: { warehouse: { select: { outletId: true } } },
+      })
+    : null;
+  if (input.purchaseOrderId && !linked) throw notFound("Заявка не найдена");
   const data: Record<string, unknown> = {};
   if (input.supplierId !== undefined) {
     if (input.supplierId && !(await db.supplier.findUnique({ where: { id: input.supplierId } }))) throw badRequest("Поставщик не найден");
@@ -341,20 +364,15 @@ export async function patchEdoDocument(ctx: AuthCtx, id: string, input: z.infer<
   }
   if (input.purchaseOrderId !== undefined) {
     if (input.purchaseOrderId) {
-      const po = await db.purchaseOrder.findUnique({ where: { id: input.purchaseOrderId }, include: { warehouse: { select: { outletId: true } } } });
-      if (!po || po.legalEntityId !== doc.legalEntityId) throw badRequest("Заявка не найдена");
+      const po = linked!;
       const supplierId = (data.supplierId as string | null | undefined) ?? doc.supplierId;
       if (po.supplierId !== supplierId) throw badRequest("Заявка другого поставщика");
       if (!OPEN_ORDER.includes(po.status as never)) throw badRequest("Привязать можно подтверждённую или отправленную заявку");
-      const own = await scopedOutlet(ctx);
-      if (own && po.warehouse.outletId !== own) throw forbidden("Доступна только назначенная точка");
       data.purchaseOrderId = po.id;
       data.outletId = po.warehouse.outletId ?? doc.outletId;
     } else data.purchaseOrderId = null;
   }
   if (input.outletId !== undefined) {
-    const own = await scopedOutlet(ctx);
-    if (own) throw forbidden("Точку документа назначает руководитель");
     if (input.outletId) {
       const o = await db.outlet.findUnique({ where: { id: input.outletId } });
       if (!o || o.legalEntityId !== doc.legalEntityId) throw badRequest("Точка не относится к юрлицу документа");
@@ -395,28 +413,52 @@ export async function createReceiptFromEdo(ctx: AuthCtx, id: string, input: z.in
   const itemIds = doc.lines.map((l) => l.stockItemId!);
   const items = new Map((await db.stockItem.findMany({ where: { id: { in: itemIds } } })).map((i) => [i.id, i]));
   const prepared = doc.lines.map((l) => {
-    const item = items.get(l.stockItemId!)!;
-    const conv = toItemUnits({ qtyMilli: l.qtyMilli, priceKop: effPrice(l, withVat), unit: l.unit }, item.unit)!;
-    return { l, item, qtyMilli: conv.qtyMilli, priceKop: conv.priceKop };
+    const item = items.get(l.stockItemId!);
+    if (!item) throw badRequest("Строка УПД больше не сопоставлена с позицией склада");
+    const conv = toItemUnits({ qtyMilli: l.qtyMilli, priceKop: effPrice(l, withVat), unit: l.unit }, item.unit);
+    if (!conv || conv.qtyMilli <= 0) throw badRequest("Для приёмки требуется положительное количество в единицах склада");
+    return { item, qtyMilli: conv.qtyMilli, priceKop: conv.priceKop };
   });
+  if (!prepared.length) throw badRequest("В УПД нет позиций для приёмки");
   const when = new Date();
   const label = `УПД №${doc.number} от ${doc.docDate.toISOString().slice(0, 10).split("-").reverse().join(".")}`;
-  const orderId = await db.$transaction(async (tx) => {
-    const claim = await tx.edoDocument.updateMany({ where: { id, receivedAt: null, status: { not: "REJECTED" } }, data: { receivedAt: when, receivedById: ctx.user.id, outletId: warehouse!.outletId ?? doc.outletId, purchaseOrderId: po?.id ?? null } });
+  const result = await db.$transaction(async (tx) => {
+    await lockEdoIdentity(tx, doc);
+    if (await findSameEdoDocument(tx, doc, id)) throw conflict("По этому УПД уже есть приёмка из другой копии документа");
+    const claim = await tx.edoDocument.updateMany({ where: { id, updatedAt: doc.updatedAt, receivedAt: null, status: { not: "REJECTED" } }, data: { receivedAt: when, receivedById: ctx.user.id, outletId: warehouse!.outletId ?? doc.outletId, purchaseOrderId: po?.id ?? null } });
     if (claim.count === 0) throw conflict("Приёмка уже создана или документ отклонён");
     let orderId = po?.id;
+    let complete = true;
     if (po) {
-      const lines = po.lines.map((l) => ({ ...l, used: false }));
+      // Та же блокировка строки заявки, что и при обычной складской приёмке.
+      const lock = await tx.purchaseOrder.updateMany({
+        where: { id: po.id, warehouseId: warehouse!.id, legalEntityId: doc.legalEntityId, status: { in: [...OPEN_ORDER] } },
+        data: { updatedAt: when },
+      });
+      if (!lock.count) throw conflict("Заявка больше недоступна для приёмки");
+      const lines = await tx.purchaseOrderLine.findMany({ where: { orderId: po.id }, orderBy: { id: "asc" } });
+      if (lines.length !== po.lines.length || lines.some((line) => {
+        const before = po.lines.find((p) => p.id === line.id);
+        return !before || line.receivedMilli !== before.receivedMilli || line.qtyMilli !== before.qtyMilli || line.priceKop !== before.priceKop;
+      })) throw conflict("Заявка изменилась. Обновите УПД и повторите сверку");
       for (const p of prepared) {
-        const ol = lines.find((x) => !x.used && x.itemId === p.item.id);
-        if (ol) {
-          ol.used = true;
-          const newReceived = ol.receivedMilli + p.qtyMilli;
-          await tx.purchaseOrderLine.update({ where: { id: ol.id }, data: { receivedMilli: newReceived, qtyMilli: Math.max(ol.qtyMilli, newReceived), priceKop: BigInt(p.priceKop) } });
-        } else await tx.purchaseOrderLine.create({ data: { orderId: po.id, itemId: p.item.id, qtyMilli: p.qtyMilli, receivedMilli: p.qtyMilli, priceKop: BigInt(p.priceKop) } });
+        let unallocated = p.qtyMilli;
+        for (const line of lines) {
+          if (line.itemId !== p.item.id || unallocated <= 0) continue;
+          const qty = Math.min(unallocated, Math.max(0, line.qtyMilli - line.receivedMilli));
+          if (!qty) continue;
+          await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { receivedMilli: { increment: qty }, priceKop: BigInt(p.priceKop) } });
+          line.receivedMilli += qty;
+          unallocated -= qty;
+        }
+        // Явно подтверждённые лишние позиции записываем отдельно, не увеличивая исходный заказ.
+        if (unallocated > 0) {
+          if (!input.acceptDiscrepancy) throw conflict("Количество превышает остаток заявки. Повторите сверку");
+          await tx.purchaseOrderLine.create({ data: { orderId: po.id, itemId: p.item.id, qtyMilli: unallocated, receivedMilli: unallocated, priceKop: BigInt(p.priceKop) } });
+        }
       }
-      const upd = await tx.purchaseOrder.updateMany({ where: { id: po.id, status: { in: [...OPEN_ORDER] } }, data: { status: "RECEIVED", receivedAt: when } });
-      if (upd.count === 0) throw conflict("Заявку уже приняли");
+      complete = isPurchaseReceiptComplete(lines);
+      if (complete) await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "RECEIVED", receivedAt: when } });
     } else {
       const created = await tx.purchaseOrder.create({
         data: {
@@ -434,9 +476,9 @@ export async function createReceiptFromEdo(ctx: AuthCtx, id: string, input: z.in
       });
       await tx.stockItem.update({ where: { id: p.item.id }, data: { costKop: BigInt(p.priceKop) } });
     }
-    return orderId!;
+    return { orderId: orderId!, complete };
   });
-  await audit(ctx, "edo.received", "edoDocument", id, { summary: `${label}: приёмка на склад, ${prepared.length} поз.${soft.length ? `, расхождений принято: ${soft.length}` : ""}`, after: { purchaseOrderId: orderId, discrepancies: soft.map((d) => d.message) } });
+  await audit(ctx, "edo.received", "edoDocument", id, { summary: `${label}: ${result.complete ? "полная" : "частичная"} приёмка на склад, ${prepared.length} поз.${soft.length ? `, расхождений принято: ${soft.length}` : ""}`, after: { purchaseOrderId: result.orderId, complete: result.complete, discrepancies: soft.map((d) => d.message) } });
   return getEdoDocument(ctx, id);
 }
 

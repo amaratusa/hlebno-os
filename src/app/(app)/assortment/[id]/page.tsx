@@ -1,3 +1,4 @@
+import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requirePagePerm } from "@/server/auth/server-ctx";
@@ -14,11 +15,12 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const data = await getProductCard(ctx, id);
   if (!data) notFound();
-  const [attachments, categories, suppliers, outlets] = await Promise.all([attachmentsOf("product", id), productCategoryOptions(), supplierOptions(), outletOptions(ctx)]);
+  const [attachments, covers, categories, suppliers, outlets] = await Promise.all([attachmentsOf("product", id), attachmentsOf(PUBLIC_PRODUCT_COVER, id), productCategoryOptions(), supplierOptions(), outletOptions(ctx)]);
   return (
     <ProductCard
       data={data as never}
       attachments={attachments}
+      covers={covers}
       options={{ categories, suppliers, outlets }}
       canEdit={can(ctx, "assortment.edit")}
       canRecipes={can(ctx, "recipes.edit")}

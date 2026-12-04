@@ -16,8 +16,8 @@ function size(b: number) {
   return b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} МБ` : `${Math.max(1, Math.round(b / 1024))} КБ`;
 }
 
-export function Attachments({ entityType, entityId, items, canEdit, icon, uploadIcon, onChanged }: {
-  entityType: string; entityId: string; items: Att[]; canEdit: boolean; icon?: ReactNode; uploadIcon?: ReactNode; onChanged?: () => void;
+export function Attachments({ entityType, entityId, items, canEdit, icon, uploadIcon, onChanged, publishPhoto = false }: {
+  entityType: string; entityId: string; items: Att[]; canEdit: boolean; icon?: ReactNode; uploadIcon?: ReactNode; onChanged?: () => void; publishPhoto?: boolean;
 }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -27,6 +27,11 @@ export function Attachments({ entityType, entityId, items, canEdit, icon, upload
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
+    if (publishPhoto && !(await confirm({
+      title: "Опубликовать фото для покупателей?",
+      description: "Изображение станет видно на экране покупателя. Не публикуйте декларации и служебные изображения.",
+      confirmLabel: "Опубликовать",
+    }))) { if (input.current) input.current.value = ""; return; }
     setBusy(true);
     try {
       for (const f of Array.from(files)) {
@@ -36,7 +41,7 @@ export function Attachments({ entityType, entityId, items, canEdit, icon, upload
         form.set("entityId", entityId);
         await api("POST", "/attachments", form);
       }
-      toast.success("Файл загружен");
+      toast.success(publishPhoto ? "Фото опубликовано" : "Файл загружен");
       changed();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Не удалось загрузить");
@@ -50,8 +55,8 @@ export function Attachments({ entityType, entityId, items, canEdit, icon, upload
     <div>
       {canEdit && (
         <div className="flex items-center gap-2 border-b px-4 py-2">
-          <input ref={input} type="file" multiple className="hidden" onChange={(e) => upload(e.target.files)} accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.docx,.doc,.csv,.txt" />
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>{uploadIcon ?? <Paperclip />} {busy ? "Загрузка…" : "Загрузить файл"}</Button>
+          <input ref={input} type="file" multiple={!publishPhoto} className="hidden" onChange={(e) => upload(e.target.files)} accept={publishPhoto ? ".jpg,.jpeg,.png,.webp" : ".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.docx,.doc,.csv,.txt"} />
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>{uploadIcon ?? <Paperclip />} {busy ? "Загрузка…" : publishPhoto ? "Опубликовать фото" : "Загрузить файл"}</Button>
         </div>
       )}
       {items.length === 0 ? (

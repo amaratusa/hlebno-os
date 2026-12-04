@@ -27,7 +27,7 @@ interface Doc {
   id: string; operator: keyof typeof EDO_OPERATOR_LABELS; number: string; docDate: string; sellerName: string; sellerInn: string | null; sellerKpp: string | null; buyerName: string; buyerInn: string | null;
   totalNetKop: number; vatKop: number; totalKop: number; status: keyof typeof EDO_STATUS_LABELS; statusNote: string | null; decidedAt: string | null; receivedAt: string | null; receivedFromOperatorAt: string | null;
   purchaseOrderId: string | null; supplierId: string | null; outletId: string | null; emulated: boolean;
-  lines: Line[]; supplier: { id: string; name: string } | null; outlet: { id: string; name: string } | null; legalEntity: { name: string }; purchaseOrder: { id: string; number: number; warehouseId: string } | null;
+  lines: Line[]; supplier: { id: string; name: string } | null; outlet: { id: string; name: string } | null; legalEntity: { name: string }; purchaseOrder: { id: string; number: number; warehouseId: string; status: string } | null;
 }
 interface Data {
   doc: Doc; emulated: boolean; vatInCost: boolean; manualDecision: boolean;
@@ -130,6 +130,7 @@ export function EdoDocView({ data }: { data: Data }) {
             <ul className="mt-3 space-y-1 border-t pt-3 text-xs text-muted-foreground">
               {doc.receivedFromOperatorAt && <li>Получен: {formatDateTime(doc.receivedFromOperatorAt)}</li>}
               {doc.receivedAt && <li>Принят на склад: {formatDateTime(doc.receivedAt)}</li>}
+              {doc.receivedAt && doc.purchaseOrder && ["APPROVED", "SENT"].includes(doc.purchaseOrder.status) && <li>Заявка остаётся открытой до полной поставки.</li>}
               {doc.decidedAt && <li>Решение: {formatDateTime(doc.decidedAt)}</li>}
               <li>Себестоимость считается {data.vatInCost ? "с НДС" : "без НДС"}.</li>
             </ul>

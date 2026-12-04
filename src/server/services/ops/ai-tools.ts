@@ -33,7 +33,7 @@ export async function deliveryFacts(ctx: AuthCtx, days = 14) {
   const point = await assignedOutlet(ctx);
   const to = todayMsk(), from = addDays(to, -(days - 1));
   const rows = await db.delivery.findMany({
-    where: { order: { legalEntityId: { in: ctx.legalEntityIds }, ...(point ? { outletId: point.id } : {}) }, OR: [{ scheduledAt: { gte: mskStart(from) } }, { createdAt: { gte: mskStart(from) } }] },
+    where: { order: { deliverySimulation: false, legalEntityId: { in: ctx.legalEntityIds }, ...(point ? { outletId: point.id } : {}) }, OR: [{ scheduledAt: { gte: mskStart(from) } }, { createdAt: { gte: mskStart(from) } }] },
     select: { status: true, scheduledAt: true, deliveredAt: true },
   });
   const now = Date.now();

@@ -1,3 +1,4 @@
+import { PUBLIC_PRODUCT_COVER, isDisplayImage } from "@/lib/catalog/product-cover";
 import { assertOutlet } from "../auth/outlet-scope";
 import { assertUploadsAllowed } from "../demo";
 import { deleteStoredFile, readStoredFile, writeStoredFile } from "./media-storage";
@@ -16,7 +17,7 @@ const ALLOWED_MIME = new Set([
   "application/msword", "application/vnd.ms-excel", "text/csv", "text/plain",
 ]);
 
-type EntityType = "project" | "budgetItem" | "supplier" | "participant" | "transaction" | "product" | "product-cover" | "recipe" | "document" | "employee" | "purchaseOrder";
+type EntityType = "project" | "budgetItem" | "supplier" | "participant" | "transaction" | "product" | "product-cover" | typeof PUBLIC_PRODUCT_COVER | "recipe" | "document" | "employee" | "purchaseOrder";
 const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
   project: { view: "opening.view", edit: "opening.edit" },
   budgetItem: { view: "opening.view", edit: "opening.edit" },
@@ -25,6 +26,7 @@ const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
   transaction: { view: "finance.view", edit: "finance.edit" },
   product: { view: "assortment.view", edit: "assortment.edit" },
   "product-cover": { view: "assortment.view", edit: "assortment.edit" },
+  [PUBLIC_PRODUCT_COVER]: { view: "assortment.view", edit: "assortment.edit" },
   recipe: { view: "recipes.view", edit: "recipes.edit" },
   document: { view: "documents.view", edit: "documents.edit" },
   employee: { view: "staff.view", edit: "staff.edit" },
@@ -32,7 +34,7 @@ const PERMS: Record<EntityType, { view: Permission; edit: Permission }> = {
 };
 
 function isEntityType(t: string): t is EntityType {
-  return t in PERMS;
+  return Object.hasOwn(PERMS, t);
 }
 
 /** Проверить существование сущности и доступ к её юрлицу. */
@@ -81,6 +83,7 @@ async function checkEntity(ctx: AuthCtx, type: EntityType, id: string) {
       return;
     case "product":
     case "product-cover":
+    case PUBLIC_PRODUCT_COVER:
       if (!(await db.product.findUnique({ where: { id } }))) throw notFound("Объект не найден");
       return;
     case "recipe":
@@ -105,10 +108,14 @@ export async function upload(ctx: AuthCtx, entityType: string, entityId: string,
   if (file.size > MAX_UPLOAD_BYTES) throw badRequest("Файл больше 15 МБ");
   const mime = file.type || "application/octet-stream";
   if (!ALLOWED_MIME.has(mime)) throw badRequest("Недопустимый тип файла. Разрешены PDF, изображения, документы Office, CSV");
-  // Фото товара пишем как product-cover, чтобы старая касса на проде (общий каталог в БД)
-  // не подставляла imageId и не показывала битую картинку до выкладки этого кода.
-  const storedType: EntityType = entityType === "product" && mime.startsWith("image/") ? "product-cover" : entityType;
-  const key = await writeStoredFile("attachments", new Uint8Array(await file.arrayBuffer()), mime);
+  // Старый product-cover остаётся доступен как служебное вложение.
+  // Размещение на экране покупателя требует отдельного действия.
+  const storedType = entityType === "product-cover" ? "product" : entityType;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (storedType === PUBLIC_PRODUCT_COVER && !isDisplayImage(mime, bytes)) {
+    throw badRequest("Для публикации выберите фотографию JPEG, PNG или WebP");
+  }
+  const key = await writeStoredFile("attachments", bytes, mime);
   const a = await db.attachment.create({
     data: { entityType: storedType, entityId, fileName: safeFileName(file.name), mimeType: mime, sizeBytes: file.size, storageKey: key, uploadedById: ctx.user.id },
   });

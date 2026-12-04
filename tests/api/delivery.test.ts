@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { client, ownerClient, userClient, type Client } from "../support/api";
 import { db } from "@/server/db";
 
@@ -16,6 +16,8 @@ beforeAll(async () => {
   await db.outlet.update({ where: { id: outletId }, data: { lat: 59.94, lng: 30.31 } });
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe("доставка: кухня, кабинет, эмулятор, трекинг", () => {
   it("создаёт заказ с токеном гостя и значком своей доставки", async () => {
     const o = await owner.call("POST", "/orders", {
@@ -30,6 +32,28 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(track.status).toBe(200);
     expect(track.data.number).toBe(o.data.number);
     expect(track.data.aggregator).toBe(false);
+  });
+
+  it("ссылка скрывает устаревшие координаты и данные после доставки, затем истекает", async () => {
+    const o = await owner.call("POST", "/orders", {
+      legalEntityId: entityId, outletId, isDelivery: true, address: "Тестовый адрес", addressLat: 59.936, addressLng: 30.314,
+      lines: [{ name: "Тестовая позиция", qtyMilli: 1000, priceKop: 15000 }],
+    });
+    expect(o.status).toBe(201);
+    const url = `/public/track/${o.data.trackingToken}`;
+    await db.delivery.update({ where: { id: o.data.delivery.id }, data: { lastLat: 59.94, lastLng: 30.31, lastLocatedAt: new Date(Date.now() - 10 * 60_000) } });
+    const stale = await client().call("GET", url);
+    expect(stale.data.courier).toMatchObject({ stale: true, lat: null, lng: null });
+    expect(stale.data.courier).not.toHaveProperty("lastLat");
+    expect(stale.res.headers.get("cache-control")).toBe("no-store");
+    await db.order.update({ where: { id: o.data.id }, data: { status: "DONE" } });
+    await db.delivery.update({ where: { id: o.data.delivery.id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
+    const finished = await client().call("GET", url);
+    expect(finished.status).toBe(200);
+    expect(finished.data).toMatchObject({ status: "DONE", address: null, addressLat: null, addressLng: null, lines: [], totalKop: null, courier: null });
+    await db.delivery.update({ where: { id: o.data.delivery.id }, data: { deliveredAt: new Date(Date.now() - 25 * 60 * 60_000) } });
+    expect((await client().call("GET", url)).status).toBe(404);
+    expect((await client().call("POST", `${url}/rating`, { score: 5 })).status).toBe(404);
   });
 
   it("круговая зона подставляется по координатам", async () => {
@@ -49,7 +73,7 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(o.data.deliveryFeeKop).toBe(25000);
   });
 
-  it("курьер открывает смену, берёт готовый заказ, отмечает путь и доставку, пишет чаевые", async () => {
+  it("курьер открывает смену, берёт готовый заказ, отмечает путь и доставку, чаевые подтверждает руководитель", async () => {
     const pay = await owner.call("PATCH", `/delivery/pay-settings/${outletId}`, {
       shiftEnabled: true, shiftKop: 40000, perOrderEnabled: true, perOrderKop: 15000,
       perKmEnabled: true, perKmKop: 2000, tipsEnabled: true, bonusesEnabled: true,
@@ -74,15 +98,25 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(again.status).toBe(409);
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "PICKED_UP" })).status).toBe(200);
     expect((await courier.call("POST", "/courier/location", { deliveryId: o.data.delivery.id, lat: 59.935, lng: 30.315 })).status).toBe(200);
-    expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "IN_TRANSIT" })).status).toBe(200);
+    expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "IN_TRANSIT", distanceMeters: 900_000 })).status).toBe(200);
+    const trusted = (await db.delivery.findUniqueOrThrow({ where: { id: o.data.delivery.id } })).distanceMeters;
+    expect(trusted).toBeGreaterThan(0);
+    expect(trusted).toBeLessThan(5_000);
     expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/cash`, { collectedKop: 15000 })).status).toBe(200);
-    expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000 })).status).toBe(200);
+    expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(403);
     const photo = new FormData();
     photo.set("file", new File([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])], "door.jpg", { type: "image/jpeg" }));
-    expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/photos`, photo)).status).toBe(201);
+    const savedPhoto = await courier.call("POST", `/deliveries/${o.data.delivery.id}/photos`, photo);
+    expect(savedPhoto.status).toBe(201);
+    const photoReply = await courier.call("GET", `/delivery-photos/${savedPhoto.data.id}`);
+    expect(photoReply.status).toBe(200);
+    expect(photoReply.res.headers.get("cache-control")).toBe("private, no-store");
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
     const done = await owner.call("GET", `/orders/${o.data.id}`);
     expect(done.data.status).toBe("DONE");
+    expect(await db.earningEntry.count({ where: { userId: user.id, sourceId: o.data.delivery.id, kind: "TIP" } })).toBe(0);
+    expect((await owner.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(200);
+    expect((await owner.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(409);
     const entries = await db.earningEntry.findMany({ where: { userId: user.id, sourceId: o.data.delivery.id } });
     const kinds = entries.map((e) => e.kind).sort();
     expect(kinds).toContain("DELIVERY_ORDER");
@@ -90,20 +124,64 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(entries.find((e) => e.kind === "TIP")?.amountKop).toBe(BigInt(5000));
     expect(entries.find((e) => e.kind === "DELIVERY_ORDER")?.amountKop).toBe(BigInt(15000));
     const guestTip = await client().call("POST", `/public/track/${done.data.trackingToken}/tip`, { tipKop: 7000 });
-    expect(guestTip.status).toBe(200);
+    expect(guestTip.status).toBe(409);
+    expect((await db.earningEntry.findUniqueOrThrow({ where: { key: `delivery-tip:${o.data.delivery.id}` } })).amountKop).toBe(BigInt(5000));
     const shiftClose = await courier.call("POST", "/courier/shift/close");
     expect(shiftClose.status).toBe(200);
     const shiftPay = await db.earningEntry.findFirst({ where: { userId: user.id, kind: "DELIVERY_SHIFT" } });
     expect(shiftPay?.amountKop).toBe(BigInt(40000));
   });
 
-  it("эмулятор агрегатора не отдаёт заказ своему курьеру и двигает статусы только по шагам", async () => {
-    const created = await owner.call("POST", "/delivery/emulator/orders", {
+  it("контакты открываются после назначения, управляющий ограничен своей точкой", async () => {
+    const other = await db.outlet.create({ data: { legalEntityId: entityId, name: `Проверка точки ${RUN}`, city: "СПб", status: "OPEN" } });
+    const newReady = async (point: string, address: string) => {
+      const o = await owner.call("POST", "/orders", { legalEntityId: entityId, outletId: point, isDelivery: true, address, lines: [{ name: "Демо", qtyMilli: 1000, priceKop: 1000 }] });
+      expect(o.status).toBe(201);
+      for (const status of ["CONFIRMED", "IN_PRODUCTION", "READY"]) expect((await owner.call("POST", `/orders/${o.data.id}/status`, { status })).status).toBe(200);
+      return o.data;
+    };
+    const own = await newReady(outletId, "Тестовый адрес A");
+    const foreign = await newReady(other.id, "Тестовый адрес Б");
+    const { c: courier } = await userClient("COURIER", { entities: [entityId] });
+    expect((await courier.call("GET", "/courier/available")).data).toEqual([]);
+    expect((await courier.call("POST", "/courier/shift/open", { outletId })).status).toBe(201);
+    const all = await courier.call("GET", "/courier/available");
+    expect(all.data.some((r: { id: string }) => r.id === foreign.delivery.id)).toBe(false);
+    const ready = all.data.find((r: { id: string }) => r.id === own.delivery.id);
+    expect(ready.order).not.toHaveProperty("address");
+    expect(ready.order).not.toHaveProperty("customer");
+    expect((await courier.call("GET", `/courier/available?outletId=${other.id}`)).status).toBe(403);
+    const claim = await courier.call("POST", `/deliveries/${own.delivery.id}/claim`);
+    expect(claim.data.order.address).toBe("Тестовый адрес A");
+    const { c: manager, user } = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    await db.employee.create({ data: { userId: user.id, legalEntityId: entityId, outletId: other.id, fullName: "Тестовый управляющий", position: "Управляющий" } });
+    const cabinet = await manager.call("GET", "/courier/cabinet");
+    expect(cabinet.data.active.some((r: { id: string }) => r.id === own.delivery.id)).toBe(false);
+    const kitchen = await manager.call("GET", "/orders/kitchen");
+    expect(kitchen.data.some((r: { id: string }) => r.id === own.id)).toBe(false);
+    expect(kitchen.data.some((r: { id: string }) => r.id === foreign.id)).toBe(true);
+    expect((await manager.call("POST", `/deliveries/${own.delivery.id}/cash`, { collectedKop: 1000 })).status).toBe(403);
+  });
+
+  it("эмулятор работает только в демо, только со своими заказами и не выводит их в рабочие списки", async () => {
+    vi.stubEnv("DELIVERY_EMULATOR_ENABLED", "1");
+    vi.stubEnv("DEMO_MODE", "0");
+    const make = () => owner.call("POST", "/delivery/emulator/orders", {
       source: "YANDEX_EDA", carrier: "AGGREGATOR", outletId,
       lines: [{ name: "Эмулятор хлеб", qtyMilli: 1000, priceKop: 12000 }],
     });
+    expect((await make()).status).toBe(403);
+    vi.stubEnv("DEMO_MODE", "1");
+    const created = await make();
     expect(created.status).toBe(201);
     expect(created.data.emulator).toBe(true);
+    expect(created.data.deliverySimulation).toBe(true);
+    expect(created.data.paymentStatus).toBe("UNPAID");
+    expect((await owner.call("GET", "/orders")).data.some((x: { id: string }) => x.id === created.data.id)).toBe(false);
+    expect((await owner.call("GET", "/orders/kitchen")).data.some((x: { id: string }) => x.id === created.data.id)).toBe(false);
+    const working = await owner.call("POST", "/orders", { legalEntityId: entityId, outletId, source: "YANDEX_EDA", isDelivery: true, address: "Тестовый адрес", lines: [{ name: "Обычный заказ", qtyMilli: 1000, priceKop: 12000 }] });
+    expect(working.status).toBe(201);
+    expect((await owner.call("POST", `/delivery/emulator/orders/${working.data.id}/advance`, { status: "ACCEPTED_BY_RESTAURANT" })).status).toBe(404);
     expect(created.data.source).toBe("YANDEX_EDA");
     expect(created.data.delivery.carrier).toBe("AGGREGATOR");
     const { c: courier } = await userClient("COURIER", { entities: [entityId] });
@@ -122,6 +200,8 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(track.data.aggregator).toBe(true);
     expect(track.data.aggregatorName).toBe("Яндекс Еда");
     expect(track.data.courier).toBeNull();
+    vi.stubEnv("DEMO_MODE", "0");
+    expect((await client().call("GET", `/public/track/${created.data.trackingToken}`)).status).toBe(404);
   });
 
   it("отмена без причины отклоняется, с причиной — проходит", async () => {

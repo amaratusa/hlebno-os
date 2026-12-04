@@ -1,3 +1,5 @@
+import { AppError } from "./errors";
+
 /**
  * Ограничение частоты запросов (фиксированное окно, в памяти процесса).
  * Для одного экземпляра приложения этого достаточно; при нескольких экземплярах
@@ -5,6 +7,8 @@
  */
 const buckets = new Map<string, { count: number; resetAt: number }>();
 let lastSweep = Date.now();
+let nextSharedSweep = 0;
+let nextSharedWarning = 0;
 
 export interface Limit { limit: number; windowMs: number }
 
@@ -50,16 +54,19 @@ export function hit(key: string, l: Limit, now = Date.now()): number | null {
 
 export function resetRateLimits() {
   buckets.clear();
+  nextSharedSweep = 0;
+  nextSharedWarning = 0;
 }
 
 /**
  * Окно, общее для всех экземпляров сервера (таблица RateLimitBucket). Для попыток входа, PIN касс и паролей:
  * на serverless каждый экземпляр держит свою память, и без общей таблицы лимит умножается на число экземпляров.
- * Сначала срабатывает локальное окно (без запроса к базе); если база недоступна — действует только оно.
+ * Локальное окно — ранний отказ, но разрешение всегда требует решения из общей базы.
  * Ключ хранится в виде хэша, чтобы в таблице не оседали email.
  */
-export async function hitShared(key: string, l: Limit, now = Date.now()): Promise<number | null> {
-  if (!rateLimitEnabled()) return null;
+export async function hitShared(key: string, l: Limit, now = Date.now(), opts?: { requireShared?: boolean }): Promise<number | null> {
+  const strict = opts?.requireShared === true;
+  if (!rateLimitEnabled() && process.env.NODE_ENV === "test") return null;
   const local = hit(key, l, now);
   if (local !== null) return local;
   try {
@@ -73,11 +80,33 @@ export async function hitShared(key: string, l: Limit, now = Date.now()): Promis
         "count" = CASE WHEN "RateLimitBucket"."resetAt" <= ${at} THEN 1 ELSE "RateLimitBucket"."count" + 1 END,
         "resetAt" = CASE WHEN "RateLimitBucket"."resetAt" <= ${at} THEN ${reset} ELSE "RateLimitBucket"."resetAt" END
       RETURNING "count", "resetAt"`;
-    if (Math.random() < 0.02) await db.$executeRaw`DELETE FROM "RateLimitBucket" WHERE "resetAt" < ${new Date(now - 3_600_000)}`;
     const row = rows[0];
-    if (row && Number(row.count) > l.limit) return Math.max(1, Math.ceil((new Date(row.resetAt).getTime() - now) / 1000));
-    return null;
+    const count = Number(row?.count);
+    const resetMs = row ? new Date(row.resetAt).getTime() : NaN;
+    if (!Number.isSafeInteger(count) || count < 1 || !Number.isFinite(resetMs) || resetMs <= now) {
+      throw new Error("Shared rate-limit counter is invalid");
+    }
+    const wait = count > l.limit ? Math.max(1, Math.ceil((resetMs - now) / 1000)) : null;
+    // Очистка дробится на небольшие порции и не отменяет уже вычисленный ответ.
+    if (now >= nextSharedSweep) {
+      nextSharedSweep = now + 60_000;
+      try {
+        await db.$executeRaw`
+          DELETE FROM "RateLimitBucket"
+          WHERE "key" IN (
+            SELECT "key" FROM "RateLimitBucket" WHERE "resetAt" < ${new Date(now - 3_600_000)}
+            ORDER BY "resetAt" LIMIT 1000
+          )`;
+      } catch {
+        console.warn("[rate-limit] Очистка просроченных счётчиков отложена");
+      }
+    }
+    return wait;
   } catch {
-    return null;
+    if (now >= nextSharedWarning) {
+      nextSharedWarning = now + 60_000;
+      console.warn("[rate-limit] Общее окно недоступно; попытки с обязательной проверкой отклоняются");
+    }
+    throw new AppError(503, strict ? "Привязка кассы временно недоступна. Повторите позже." : "Проверка безопасности временно недоступна. Повторите позже.", "shared_rate_limit_unavailable");
   }
 }

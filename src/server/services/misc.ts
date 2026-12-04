@@ -58,7 +58,7 @@ export async function search(ctx: AuthCtx, q: string): Promise<SearchResult[]> {
   out.push(...tasks.map((x) => ({ type: "Задача", id: x.id, title: x.title, href: `/tasks?q=${encodeURIComponent(x.title)}` })));
   const num = /^\d{1,9}$/.test(term.replace(/^№\s*/, "")) ? Number(term.replace(/^№\s*/, "")) : null;
   if (num !== null && can(ctx, "orders.view")) {
-    const o = await db.order.findMany({ where: { legalEntityId: ents, outletId: point?.id, number: num }, include: { customer: { select: { name: true } } }, take: 3 });
+    const o = await db.order.findMany({ where: { deliverySimulation: false, legalEntityId: ents, outletId: point?.id, number: num }, include: { customer: { select: { name: true } } }, take: 3 });
     out.push(...o.map((x) => ({ type: "Заказ", id: x.id, title: `Заказ №${x.number}`, subtitle: x.customer?.name, href: `/orders/${x.id}` })));
   }
   if (num !== null && can(ctx, "purchasing.view")) {
@@ -145,7 +145,7 @@ export async function notifications(ctx: AuthCtx): Promise<Notice[]> {
     if (exp) out.push({ id: "exp-batches", level: "warning", title: `Партии с истекающим сроком (3 дня): ${exp}`, detail: "Проверьте остатки и спишите просроченное", href: "/warehouse" });
   }
   if (can(ctx, "orders.view")) {
-    const n = await db.order.count({ where: { legalEntityId: ents, outletId: point?.id, status: "NEW" } });
+    const n = await db.order.count({ where: { deliverySimulation: false, legalEntityId: ents, outletId: point?.id, status: "NEW" } });
     if (n) out.push({ id: "new-orders", level: "info", title: `Новые заказы: ${n}`, detail: "Ожидают подтверждения", href: "/orders" });
   }
   if (can(ctx, "documents.view")) {

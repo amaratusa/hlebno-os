@@ -5,7 +5,7 @@ import { audit } from "../audit";
 import { canManageTerminal, type AuthCtx } from "../auth/context";
 import { hashToken, randomToken } from "../auth/crypto";
 import { AppError, badRequest, forbidden, notFound } from "../errors";
-import { hit } from "../rate-limit";
+import { hitShared } from "../rate-limit";
 import { DEFAULT_IDLE_LOCK_MIN } from "@/lib/pos/terminal";
 
 /**
@@ -94,7 +94,11 @@ export async function listPairings(ctx: AuthCtx, now = new Date()) {
  * Лимиты: на IP и общий по системе; сверх лимита код даже не проверяется.
  */
 export async function exchangePairing(input: { code: string; deviceName?: string | null }, meta: { ip: string | null }, now = new Date()) {
-  const wait = Math.max(hit(`terminal-pair-ip:${meta.ip ?? "?"}`, PAIR_LIMIT_IP, now.getTime()) ?? 0, hit("terminal-pair-all", PAIR_LIMIT_GLOBAL, now.getTime()) ?? 0);
+  const nowMs = now.getTime();
+  const opts = { requireShared: true };
+  const perIp = await hitShared(`terminal-pair-ip:${meta.ip ?? "?"}`, PAIR_LIMIT_IP, nowMs, opts);
+  if (perIp !== null) throw new AppError(429, `Слишком много попыток ввода кода. Повторите через ${Math.ceil(perIp / 60)} мин`, "rate_limited");
+  const wait = await hitShared("terminal-pair-all", PAIR_LIMIT_GLOBAL, nowMs, opts) ?? 0;
   if (wait > 0) throw new AppError(429, `Слишком много попыток ввода кода. Повторите через ${Math.ceil(wait / 60)} мин`, "rate_limited");
   const bad = () => badRequest("Неверный или просроченный код. Выпустите новый в кабинете: Настройки → Кассы");
   if (!/^\d{6}$/.test(input.code)) throw bad();

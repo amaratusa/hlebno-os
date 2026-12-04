@@ -1,4 +1,6 @@
 import { db } from "../../db";
+import { AppError } from "../../errors";
+import { assertUniquePlu } from "./sku";
 import { formatSku, NO_CATEGORY_PREFIX, parseSku, pluFromLegacy, suggestPrefix } from "@/lib/catalog/sku";
 
 /** Префиксы демо-категорий (остальным подбираются по названию). */
@@ -50,7 +52,15 @@ export async function backfillSkus(log: (s: string) => void = () => {}) {
     do { n++; sku = formatSku(prefix, n); } while (products.some((x) => x.sku === sku));
     max.set(prefix, n);
     await db.$transaction(async (tx) => {
-      await tx.product.update({ where: { id: p.id }, data: { sku, prevSku: p.prevSku ?? p.sku, pluCode: p.pluCode ?? pluFromLegacy(p.sku) } });
+      let plu = p.pluCode ?? pluFromLegacy(p.sku);
+      if (plu && !p.pluCode) {
+        try { await assertUniquePlu(plu, p.id, tx); } catch (error) {
+          if (!(error instanceof AppError) || error.status !== 409) throw error;
+          log(`Прежний код товара «${p.name}» не назначен как PLU: требуется ручная сверка`);
+          plu = null;
+        }
+      }
+      await tx.product.update({ where: { id: p.id }, data: { sku, prevSku: p.prevSku ?? p.sku, pluCode: plu } });
       if (p.stockItem && (!p.stockItem.sku || p.stockItem.sku === p.sku)) await tx.stockItem.update({ where: { id: p.stockItem.id }, data: { sku } });
     });
     changed.push({ name: p.name, from: p.sku, to: sku });

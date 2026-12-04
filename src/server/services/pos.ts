@@ -1,3 +1,4 @@
+import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { assertUserDelegation } from "../auth/delegation";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -255,18 +256,11 @@ export async function posCatalog(ctx: AuthCtx, outletId: string) {
       include: { category: true },
       orderBy: [{ posSort: "asc" }, { name: "asc" }],
     }),
-    db.attachment.findMany({ where: { entityType: { in: ["product-cover", "product"] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true, entityType: true } }),
+    db.attachment.findMany({ where: { entityType: PUBLIC_PRODUCT_COVER, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "desc" }, select: { id: true, entityId: true } }),
     outletPosStock(o.legalEntityId, outletId),
   ]);
   const img = new Map<string, string>();
-  const fromCover = new Set<string>();
-  for (const a of images) {
-    if (a.entityType === "product-cover") {
-      if (!fromCover.has(a.entityId)) { img.set(a.entityId, a.id); fromCover.add(a.entityId); }
-    } else if (!img.has(a.entityId)) {
-      img.set(a.entityId, a.id);
-    }
-  }
+  for (const a of images) if (!img.has(a.entityId)) img.set(a.entityId, a.id);
   const mods = await loadProductModifiers(db, products.map((p) => p.id));
   // Подсказка «срок» на плитке: товары точки, которые не успеют разойтись до срока годности (по правилам коуча).
   const expiry = new Map<string, { until: string; daysLeft: number; units: number }>();

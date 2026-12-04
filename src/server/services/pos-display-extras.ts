@@ -1,3 +1,4 @@
+import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import type { Prisma } from "@/generated/prisma/client";
 import { addDays, todayMsk } from "@/lib/dates";
@@ -106,16 +107,9 @@ async function buildContent(outletId: string, outletName: string, legalEntityId:
   // Если новинок мало — добираем хитами.
   const more = hitIds.slice(hitCount).filter((id) => !news.includes(id)).slice(0, Math.max(0, max - hits.length - news.length));
 
-  const imgs = await db.attachment.findMany({ where: { entityType: { in: ["product-cover", "product"] }, entityId: { in: [...hits, ...news, ...more] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "asc" }, select: { id: true, entityId: true, entityType: true } });
+  const imgs = await db.attachment.findMany({ where: { entityType: PUBLIC_PRODUCT_COVER, entityId: { in: [...hits, ...news, ...more] }, mimeType: { startsWith: "image/" } }, orderBy: { createdAt: "desc" }, select: { id: true, entityId: true } });
   const photo = new Map<string, string>();
-  const fromCover = new Set<string>();
-  for (const a of imgs) {
-    if (a.entityType === "product-cover") {
-      if (!fromCover.has(a.entityId)) { photo.set(a.entityId, a.id); fromCover.add(a.entityId); }
-    } else if (!photo.has(a.entityId)) {
-      photo.set(a.entityId, a.id);
-    }
-  }
+  for (const a of imgs) if (!photo.has(a.entityId)) photo.set(a.entityId, a.id);
 
   const slide = (id: string, tag: "hit" | "new"): ProductSlide => {
     const p = byId.get(id)!;
@@ -144,7 +138,7 @@ export async function displayContent(row: { outletId: string; legalEntityId: str
 /** Фото товара для слайда: только изображение товара, который может продаваться на точке этого экрана. */
 export async function displayPhoto(row: { outletId: string }, attachmentId: string) {
   const a = await db.attachment.findUnique({ where: { id: attachmentId } });
-  if (!a || (a.entityType !== "product" && a.entityType !== "product-cover") || !a.mimeType.startsWith("image/")) throw notFound("Фото не найдено");
+  if (!a || a.entityType !== PUBLIC_PRODUCT_COVER || !a.mimeType.startsWith("image/")) throw notFound("Фото не найдено");
   const p = await db.product.findUnique({ where: { id: a.entityId }, select: { isActive: true, outletIds: true } });
   if (!p || !p.isActive || (p.outletIds.length && !p.outletIds.includes(row.outletId))) throw notFound("Фото не найдено");
   const data = await readStoredFile(a.storageKey);

@@ -43,14 +43,14 @@ export async function opsDashboard(ctx: AuthCtx) {
   if (can(ctx, "warehouse.view") || can(ctx, "purchasing.view")) out.criticalStock = await criticalStock(ctx);
   if (can(ctx, "orders.view")) {
     const [open, dueToday] = await Promise.all([
-      db.order.count({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"] } } }),
-      db.order.count({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, status: { notIn: ["DONE", "CANCELLED"] }, dueAt: { gte: mskStart(today), lt: mskStart(addDays(today, 1)) } } }),
+      db.order.count({ where: { deliverySimulation: false, outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"] } } }),
+      db.order.count({ where: { deliverySimulation: false, outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, status: { notIn: ["DONE", "CANCELLED"] }, dueAt: { gte: mskStart(today), lt: mskStart(addDays(today, 1)) } } }),
     ]);
     out.orders = { open, dueToday };
   }
   if (can(ctx, "delivery.view") || can(ctx, "delivery.own")) {
     out.deliveries = await db.delivery.count({
-      where: { order: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, status: { in: ["PLANNED", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"] }, ...(can(ctx, "delivery.view") ? {} : { courierId: ctx.user.id }) },
+      where: { order: { deliverySimulation: false, outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds } }, status: { in: ["PLANNED", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"] }, ...(can(ctx, "delivery.view") ? {} : { courierId: ctx.user.id }) },
     });
   }
   if (can(ctx, "production.view")) {
@@ -72,7 +72,7 @@ export async function dailyDigestText(ctx: AuthCtx) {
   lines.push(s.checks ? `Выручка: ${(s.netKop / 100).toLocaleString("ru-RU")} ₽, чеков ${s.checks}, средний чек ${((s.avgCheckKop ?? 0) / 100).toLocaleString("ru-RU")} ₽` : "Продаж за сегодня в системе нет");
   const crit = await criticalStock(ctx);
   lines.push(crit.length ? `Ниже минимума: ${crit.slice(0, 10).map((c) => c.name).join(", ")}${crit.length > 10 ? "…" : ""}` : "Критических остатков нет");
-  const orders = await db.order.count({ where: { outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["NEW", "CONFIRMED"] } } });
+  const orders = await db.order.count({ where: { deliverySimulation: false, outletId: point?.id, legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["NEW", "CONFIRMED"] } } });
   lines.push(`Новых и подтверждённых заказов: ${orders}`);
   const pending = can(ctx, "finance.view") ? await db.transaction.count({ where: { legalEntityId: { in: ctx.legalEntityIds }, outletId: point?.id, status: "PENDING_APPROVAL" } }) : 0;
   if (pending) lines.push(`Расходов на согласовании: ${pending}`);

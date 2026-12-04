@@ -20,6 +20,7 @@ type OrderInfo = {
   id: string; number: number; address: string | null; addressLat: number | null; addressLng: number | null;
   dueAt: string | null; totalKop: number; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; comment: string | null; trackingToken?: string | null;
   customer: { name: string; phone: string | null } | null;
+  zone?: { name: string } | null;
   outlet?: { id: string; name: string; lat: number | null; lng: number | null; address?: string | null } | null;
   lines?: { name: string; qtyMilli: number; amountKop: number }[];
 };
@@ -36,7 +37,6 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
   const [data, setData] = useState<Cabinet>(initial);
   const [busy, setBusy] = useState(false);
   const [outletId, setOutletId] = useState(outlets[0]?.value ?? "");
-  const [tip, setTip] = useState("");
   const [cash, setCash] = useState("");
   const [problem, setProblem] = useState("");
   const [route, setRoute] = useState<{ key: string; points: { lat: number; lng: number }[] } | null>(null);
@@ -161,15 +161,7 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
               {active.cashCollectedKop != null && <span className="text-xs text-olive">Принято {formatRub(active.cashCollectedKop)}</span>}
             </div>
           )}
-          {data.pay.tipsEnabled && (
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <label className="text-sm">Чаевые, ₽
-                <Input className="mt-1 w-32" inputMode="decimal" value={tip} onChange={(e) => setTip(e.target.value)} />
-              </label>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => api("POST", `/deliveries/${active.id}/tip`, { tipKop: Math.round(Number(tip.replace(",", ".")) * 100) }), "Чаевые сохранены")}>Сохранить чаевые</Button>
-              {!!active.tipKop && <span className="text-xs">{formatRub(active.tipKop)}</span>}
-            </div>
-          )}
+          {data.pay.tipsEnabled && <p className="text-sm text-muted-foreground">После доставки руководитель подтверждает уже полученные чаевые.</p>}
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <label className="text-sm">Фотоотчёт
               <Input className="mt-1 w-56" type="file" accept="image/*" onChange={(e) => {
@@ -197,7 +189,7 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
               {data.available.map((r) => (
                 <div key={r.id} className="rounded-xl border p-3">
                   <div className="font-medium">Заказ №{r.order.number}</div>
-                  <div className="mt-1 text-sm">{r.order.address}</div>
+                  <div className="mt-1 text-sm">{r.order.zone?.name ?? "Адрес откроется после назначения"}</div>
                   <div className="text-xs text-muted-foreground">{formatRub(r.order.totalKop)} · {ORDER_PAYMENT_LABELS[r.order.paymentStatus]}{r.order.dueAt ? ` · к ${formatDateTime(r.order.dueAt)}` : ""}</div>
                   <Button className="mt-2" size="sm" disabled={busy} onClick={() => act(() => api("POST", `/deliveries/${r.id}/claim`), "Заказ ваш")}>Взять заказ</Button>
                 </div>
