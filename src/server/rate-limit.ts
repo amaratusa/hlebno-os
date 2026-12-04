@@ -1,3 +1,5 @@
+import { AppError } from "./errors";
+
 /**
  * Ограничение частоты запросов (фиксированное окно, в памяти процесса).
  * Для одного экземпляра приложения этого достаточно; при нескольких экземплярах
@@ -58,8 +60,9 @@ export function resetRateLimits() {
  * Сначала срабатывает локальное окно (без запроса к базе); если база недоступна — действует только оно.
  * Ключ хранится в виде хэша, чтобы в таблице не оседали email.
  */
-export async function hitShared(key: string, l: Limit, now = Date.now()): Promise<number | null> {
-  if (!rateLimitEnabled()) return null;
+export async function hitShared(key: string, l: Limit, now = Date.now(), opts?: { requireShared?: boolean }): Promise<number | null> {
+  const strict = opts?.requireShared === true;
+  if (!rateLimitEnabled() && (!strict || process.env.NODE_ENV === "test")) return null;
   const local = hit(key, l, now);
   if (local !== null) return local;
   try {
@@ -75,9 +78,11 @@ export async function hitShared(key: string, l: Limit, now = Date.now()): Promis
       RETURNING "count", "resetAt"`;
     if (Math.random() < 0.02) await db.$executeRaw`DELETE FROM "RateLimitBucket" WHERE "resetAt" < ${new Date(now - 3_600_000)}`;
     const row = rows[0];
+    if (!row && strict) throw new Error("Shared rate-limit counter is missing");
     if (row && Number(row.count) > l.limit) return Math.max(1, Math.ceil((new Date(row.resetAt).getTime() - now) / 1000));
     return null;
   } catch {
+    if (strict) throw new AppError(503, "Привязка кассы временно недоступна. Повторите позже.", "shared_rate_limit_unavailable");
     return null;
   }
 }
