@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
@@ -49,7 +48,7 @@ export function EmulatorView({ outlets }: { outlets: { value: string; label: str
       <PageHeader title="Эмулятор агрегаторов" description="Это не живое подключение к Яндекс Еде и Куперу. Здесь можно прислать тестовый заказ и пройти статусы так, как это сделает агрегатор." />
       <Section padded className="mb-3 border-warning/40 bg-warning/5">
         <p className="text-sm font-medium">Эмулятор. Живого кабинета партнёра и реальных заказов с витрин нет.</p>
-        <p className="mt-1 text-xs text-muted-foreground">Для своей доставки заказ появится в ленте курьера после статуса «Готов». Если везёт курьер агрегатора, в ОС остаётся только кухня.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Тестовый заказ остаётся здесь. Он не появится в рабочих заказах, кассе или ленте курьера.</p>
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <label className="text-sm">Канал
             <select className="mt-1 flex h-9 rounded-md border bg-background px-2 text-sm" value={source} onChange={(e) => setSource(e.target.value as "YANDEX_EDA" | "KUPER")}>
@@ -76,7 +75,7 @@ export function EmulatorView({ outlets }: { outlets: { value: string; label: str
         const next = AGGREGATOR_FLOW[cur] ?? [];
         return (
           <Section key={o.id} padded className="mb-2" title={`Заказ №${o.number}`} actions={<><SourceBadge source={o.source} /><CarrierBadge carrier={o.delivery?.carrier} /><Pill>{LABELS[cur]}</Pill></>}>
-            <div className="text-sm text-muted-foreground">{formatRub(o.totalKop)} · <Link className="text-olive hover:underline" href={`/orders/${o.id}`}>открыть в заказах</Link></div>
+            <div className="text-sm text-muted-foreground">{formatRub(o.totalKop)} · симуляция, без оплаты</div>
             <div className="mt-2 flex flex-wrap gap-2">
               {next.map((st) => <Button key={st} size="sm" variant={st === "CANCELLED" ? "ghost" : "outline"} disabled={busy} onClick={() => advance(o, st)}>{LABELS[st]}</Button>)}
             </div>

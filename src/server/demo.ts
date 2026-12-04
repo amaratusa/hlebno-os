@@ -10,6 +10,9 @@ import { hasPersistentStorage } from "./services/media-storage";
  */
 export const isDemo = () => process.env.DEMO_MODE === "1";
 
+/** Эмулятор подключается отдельно и только на явно тестовом окружении. */
+export const deliveryEmulatorEnabled = () => isDemo() && process.env.DELIVERY_EMULATOR_ENABLED === "1";
+
 /** Дополнительные демо-логины, которые нельзя использовать, чтобы сломать стенд (пароль/2FA/настройки). */
 const DEMO_SHARED_LOGINS = ["seller@hlebno.local"];
 

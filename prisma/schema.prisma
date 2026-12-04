@@ -1323,6 +1323,7 @@ model Order {
   paymentStatus  PaymentStatus @default(UNPAID)
   dueAt          DateTime?
   isDelivery     Boolean       @default(false)
+  deliverySimulation Boolean    @default(false)
   address        String?
   zoneId         String?
   zone           DeliveryZone? @relation(fields: [zoneId], references: [id])

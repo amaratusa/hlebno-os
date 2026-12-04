@@ -1,3 +1,4 @@
+import { deliveryEmulatorEnabled } from "@/server/demo";
 import type { Metadata } from "next";
 import { requirePageAny } from "@/server/auth/server-ctx";
 import { can } from "@/server/auth/context";
@@ -22,7 +23,7 @@ export default async function DeliveryPage() {
   ]);
   return (
     <>
-      <DeliveryNav zones={can(ctx, "delivery.view")} pay={can(ctx, "delivery.edit") || can(ctx, "earnings.manage")} emulator={full} />
+      <DeliveryNav zones={can(ctx, "delivery.view")} pay={can(ctx, "delivery.edit") || can(ctx, "earnings.manage")} emulator={full && deliveryEmulatorEnabled()} />
       {ownOnly ? <CourierCabinet outlets={outlets} initial={cabinet as never} /> : <DeliveriesView rows={rows as never} couriers={couriers} full={full} own={false} />}
     </>
   );

@@ -33,7 +33,7 @@ type OrderFull = Prisma.OrderGetPayload<{ include: typeof FULL_INCLUDE }>;
 
 async function loadFull(id: string): Promise<OrderFull> {
   const o = await db.order.findUnique({ where: { id }, include: FULL_INCLUDE });
-  if (!o) throw notFound("Заказ не найден");
+  if (!o || o.deliverySimulation) throw notFound("Заказ не найден");
   return o;
 }
 
@@ -127,7 +127,7 @@ export async function posOrders(ctx: AuthCtx, outletId: string) {
   const since = new Date(Date.now() - 24 * 3600 * 1000);
   const rows = await db.order.findMany({
     where: {
-      legalEntityId: o.legalEntityId,
+      legalEntityId: o.legalEntityId, deliverySimulation: false,
       AND: [{ OR: ctx.user.role === "OUTLET_MANAGER" ? [{ outletId }] : [{ outletId }, { outletId: null }] }, { OR: [{ status: { notIn: ["DONE", "CANCELLED"] } }, { updatedAt: { gte: since } }] }],
     },
     include: FULL_INCLUDE,

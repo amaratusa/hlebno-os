@@ -7,7 +7,7 @@ import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import { safeFileName, MAX_UPLOAD_BYTES } from "../attachments";
 import { readStoredFile, writeStoredFile } from "../media-storage";
-import { assertUploadsAllowed } from "../../demo";
+import { assertUploadsAllowed, deliveryEmulatorEnabled } from "../../demo";
 import { todayMsk, parseDateOnly } from "@/lib/dates";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { distanceMeters, pickZoneForPoint } from "@/lib/delivery/geo";
@@ -58,7 +58,7 @@ async function loadDelivery(id: string) {
       order: { include: { customer: { select: { id: true, name: true, phone: true } }, outlet: { select: { id: true, name: true, address: true, lat: true, lng: true, legalEntityId: true } }, zone: true, lines: true } },
     },
   });
-  if (!d) throw notFound("Доставка не найдена");
+  if (!d || d.order.deliverySimulation) throw notFound("Доставка не найдена");
   return d;
 }
 
@@ -98,7 +98,7 @@ export async function getCabinet(ctx: AuthCtx) {
     where: {
       carrier: "OWN",
       status: { in: ["ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"] },
-      order: { legalEntityId: { in: ctx.legalEntityIds }, ...((own && shift) || scoped ? { outletId: own ? shift!.outletId : scoped } : {}) },
+      order: { deliverySimulation: false, legalEntityId: { in: ctx.legalEntityIds }, ...((own && shift) || scoped ? { outletId: own ? shift!.outletId : scoped } : {}) },
       ...(own ? { courierId: ctx.user.id } : {}),
     },
     include: {
@@ -133,7 +133,7 @@ export async function listAvailable(ctx: AuthCtx, outletId?: string | null) {
       status: "PLANNED",
       order: {
         legalEntityId: { in: ctx.legalEntityIds },
-        isDelivery: true,
+        isDelivery: true, deliverySimulation: false,
         status: "READY",
         ...(filteredOutlet ? { outletId: filteredOutlet } : {}),
       },
@@ -186,7 +186,7 @@ export async function claimDelivery(ctx: AuthCtx, id: string) {
   if (d.order.status !== "READY") throw conflict("Заказ ещё не готов к выдаче курьеру");
   if (d.order.outletId !== shift.outletId) throw forbidden("Заказ другой точки");
   const upd = await db.delivery.updateMany({
-    where: { id, courierId: null, status: "PLANNED", carrier: "OWN", order: { outletId: shift.outletId, legalEntityId: shift.legalEntityId, status: "READY" } },
+    where: { id, courierId: null, status: "PLANNED", carrier: "OWN", order: { outletId: shift.outletId, legalEntityId: shift.legalEntityId, status: "READY", deliverySimulation: false } },
     data: { courierId: ctx.user.id, status: "ASSIGNED" },
   });
   if (!upd.count) throw conflict("Заказ уже взял другой курьер");
@@ -298,7 +298,7 @@ export async function addPhoto(ctx: AuthCtx, id: string, file: File) {
 export async function readPhoto(ctx: AuthCtx, photoId: string) {
   assertAnyPerm(ctx, "delivery.own", "delivery.view", "orders.view");
   const p = await db.deliveryPhoto.findUnique({ where: { id: photoId }, include: { delivery: { include: { order: true } } } });
-  if (!p) throw notFound("Фото не найдено");
+  if (!p || p.delivery.order.deliverySimulation) throw notFound("Фото не найдено");
   await assertOutlet(ctx, p.delivery.order.outletId, p.delivery.order.legalEntityId);
   if (!can(ctx, "delivery.view") && !can(ctx, "orders.view")) await assertCourierOrEditor(ctx, p.delivery);
   const buf = await readStoredFile(p.storageKey);
@@ -355,9 +355,9 @@ async function upsertEarning(row: { key: string; legalEntityId: string; outletId
 export async function accrueDeliveryPay(deliveryId: string) {
   const d = await db.delivery.findUnique({
     where: { id: deliveryId },
-    include: { order: { select: { number: true, legalEntityId: true, outletId: true, addressLat: true, addressLng: true, outlet: { select: { lat: true, lng: true } } } } },
+    include: { order: { select: { number: true, legalEntityId: true, outletId: true, addressLat: true, addressLng: true, deliverySimulation: true, outlet: { select: { lat: true, lng: true } } } } },
   });
-  if (!d?.courierId || d.status !== "DELIVERED" || d.carrier !== "OWN") return;
+  if (!d?.courierId || d.order.deliverySimulation || d.status !== "DELIVERED" || d.carrier !== "OWN") return;
   const pay = d.order.outletId ? asPay(await db.deliveryPaySettings.findUnique({ where: { outletId: d.order.outletId } })) : { ...EMPTY_PAY_SETTINGS };
   const trustedDistance = deliveryDistance(d.order);
   const parts = orderPayout(pay, { distanceMeters: trustedDistance, tipKop: d.tipConfirmedAt ? Number(d.tipKop) : 0 });
@@ -396,7 +396,7 @@ export async function guestTrack(token: string) {
       lines: { select: { name: true, qtyMilli: true, amountKop: true } },
     },
   });
-  if (!o) throw notFound("Заказ не найден");
+  if (!o || (o.deliverySimulation && !deliveryEmulatorEnabled())) throw notFound("Заказ не найден");
   const own = o.delivery?.carrier === "OWN";
   const fresh = o.delivery?.lastLocatedAt && Date.now() - o.delivery.lastLocatedAt.getTime() < 5 * 60_000;
   return {
@@ -438,7 +438,7 @@ export function guestTip(): never {
 export async function guestRate(token: string, score: number) {
   if (!Number.isInteger(score) || score < 1 || score > 5) throw badRequest("Оценка от 1 до 5");
   const o = await db.order.findUnique({ where: { trackingToken: token }, include: { delivery: true } });
-  if (!o?.delivery) throw notFound("Заказ не найден");
+  if (!o?.delivery || (o.deliverySimulation && !deliveryEmulatorEnabled())) throw notFound("Заказ не найден");
   if (o.delivery.carrier !== "OWN") throw conflict("Оценку курьера агрегатора оставляют в его приложении");
   await db.delivery.update({ where: { id: o.delivery.id }, data: { ratingScore: score, ratingAt: new Date() } });
   return guestTrack(token);
@@ -452,7 +452,8 @@ export async function emulatorCreate(ctx: AuthCtx, input: {
   outletId: string;
   lines: { name: string; qtyMilli: number; priceKop: number }[];
 }) {
-  assertAnyPerm(ctx, "delivery.edit", "orders.edit", "integrations.manage");
+  assertPerm(ctx, "delivery.edit");
+  if (!deliveryEmulatorEnabled()) throw forbidden("Эмулятор доставки недоступен в этом окружении");
   const outlet = await db.outlet.findUnique({ where: { id: input.outletId } });
   if (!outlet) throw notFound("Точка не найдена");
   await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
@@ -467,8 +468,8 @@ export async function emulatorCreate(ctx: AuthCtx, input: {
       outletId: outlet.id,
       source: input.source,
       status: "NEW",
-      paymentStatus: "PAID",
-      isDelivery: true,
+      paymentStatus: "UNPAID",
+      isDelivery: true, deliverySimulation: true,
       address: DEMO_ADDR.address,
       addressLat: DEMO_ADDR.lat,
       addressLng: DEMO_ADDR.lng,
@@ -489,9 +490,10 @@ export async function emulatorCreate(ctx: AuthCtx, input: {
 }
 
 export async function emulatorAdvance(ctx: AuthCtx, orderId: string, status: AggregatorStatus) {
-  assertAnyPerm(ctx, "delivery.edit", "orders.edit", "integrations.manage");
+  assertPerm(ctx, "delivery.edit");
+  if (!deliveryEmulatorEnabled()) throw forbidden("Эмулятор доставки недоступен в этом окружении");
   const o = await db.order.findUnique({ where: { id: orderId }, include: { delivery: true } });
-  if (!o) throw notFound("Заказ не найден");
+  if (!o || !o.deliverySimulation) throw notFound("Тестовый заказ не найден");
   await assertOutlet(ctx, o.outletId, o.legalEntityId);
   if (o.source !== "YANDEX_EDA" && o.source !== "KUPER") throw conflict("Это не заказ эмулятора агрегатора");
   const current = toAggregatorStatus(o.status, o.delivery?.status ?? null);
@@ -513,7 +515,7 @@ export async function kitchenInbox(ctx: AuthCtx) {
   assertPerm(ctx, "orders.view");
   const scoped = await fixedOutlet(ctx);
   const rows = await db.order.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, ...(scoped ? { outletId: scoped } : {}), status: { in: ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"] } },
+    where: { deliverySimulation: false, legalEntityId: { in: ctx.legalEntityIds }, ...(scoped ? { outletId: scoped } : {}), status: { in: ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"] } },
     include: {
       outlet: { select: { id: true, name: true } },
       customer: { select: { id: true, name: true, phone: true } },

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { client, ownerClient, userClient, type Client } from "../support/api";
 import { db } from "@/server/db";
 
@@ -15,6 +15,8 @@ beforeAll(async () => {
   outletId = outlet.id;
   await db.outlet.update({ where: { id: outletId }, data: { lat: 59.94, lng: 30.31 } });
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("доставка: кухня, кабинет, эмулятор, трекинг", () => {
   it("создаёт заказ с токеном гостя и значком своей доставки", async () => {
@@ -135,13 +137,25 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect((await manager.call("POST", `/deliveries/${own.delivery.id}/cash`, { collectedKop: 1000 })).status).toBe(403);
   });
 
-  it("эмулятор агрегатора не отдаёт заказ своему курьеру и двигает статусы только по шагам", async () => {
-    const created = await owner.call("POST", "/delivery/emulator/orders", {
+  it("эмулятор работает только в демо, только со своими заказами и не выводит их в рабочие списки", async () => {
+    vi.stubEnv("DELIVERY_EMULATOR_ENABLED", "1");
+    vi.stubEnv("DEMO_MODE", "0");
+    const make = () => owner.call("POST", "/delivery/emulator/orders", {
       source: "YANDEX_EDA", carrier: "AGGREGATOR", outletId,
       lines: [{ name: "Эмулятор хлеб", qtyMilli: 1000, priceKop: 12000 }],
     });
+    expect((await make()).status).toBe(403);
+    vi.stubEnv("DEMO_MODE", "1");
+    const created = await make();
     expect(created.status).toBe(201);
     expect(created.data.emulator).toBe(true);
+    expect(created.data.deliverySimulation).toBe(true);
+    expect(created.data.paymentStatus).toBe("UNPAID");
+    expect((await owner.call("GET", "/orders")).data.some((x: { id: string }) => x.id === created.data.id)).toBe(false);
+    expect((await owner.call("GET", "/orders/kitchen")).data.some((x: { id: string }) => x.id === created.data.id)).toBe(false);
+    const working = await owner.call("POST", "/orders", { legalEntityId: entityId, outletId, source: "YANDEX_EDA", isDelivery: true, address: "Тестовый адрес", lines: [{ name: "Обычный заказ", qtyMilli: 1000, priceKop: 12000 }] });
+    expect(working.status).toBe(201);
+    expect((await owner.call("POST", `/delivery/emulator/orders/${working.data.id}/advance`, { status: "ACCEPTED_BY_RESTAURANT" })).status).toBe(404);
     expect(created.data.source).toBe("YANDEX_EDA");
     expect(created.data.delivery.carrier).toBe("AGGREGATOR");
     const { c: courier } = await userClient("COURIER", { entities: [entityId] });
@@ -160,6 +174,8 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(track.data.aggregator).toBe(true);
     expect(track.data.aggregatorName).toBe("Яндекс Еда");
     expect(track.data.courier).toBeNull();
+    vi.stubEnv("DEMO_MODE", "0");
+    expect((await client().call("GET", `/public/track/${created.data.trackingToken}`)).status).toBe(404);
   });
 
   it("отмена без причины отклоняется, с причиной — проходит", async () => {
