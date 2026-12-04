@@ -41,3 +41,35 @@ describe("коуч: надёжное начисление за задачу", ()
     expect(rows[0].amountKop).toBe(BigInt(5000));
   });
 });
+
+describe("коуч: показатели и нормы управляющего", () => {
+  it("оставляет в статистике только людей и смены назначенной точки", async () => {
+    const { company, task } = await bakerTask();
+    const first = task.outletId!;
+    const second = await db.outlet.create({ data: { legalEntityId: company.id, name: "Другая точка", city: "СПб" } });
+    const mgr = await userClient("OUTLET_MANAGER", { entities: [company.id] });
+    await db.employee.create({ data: { legalEntityId: company.id, outletId: first, userId: mgr.user.id, fullName: "Демо управляющий", position: "Управляющий" } });
+    const baker = await userClient("BAKER", { entities: [company.id] });
+    const foreign = await db.employee.create({ data: { legalEntityId: company.id, outletId: second.id, userId: baker.user.id, fullName: "Другой пекарь", position: "Пекарь" } });
+    const own = await db.employee.findUniqueOrThrow({ where: { userId: task.userId } });
+    const extraDay = addDays(todayMsk(), -2);
+    for (const employeeId of [foreign.id, own.id]) await db.shift.create({ data: {
+      employeeId, outletId: second.id, date: parseDateOnly(extraDay), startTime: "08:00", endTime: "17:00", status: "DONE",
+      checkInAt: new Date(`${extraDay}T08:00:00+03:00`), checkInSource: "SELF",
+    } });
+    const team = await mgr.c.call("GET", "/coach/team");
+    expect(team.status).toBe(200);
+    expect(team.data.outletScoped).toBe(true);
+    const bakers = team.data.roles.find((r: { role: string }) => r.role === "BAKER");
+    expect(bakers.shifts).toBe(1);
+    expect(bakers.people.map((person: { id: string }) => person.id)).toEqual([task.userId]);
+    expect(bakers.people[0].attendance.counted).toBe(1);
+    const norms = await mgr.c.call("GET", "/coach/norms");
+    expect(norms.status).toBe(200);
+    expect(norms.data.roles.find((r: { role: string }) => r.role === "BAKER").shifts).toBe(1);
+    const card = await mgr.c.call("GET", `/coach/users/${task.userId}`);
+    expect(card.status).toBe(200);
+    expect(card.data.attendance.summary.counted).toBe(1);
+    expect((await mgr.c.call("GET", `/coach/users/${baker.user.id}`)).status).toBe(403);
+  });
+});

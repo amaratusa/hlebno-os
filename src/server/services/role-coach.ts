@@ -36,11 +36,15 @@ function put(map: ObsMap, userId: string, date: string, key: string, num: number
 
 const list = (map: ObsMap, userId: string) => [...(map.get(userId)?.values() ?? [])].sort((a, b) => a.date.localeCompare(b.date));
 
+function shiftAtOutlet(outletId?: string): Prisma.ShiftWhereInput {
+  return outletId ? { OR: [{ outletId }, { outletId: null, employee: { outletId } }] } : {};
+}
+
 /** Отметки прихода по сотрудникам (userId) за период: «вовремя» — 1 из 1, опоздание или пропуск — 0 из 1. */
-async function attendanceObs(map: ObsMap, key: string, userIds: string[], from: string, to: string, asUser?: (u: string) => string) {
+async function attendanceObs(map: ObsMap, key: string, userIds: string[], from: string, to: string, asUser?: (u: string) => string, outletId?: string) {
   if (!userIds.length) return;
   const shifts = await db.shift.findMany({
-    where: { employee: { userId: { in: userIds } }, date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } },
+    where: { employee: { userId: { in: userIds } }, ...shiftAtOutlet(outletId), date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } },
     select: { date: true, startTime: true, status: true, checkInAt: true, employee: { select: { userId: true } } },
   });
   for (const s of shifts) {
@@ -53,10 +57,10 @@ async function attendanceObs(map: ObsMap, key: string, userIds: string[], from: 
   }
 }
 
-async function sellerObs(userIds: string[], from: string, to: string): Promise<ObsMap> {
+async function sellerObs(userIds: string[], from: string, to: string, outletId?: string): Promise<ObsMap> {
   const map: ObsMap = new Map();
   if (!userIds.length) return map;
-  const stats = await db.cashierShiftStat.findMany({ where: { userId: { in: userIds }, date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } } });
+  const stats = await db.cashierShiftStat.findMany({ where: { userId: { in: userIds }, ...(outletId ? { outletId } : {}), date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } } });
   for (const s of stats) {
     const date = toDateOnly(s.date)!;
     const data = s.data as { q?: Record<string, { n: number; items: number; rev: number; gross: number; disc: number; ret: number; drinkN: number; attN: number }> };
@@ -72,17 +76,17 @@ async function sellerObs(userIds: string[], from: string, to: string): Promise<O
       put(map, s.userId, date, "seller.avg_check", Number(s.revenueKop) / 100, s.receipts, s.receipts);
     }
   }
-  const ratings = await db.posRating.findMany({ where: { cashierId: { in: userIds }, createdAt: { gte: mskStart(from), lt: mskStart(addDays(to, 1)) } }, select: { cashierId: true, score: true, scale: true, createdAt: true } });
+  const ratings = await db.posRating.findMany({ where: { cashierId: { in: userIds }, ...(outletId ? { outletId } : {}), createdAt: { gte: mskStart(from), lt: mskStart(addDays(to, 1)) } }, select: { cashierId: true, score: true, scale: true, createdAt: true } });
   for (const r of ratings) put(map, r.cashierId, mskDate(r.createdAt), "seller.rating", (r.score * 5) / Math.max(1, r.scale), 1, 1);
-  await attendanceObs(map, "seller.on_time", userIds, from, to);
+  await attendanceObs(map, "seller.on_time", userIds, from, to, undefined, outletId);
   return map;
 }
 
-async function bakerObs(userIds: string[], from: string, to: string): Promise<ObsMap> {
+async function bakerObs(userIds: string[], from: string, to: string, outletId?: string): Promise<ObsMap> {
   const map: ObsMap = new Map();
   if (!userIds.length) return map;
   const today = todayMsk();
-  const tasks = await db.productionTask.findMany({ where: { assigneeId: { in: userIds }, status: { not: "CANCELLED" }, date: { gte: parseDateOnly(from), lte: parseDateOnly(to < today ? to : today) } } });
+  const tasks = await db.productionTask.findMany({ where: { assigneeId: { in: userIds }, ...(outletId ? { warehouse: { outletId } } : {}), status: { not: "CANCELLED" }, date: { gte: parseDateOnly(from), lte: parseDateOnly(to < today ? to : today) } } });
   for (const t of tasks) {
     const date = toDateOnly(t.date)!;
     const u = t.assigneeId!;
@@ -98,12 +102,12 @@ async function bakerObs(userIds: string[], from: string, to: string): Promise<Ob
       put(map, u, date, "baker.clean", 0, 1, 1);
     }
   }
-  await attendanceObs(map, "baker.on_time", userIds, from, to);
+  await attendanceObs(map, "baker.on_time", userIds, from, to, undefined, outletId);
   return map;
 }
 
 /** Управляющий: показатели его точки по дням. Ключ наблюдений — userId управляющего. */
-async function managerObs(managers: { userId: string; outletId: string | null }[], from: string, to: string): Promise<ObsMap> {
+async function managerObs(managers: { userId: string; outletId: string | null }[], from: string, to: string, scopedOutlet?: string): Promise<ObsMap> {
   const map: ObsMap = new Map();
   for (const mgr of managers) {
     if (!mgr.outletId) continue;
@@ -130,23 +134,23 @@ async function managerObs(managers: { userId: string; outletId: string | null }[
     const goals = await db.coachGoal.findMany({ where: { outletId, status: { in: ["ACHIEVED", "MISSED"] }, date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } }, select: { date: true, status: true } });
     for (const g of goals) put(map, mgr.userId, toDateOnly(g.date)!, "manager.team_goals", g.status === "ACHIEVED" ? 1 : 0, 1, 1);
     const team = await db.employee.findMany({ where: { outletId, status: "ACTIVE", userId: { not: null, notIn: [mgr.userId] } }, select: { userId: true } });
-    await attendanceObs(map, "manager.team_on_time", team.map((t) => t.userId!), from, to, () => mgr.userId);
+    await attendanceObs(map, "manager.team_on_time", team.map((t) => t.userId!), from, to, () => mgr.userId, outletId);
   }
-  await attendanceObs(map, "manager.on_time", managers.map((m) => m.userId), from, to);
+  await attendanceObs(map, "manager.on_time", managers.map((m) => m.userId), from, to, undefined, scopedOutlet);
   return map;
 }
 
-async function roleObs(role: CoachRole, users: { id: string; outletId: string | null }[], from: string, to: string) {
+async function roleObs(role: CoachRole, users: { id: string; outletId: string | null }[], from: string, to: string, outletId?: string) {
   const ids = users.map((u) => u.id);
-  if (role === "SELLER") return sellerObs(ids, from, to);
-  if (role === "BAKER") return bakerObs(ids, from, to);
-  return managerObs(users.map((u) => ({ userId: u.id, outletId: u.outletId })), from, to);
+  if (role === "SELLER") return sellerObs(ids, from, to, outletId);
+  if (role === "BAKER") return bakerObs(ids, from, to, outletId);
+  return managerObs(users.map((u) => ({ userId: u.id, outletId: u.outletId })), from, to, outletId);
 }
 
 /** Все активные сотрудники должности в юрлице (с точкой из карточки сотрудника). */
 async function roleUsers(role: CoachRole, legalEntityId: string, outletId?: string) {
   const rows = await db.user.findMany({
-    where: { isActive: true, role, OR: [{ memberships: { some: { legalEntityId } } }, { memberships: { none: {} } }], ...(outletId ? { employee: { outletId } } : {}) },
+    where: { isActive: true, role, OR: [{ memberships: { some: { legalEntityId } } }, { memberships: { none: {} }, employee: { legalEntityId } }], ...(outletId ? { employee: { outletId, legalEntityId } } : {}) },
     select: { id: true, name: true, role: true, employee: { select: { outletId: true, position: true, status: true } } },
     orderBy: { name: "asc" },
   });
@@ -158,9 +162,9 @@ const manualNorms = (s: Settings) => ((s.roleNorms ?? {}) as Record<string, numb
 
 interface RoleData { obs: ObsMap; users: Awaited<ReturnType<typeof roleUsers>>; shifts: number }
 
-async function loadRole(role: CoachRole, legalEntityId: string, from: string, to: string): Promise<RoleData> {
-  const users = await roleUsers(role, legalEntityId);
-  const obs = await roleObs(role, users, from, to);
+async function loadRole(role: CoachRole, legalEntityId: string, from: string, to: string, outletId?: string): Promise<RoleData> {
+  const users = await roleUsers(role, legalEntityId, outletId);
+  const obs = await roleObs(role, users, from, to, outletId);
   let shifts = 0;
   for (const m of obs.values()) shifts += m.size;
   return { obs, users, shifts };
@@ -175,8 +179,8 @@ function cardFor(role: CoachRole, userId: string, d: RoleData, s: Settings, from
   });
 }
 
-async function attendanceOf(userId: string, from: string, to: string) {
-  const shifts = await db.shift.findMany({ where: { employee: { userId }, date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } }, orderBy: { date: "asc" } });
+async function attendanceOf(userId: string, from: string, to: string, outletId?: string) {
+  const shifts = await db.shift.findMany({ where: { employee: { userId }, ...shiftAtOutlet(outletId), date: { gte: parseDateOnly(from), lte: parseDateOnly(to) } }, orderBy: { date: "asc" } });
   const rows = shifts.map((s) => ({ date: toDateOnly(s.date)!, startTime: s.startTime, endTime: s.endTime, status: s.status, checkInAt: s.checkInAt, checkOutAt: s.checkOutAt, source: s.checkInSource }));
   const today = todayMsk();
   return {
@@ -189,14 +193,14 @@ async function attendanceOf(userId: string, from: string, to: string) {
 
 const TASK_ROLES: CoachRole[] = ["BAKER", "OUTLET_MANAGER"];
 
-async function hasShiftToday(userId: string, today: string) {
-  return !!(await db.shift.findFirst({ where: { employee: { userId }, date: parseDateOnly(today), status: { not: "ABSENT" } }, select: { id: true } }));
+async function hasShiftToday(userId: string, today: string, outletId?: string) {
+  return !!(await db.shift.findFirst({ where: { employee: { userId }, ...shiftAtOutlet(outletId), date: parseDateOnly(today), status: { not: "ABSENT" } }, select: { id: true } }));
 }
 
 async function ensureRoleTasks(legalEntityId: string, user: { id: string; role: CoachRole; outletId: string | null }, card: RoleCard, s: Settings, today: string) {
   if (!TASK_ROLES.includes(user.role) || !s.roleTasksEnabled || !s.coachEnabled) return;
   const exists = await db.roleCoachTask.count({ where: { userId: user.id, date: parseDateOnly(today) } });
-  if (exists || !(await hasShiftToday(user.id, today))) return;
+  if (exists || !(await hasShiftToday(user.id, today, user.outletId ?? undefined))) return;
   const reward = boundReward(Number(s.goalRewardKop), Number(s.minBonusKop), Number(s.maxBonusKop));
   const drafts = roleTaskDrafts(card, { max: Math.min(3, Math.max(1, s.goalsPerShift)), rewardKop: reward });
   if (!drafts.length) return;
@@ -207,10 +211,10 @@ async function ensureRoleTasks(legalEntityId: string, user: { id: string; role: 
 }
 
 /** Закрыть задачи прошедших дней: статус и подтверждённое начисление записываются вместе. */
-export async function settleRoleTasks(legalEntityId: string) {
+export async function settleRoleTasks(legalEntityId: string, outletId?: string) {
   const today = todayMsk();
   const stale = await db.roleCoachTask.findMany({
-    where: { legalEntityId, status: "ACTIVE", date: { lt: parseDateOnly(today) } },
+    where: { legalEntityId, ...(outletId ? { outletId } : {}), status: "ACTIVE", date: { lt: parseDateOnly(today) } },
     orderBy: [{ date: "asc" }, { id: "asc" }],
     take: 100,
   });
@@ -219,7 +223,7 @@ export async function settleRoleTasks(legalEntityId: string) {
   const work: { task: (typeof stale)[number]; date: string; progress: ReturnType<typeof roleTaskProgress> }[] = [];
   for (const task of stale) {
     const date = toDateOnly(task.date)!;
-    const obs = await roleObs(task.role as CoachRole, [{ id: task.userId, outletId: task.outletId }], date, date);
+    const obs = await roleObs(task.role as CoachRole, [{ id: task.userId, outletId: task.outletId }], date, date, task.outletId ?? undefined);
     work.push({ task, date, progress: roleTaskProgress(task.metric, task.target, list(obs, task.userId)[0] ?? null) });
   }
   const settings = await earningSettings(legalEntityId);
@@ -255,13 +259,13 @@ export async function settleRoleTasks(legalEntityId: string) {
 }
 
 /** При сбое карточка доступна; следующий запуск повторит расчёт оставшихся ACTIVE. */
-async function settleRoleTasksOnRead(legalEntityId: string) {
-  try { await settleRoleTasks(legalEntityId); } catch { console.warn("[role-coach] Начисление не завершилось; задачи остались для повтора"); }
+async function settleRoleTasksOnRead(legalEntityId: string, outletId?: string) {
+  try { await settleRoleTasks(legalEntityId, outletId); } catch { console.warn("[role-coach] Начисление не завершилось; задачи остались для повтора"); }
 }
 
-async function tasksView(user: { id: string; role: CoachRole; outletId: string | null }, today: string) {
-  const rows = await db.roleCoachTask.findMany({ where: { userId: user.id, date: { gte: parseDateOnly(addDays(today, -6)) }, status: { not: "DISABLED" } }, orderBy: [{ date: "desc" }, { createdAt: "asc" }] });
-  const live = rows.some((r) => toDateOnly(r.date) === today) ? list(await roleObs(user.role, [user], today, today), user.id)[0] ?? null : null;
+async function tasksView(user: { id: string; role: CoachRole; outletId: string | null }, today: string, outletId?: string) {
+  const rows = await db.roleCoachTask.findMany({ where: { userId: user.id, ...(outletId ? { outletId } : {}), date: { gte: parseDateOnly(addDays(today, -6)) }, status: { not: "DISABLED" } }, orderBy: [{ date: "desc" }, { createdAt: "asc" }] });
+  const live = rows.some((r) => toDateOnly(r.date) === today) ? list(await roleObs(user.role, [user], today, today, outletId), user.id)[0] ?? null : null;
   return rows.map((r) => {
     const date = toDateOnly(r.date)!;
     const def = metricDef(r.metric);
@@ -279,21 +283,21 @@ async function entityOf(ctx: AuthCtx, userId: string) {
   return le;
 }
 
-async function cardPayload(legalEntityId: string, user: { id: string; name: string; role: CoachRole; outletId: string | null; position: string | null }, opts: { withName: boolean; createTasks: boolean }) {
+async function cardPayload(legalEntityId: string, user: { id: string; name: string; role: CoachRole; outletId: string | null; position: string | null }, opts: { withName: boolean; createTasks: boolean; outletId?: string }) {
   const today = todayMsk();
   const from = addDays(today, -(PERIOD_DAYS - 1));
   const s = await earningSettings(legalEntityId);
-  await settleRoleTasksOnRead(legalEntityId);
-  const d = await loadRole(user.role, legalEntityId, from, today);
+  await settleRoleTasksOnRead(legalEntityId, opts.outletId);
+  const d = await loadRole(user.role, legalEntityId, from, today, opts.outletId);
   if (!d.users.some((u) => u.id === user.id)) d.users.push({ ...user });
   const card = cardFor(user.role, user.id, d, s, from, today);
   if (opts.createTasks) await ensureRoleTasks(legalEntityId, user, card, s, today);
   return {
     user: { id: user.id, name: opts.withName ? user.name : null, role: user.role, roleLabel: COACH_ROLE_LABELS[user.role], position: user.position },
     card,
-    tasks: TASK_ROLES.includes(user.role) ? await tasksView(user, today) : null,
+    tasks: TASK_ROLES.includes(user.role) ? await tasksView(user, today, opts.outletId) : null,
     sellerGoalsHint: user.role === "SELLER" ? "Цели смены продавца ставит кассовый коуч: они на кассе и выше на этой странице." : null,
-    attendance: await attendanceOf(user.id, from, today),
+    attendance: await attendanceOf(user.id, from, today, opts.outletId),
     textMode: "system" as const,
   };
 }
@@ -302,27 +306,35 @@ async function cardPayload(legalEntityId: string, user: { id: string; name: stri
 export async function myCoachCard(ctx: AuthCtx) {
   assertPerm(ctx, "earnings.own");
   if (!isCoachRole(ctx.user.role)) return { supported: false as const, roleLabel: null, roles: COACH_ROLES.map((r) => COACH_ROLE_LABELS[r]) };
-  const legalEntityId = await entityOf(ctx, ctx.user.id);
+  const assigned = await assignedOutlet(ctx);
+  const fixed = ctx.posSessionOutletId ?? ctx.terminal?.outletId;
+  if (assigned && fixed && fixed !== assigned.id) throw forbidden("Доступна только назначенная точка");
+  const legalEntityId = assigned?.legalEntityId ?? await entityOf(ctx, ctx.user.id);
   const emp = await db.employee.findUnique({ where: { userId: ctx.user.id }, select: { outletId: true, position: true } });
-  const payload = await cardPayload(legalEntityId, { id: ctx.user.id, name: ctx.user.name, role: ctx.user.role as CoachRole, outletId: emp?.outletId ?? null, position: emp?.position ?? null }, { withName: true, createTasks: true });
+  const payload = await cardPayload(legalEntityId, { id: ctx.user.id, name: ctx.user.name, role: ctx.user.role as CoachRole, outletId: assigned?.id ?? fixed ?? emp?.outletId ?? null, position: emp?.position ?? null }, { withName: true, createTasks: true, outletId: assigned?.id ?? fixed ?? undefined });
   return { supported: true as const, ...payload };
 }
 
 async function teamScope(ctx: AuthCtx) {
   assertPerm(ctx, "earnings.manage");
   const point = await assignedOutlet(ctx);
+  const fixed = ctx.posSessionOutletId ?? ctx.terminal?.outletId;
+  if (point && fixed && fixed !== point.id) throw forbidden("Доступна только назначенная точка");
   const legalEntityId = point?.legalEntityId ?? ctx.legalEntityIds[0];
   if (!legalEntityId) throw forbidden("Нет доступа к юрлицу");
-  return { legalEntityId, outletId: point?.id };
+  return { legalEntityId, outletId: point?.id ?? fixed ?? undefined };
 }
 
 /** Карточка сотрудника для руководителя (с именем). Управляющий — только своя точка. */
 export async function teamMemberCard(ctx: AuthCtx, userId: string) {
   const scope = await teamScope(ctx);
-  const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, role: true, isActive: true, employee: { select: { outletId: true, position: true } } } });
+  const u = await db.user.findFirst({ where: {
+    id: userId,
+    OR: [{ memberships: { some: { legalEntityId: scope.legalEntityId } } }, { memberships: { none: {} }, employee: { legalEntityId: scope.legalEntityId } }],
+  }, select: { id: true, name: true, role: true, isActive: true, employee: { select: { outletId: true, position: true } } } });
   if (!u || !u.isActive || !isCoachRole(u.role)) throw notFound("Сотрудник не найден или его должность пока не в коуче");
   if (scope.outletId && u.employee?.outletId !== scope.outletId) throw forbidden("Доступна только назначенная точка");
-  return cardPayload(scope.legalEntityId, { id: u.id, name: u.name, role: u.role as CoachRole, outletId: u.employee?.outletId ?? null, position: u.employee?.position ?? null }, { withName: true, createTasks: true });
+  return cardPayload(scope.legalEntityId, { id: u.id, name: u.name, role: u.role as CoachRole, outletId: u.employee?.outletId ?? null, position: u.employee?.position ?? null }, { withName: true, createTasks: true, outletId: scope.outletId });
 }
 
 /** Список команды по должностям: краткий итог карточки каждого (для «Мотивации»). */
@@ -331,16 +343,16 @@ export async function teamCoach(ctx: AuthCtx) {
   const today = todayMsk();
   const from = addDays(today, -(PERIOD_DAYS - 1));
   const s = await earningSettings(scope.legalEntityId);
-  await settleRoleTasksOnRead(scope.legalEntityId);
+  await settleRoleTasksOnRead(scope.legalEntityId, scope.outletId);
   const roles = [];
   for (const role of COACH_ROLES) {
-    const d = await loadRole(role, scope.legalEntityId, from, today);
+    const d = await loadRole(role, scope.legalEntityId, from, today, scope.outletId);
     const people = [];
     for (const u of d.users.filter((x) => !scope.outletId || x.outletId === scope.outletId)) {
       const card = cardFor(role, u.id, d, s, from, today);
       await ensureRoleTasks(scope.legalEntityId, u, card, s, today);
-      const att = summarizeAttendance((await db.shift.findMany({ where: { employee: { userId: u.id }, date: { gte: parseDateOnly(from), lte: parseDateOnly(today) } } })).map((x) => ({ date: toDateOnly(x.date)!, startTime: x.startTime, status: x.status, checkInAt: x.checkInAt })), today);
-      const tasks = TASK_ROLES.includes(role) ? await db.roleCoachTask.findMany({ where: { userId: u.id, date: parseDateOnly(today) } }) : [];
+      const att = summarizeAttendance((await db.shift.findMany({ where: { employee: { userId: u.id }, ...shiftAtOutlet(scope.outletId), date: { gte: parseDateOnly(from), lte: parseDateOnly(today) } } })).map((x) => ({ date: toDateOnly(x.date)!, startTime: x.startTime, status: x.status, checkInAt: x.checkInAt })), today);
+      const tasks = TASK_ROLES.includes(role) ? await db.roleCoachTask.findMany({ where: { userId: u.id, ...(scope.outletId ? { outletId: scope.outletId } : {}), date: parseDateOnly(today) } }) : [];
       people.push({
         id: u.id, name: u.name, position: u.position, shifts: card.shifts,
         below: card.metrics.filter((m) => m.status === "below").length,
@@ -366,7 +378,7 @@ export async function roleNorms(ctx: AuthCtx) {
   const manual = manualNorms(s);
   const out = [];
   for (const role of COACH_ROLES) {
-    const d = await loadRole(role, scope.legalEntityId, from, today);
+    const d = await loadRole(role, scope.legalEntityId, from, today, scope.outletId);
     const team = d.users.flatMap((u) => list(d.obs, u.id));
     out.push({
       role, label: COACH_ROLE_LABELS[role], shifts: d.shifts,
