@@ -50,13 +50,17 @@ export function totpCode(secretB32: string, timeMs: number = Date.now(), step = 
 
 /** Проверка с окном ±1 шаг на рассинхронизацию часов. */
 export function verifyTotp(secretB32: string, code: string, timeMs: number = Date.now()): boolean {
+  return matchingTotpStep(secretB32, code, timeMs) !== null;
+}
+
+export function matchingTotpStep(secretB32: string, code: string, timeMs: number = Date.now()): number | null {
   const c = code.replace(/\s/g, "");
-  if (!/^\d{6}$/.test(c)) return false;
+  if (!/^\d{6}$/.test(c)) return null;
   for (const delta of [-1, 0, 1]) {
     const expected = totpCode(secretB32, timeMs + delta * 30_000);
-    if (timingSafeEqual(Buffer.from(expected), Buffer.from(c))) return true;
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(c))) return Math.floor(timeMs / 30_000) + delta;
   }
-  return false;
+  return null;
 }
 
 export function otpauthUri(secretB32: string, account: string, issuer = "ХЛЕБНО OS"): string {

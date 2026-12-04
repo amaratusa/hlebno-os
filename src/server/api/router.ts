@@ -23,6 +23,7 @@ export interface RouteDef<B = unknown> {
   auth?: boolean;
   /** Разрешить сессию, ожидающую второй фактор. */
   allowPending2fa?: boolean;
+  allowFactorSetup?: boolean;
   body?: ZodType<B>;
   /** Тело PATCH: произвольный объект, валидация полной схемой после слияния с текущей записью. */
   patch?: boolean;
@@ -151,7 +152,7 @@ export function createDispatcher(routes: RouteDef[], prefix = "/api/v1") {
       if (route.auth !== false) {
         ctx = await ctxFromRequest(req);
         if (!ctx) return json({ error: { code: "unauthorized", message: "Требуется вход в систему" } }, 401);
-        if (ctx.twoFactorPending && !route.allowPending2fa) return json({ error: { code: "2fa_required", message: "Требуется код двухфакторной аутентификации" } }, 401);
+        if (ctx.twoFactorPending && !route.allowPending2fa && !(route.allowFactorSetup && ctx.twoFactorSetupRequired)) return json({ error: { code: "2fa_required", message: "Требуется код двухфакторной аутентификации" } }, 401);
         assertGuestAllowed(ctx, method, path);
       }
       let body: unknown = undefined;

@@ -13,12 +13,13 @@ import * as sup from "../services/suppliers";
 import * as att from "../services/attachments";
 import * as misc from "../services/misc";
 import { importStatement } from "../services/import";
+import { audit } from "../audit";
 import { buildExport, type ExportKind } from "../services/exports";
 import { fileResponse, toPdf, toXlsx } from "../export";
 import { clientIp, cookieOptions, readCookie, SESSION_COOKIE, SESSION_TTL_MS } from "../auth/context";
 import { readTerminal } from "../services/terminal";
 import { TERMINAL_COOKIE } from "@/lib/pos/terminal";
-import { badRequest } from "../errors";
+import { AppError, badRequest } from "../errors";
 import { opsRoutes } from "./routes-ops";
 import { messengerRoutes } from "./routes-messenger";
 import { posRoutes } from "./routes-pos";
@@ -41,7 +42,7 @@ export const routes: RouteDef[] = [
       if (wait !== null) throw badRequest(`Слишком много попыток входа для этого адреса. Повторите через ${Math.ceil(wait / 60)} мин`);
       const terminal = await readTerminal(readCookie(req.headers.get("cookie"), TERMINAL_COOKIE));
       const res = await auth.login(body.email, body.password, { ip: clientIp(req), userAgent: req.headers.get("user-agent"), terminalId: terminal?.id ?? null, previousSessionToken: readCookie(req.headers.get("cookie"), SESSION_COOKIE) });
-      return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired }), {
+      return new Response(JSON.stringify({ twoFactorRequired: res.twoFactorRequired, twoFactorSetupRequired: res.twoFactorSetupRequired }), {
         headers: { "Content-Type": "application/json", "Set-Cookie": `${SESSION_COOKIE}=${res.token}; ${cookieOptions(SESSION_TTL_MS / 1000)}` },
       });
     },
@@ -62,8 +63,9 @@ export const routes: RouteDef[] = [
     },
   }),
   r({ method: "GET", path: "/auth/me", tag: "Auth", summary: "Текущий пользователь и права", handler: ({ ctx }) => auth.me(ctx) }),
-  r({ method: "POST", path: "/auth/2fa/setup", tag: "Auth", summary: "Начать настройку 2FA (TOTP)", limit: "twoFactor", body: z.object({ password: z.string().min(1).max(200) }), handler: ({ ctx, body }) => auth.setup2fa(ctx, body.password) }),
-  r({ method: "POST", path: "/auth/2fa/enable", tag: "Auth", summary: "Включить 2FA", limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.enable2fa(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/setup", tag: "Auth", summary: "Начать настройку 2FA (TOTP)", allowFactorSetup: true, limit: "twoFactor", body: z.object({ password: z.string().min(1).max(200) }), handler: ({ ctx, body }) => auth.setup2fa(ctx, body.password) }),
+  r({ method: "POST", path: "/auth/2fa/enable", tag: "Auth", summary: "Включить 2FA", allowFactorSetup: true, limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.enable2fa(ctx, body.code) }),
+  r({ method: "POST", path: "/auth/2fa/step-up", tag: "Auth", summary: "Подтвердить чувствительные действия", limit: "twoFactor", body: S.totpSchema, handler: ({ ctx, body }) => auth.stepUp(ctx, body.code) }),
   r({ method: "POST", path: "/auth/2fa/disable", tag: "Auth", summary: "Отключить 2FA", limit: "twoFactor", body: S.disable2faSchema, handler: ({ ctx, body }) => auth.disable2fa(ctx, body.password, body.code) }),
   r({ method: "POST", path: "/auth/password", tag: "Auth", summary: "Сменить пароль", body: S.passwordChangeSchema, handler: ({ ctx, body }) => auth.changePassword(ctx, body.currentPassword, body.newPassword) }),
   r({ method: "GET", path: "/auth/sessions", tag: "Auth", summary: "Активные сессии", handler: ({ ctx }) => auth.listSessions(ctx) }),
@@ -204,13 +206,21 @@ export const routes: RouteDef[] = [
   }),
   r({
     method: "GET", path: "/export/:kind", tag: "Export", summary: "Экспорт в Excel/PDF: transactions, budget, pnl, cashflow, calendar (?format=xlsx|pdf)",
-    handler: async ({ ctx, params, query }) => {
+    handler: async ({ req, ctx, params, query }) => {
       const kinds: ExportKind[] = ["transactions", "budget", "pnl", "cashflow", "calendar"];
       if (!kinds.includes(params.kind as ExportKind)) throw badRequest("Неизвестный тип экспорта");
       const format = query.get("format") === "pdf" ? "pdf" : "xlsx";
-      const { doc, fileName } = await buildExport(ctx, params.kind as ExportKind, query);
-      const buf = format === "pdf" ? await toPdf(doc) : await toXlsx(doc);
-      return fileResponse(buf, fileName, format);
+      try {
+        const { doc, fileName } = await buildExport(ctx, params.kind as ExportKind, query);
+        const buf = format === "pdf" ? await toPdf(doc) : await toXlsx(doc);
+        await audit(ctx, "report.exported", "report", null, { summary: `${params.kind} · ${format}` });
+        return fileResponse(buf, fileName, format);
+      } catch (e) {
+        if (e instanceof AppError && e.code === "step_up_required" && req.headers.get("accept")?.includes("text/html")) {
+          return new Response(null, { status: 303, headers: { Location: "/settings#security-confirmation", "Cache-Control": "no-store" } });
+        }
+        throw e;
+      }
     },
   }),
   ...opsRoutes,

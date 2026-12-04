@@ -305,6 +305,8 @@ describe("задачи, поиск, уведомления", () => {
   it("индивидуальное разрешение tasks.edit позволяет продавцу создавать и видеть чужие задачи", async () => {
     const { c, user } = await userClient("SELLER", { entities: [entityId] });
     expect((await owner.call("PATCH", `/users/${user.id}`, { permissions: [{ permission: "tasks.edit", effect: "ALLOW" }] })).status).toBe(200);
+    expect((await c.call("GET", "/work-tasks")).status).toBe(401);
+    expect((await c.call("POST", "/auth/login", { email: user.email, password: PASSWORD })).status).toBe(200);
     const created = await c.call("POST", "/work-tasks", { title: `По разрешению ${RUN}` });
     expect(created.status).toBe(201);
     const other = await owner.call("POST", "/work-tasks", { title: `Видна с edit ${RUN}` });

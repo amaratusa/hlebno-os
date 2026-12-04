@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "fix/privileged-role-security": false
+    }
+  }
+}

@@ -93,8 +93,13 @@ describe("Мой заработок: задачи с наградой и рас�
     const sheet = await owner.call("GET", `/earnings/payroll/${month}`);
     expect(sheet.status).toBe(200);
     expect(sheet.data.lines.some((l: { userId: string }) => l.userId === s.user.id)).toBe(true);
+    await db.account.create({ data: {
+      legalEntityId: sheet.data.legalEntityId, name: "Тестовый счёт зарплаты", type: "BANK", openingDate: new Date("2026-01-01"),
+    } });
+    const { c: fm } = await userClient("FINANCE_MANAGER", { entities: [sheet.data.legalEntityId] });
+    expect((await fm.call("POST", `/earnings/payroll/${month}/approve`, {})).status).toBe(403);
     const ap = await owner.call("POST", `/earnings/payroll/${month}/approve`, {});
-    expect(ap.status).toBe(200);
+    expect(ap.status, JSON.stringify(ap.data)).toBe(200);
     const tx = await db.transaction.findUniqueOrThrow({ where: { id: ap.data.transactionId } });
     expect(tx.kind).toBe("EXPENSE");
     expect(tx.status).toBe("PLANNED");

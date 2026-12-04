@@ -1,3 +1,4 @@
+import { assertFreshFactor } from "../auth/privileged-policy";
 import { assignedOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
@@ -37,25 +38,30 @@ export async function createUser(ctx: AuthCtx, input: z.infer<typeof userCreateS
   const problem = passwordProblems(input.password);
   if (problem) throw badRequest(problem);
   if (await db.user.findUnique({ where: { email: input.email } })) throw conflict("Пользователь с таким email уже есть");
-  const user = await db.user.create({
+  assertFreshFactor(ctx);
+  const passwordHash = await hashPassword(input.password);
+  const user = await db.$transaction(async (tx) => {
+    const user = await tx.user.create({
     data: {
       email: input.email,
       name: input.name,
       role: input.role,
-      passwordHash: await hashPassword(input.password),
+      passwordHash,
       mustChangePassword: true,
       memberships: { create: input.legalEntityIds.map((legalEntityId) => ({ legalEntityId })) },
     },
     select: userSelect,
   });
-  await audit(ctx, "user.created", "user", user.id, { summary: `Создан пользователь ${user.email} (${user.role})`, after: user });
+    await audit(ctx, "user.created", "user", user.id, { summary: `Создан пользователь ${user.email} (${user.role})`, after: user }, tx);
+    return user;
+  });
   markMessengerDirty();
   return serialize(user);
 }
 
 export async function updateUser(ctx: AuthCtx, id: string, input: z.infer<typeof userUpdateSchema>) {
   assertPerm(ctx, "users.manage");
-  const before = await db.user.findUnique({ where: { id }, select: userSelect });
+  const before = await db.user.findUnique({ where: { id }, select: { ...userSelect, updatedAt: true } });
   if (!before) throw notFound("Пользователь не найден");
   if (id === ctx.user.id) {
     if (input.permissions || input.legalEntityIds || input.resetPassword) throw badRequest("Для своей учётной записи используйте настройки профиля");
@@ -74,14 +80,16 @@ export async function updateUser(ctx: AuthCtx, id: string, input: z.infer<typeof
     const problem = passwordProblems(input.resetPassword);
     if (problem) throw badRequest(problem);
   }
-  await db.$transaction(async (tx) => {
+  if (input.role || input.permissions || input.legalEntityIds || input.resetPassword || input.isActive !== undefined) assertFreshFactor(ctx);
+  const nextHash = input.resetPassword ? await hashPassword(input.resetPassword) : null;
+  const after = await db.$transaction(async (tx) => {
     await tx.user.update({
-      where: { id },
+      where: { id, updatedAt: before.updatedAt },
       data: {
         name: input.name,
         role: input.role,
         isActive: input.isActive,
-        ...(input.resetPassword ? { passwordHash: await hashPassword(input.resetPassword), mustChangePassword: true } : {}),
+        ...(nextHash ? { passwordHash: nextHash, mustChangePassword: true } : {}),
       },
     });
     if (input.permissions) {
@@ -92,15 +100,16 @@ export async function updateUser(ctx: AuthCtx, id: string, input: z.infer<typeof
       await tx.userLegalEntity.deleteMany({ where: { userId: id } });
       await tx.userLegalEntity.createMany({ data: input.legalEntityIds.map((legalEntityId) => ({ userId: id, legalEntityId })) });
     }
-    if (input.isActive === false || input.resetPassword || input.role) {
+    if (input.isActive === false || input.resetPassword || input.role || input.permissions || input.legalEntityIds) {
       await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
     }
-  });
-  const after = await db.user.findUniqueOrThrow({ where: { id }, select: userSelect });
-  await audit(ctx, "user.updated", "user", id, {
-    summary: `Изменён пользователь ${after.email}${input.resetPassword ? " (сброшен пароль)" : ""}`,
-    before,
-    after,
+    const after = await tx.user.findUniqueOrThrow({ where: { id }, select: userSelect });
+    await audit(ctx, "user.updated", "user", id, {
+      summary: `Изменён пользователь ${after.email}${input.resetPassword ? " (сброшен пароль)" : ""}`,
+      before,
+      after,
+    }, tx);
+    return after;
   });
   markMessengerDirty();
   return serialize(after);
