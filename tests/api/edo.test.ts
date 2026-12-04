@@ -112,6 +112,24 @@ describe("ЭДО: получение и разбор", () => {
     expect(dl.status).toBe(200);
     expect(dl.res.headers.get("content-type")).toContain("xml");
   });
+  it("один УПД из ЭДО и ручной загрузки сохраняется один раз", async () => {
+    const w = await world();
+    const number = `MULTI-${tag()}`;
+    const upload = (fileId: string) => {
+      const xml = buildUpdXml({ number, fileId, date: "2026-12-03", seller: { name: w.supplier.name, inn: w.sellerInn, kpp: null }, buyer: { name: w.entity.name, inn: w.buyerInn, kpp: null }, lines: [flourLine(w), butterLine(w)] });
+      const f = new FormData();
+      f.set("file", new File([xml], "document.xml", { type: "application/xml" }));
+      return owner.call("POST", "/edo/documents/upload", f);
+    };
+    const manual = await upload("MANUAL-1");
+    expect(manual.status).toBe(201);
+    const incoming = await mailbox(w, [flourLine(w), butterLine(w)], { number });
+    expect((await owner.call("POST", "/edo/sync")).status).toBe(200);
+    expect(await db.edoDocument.count({ where: { legalEntityId: w.entity.id, number } })).toBe(1);
+    expect(await db.edoDocument.count({ where: { externalId: incoming.externalId } })).toBe(0);
+    expect((await upload("MANUAL-SECOND-COPY")).status).toBe(409);
+  });
+
 });
 
 describe("ЭДО: сопоставление и приёмка", () => {
@@ -193,6 +211,17 @@ describe("ЭДО: сопоставление и приёмка", () => {
     expect(complete.status).toBe("RECEIVED");
     expect(complete.lines.every((l) => l.qtyMilli === l.receivedMilli)).toBe(true);
     expect(await db.stockMovement.count({ where: { purchaseOrderId: w.po.id, type: "RECEIPT" } })).toBe(3);
+  });
+
+  it("существующая копия УПД не создаёт вторую складскую приёмку", async () => {
+    const w = await world();
+    const first = await importDoc(w, [flourLine(w, { qty: 40 })]);
+    const legacy = await importDoc(w, [flourLine(w, { qty: 40 })]);
+    await db.edoDocument.update({ where: { id: legacy.id }, data: { number: first.number } });
+    expect((await owner.call("POST", `/edo/documents/${first.id}/receipt`, { acceptDiscrepancy: true })).status).toBe(200);
+    const repeated = await owner.call("POST", `/edo/documents/${legacy.id}/receipt`, { acceptDiscrepancy: true });
+    expect(repeated.status).toBe(409);
+    expect(await db.stockMovement.count({ where: { purchaseOrderId: w.po.id, type: "RECEIPT" } })).toBe(1);
   });
 
   it("без заявки: создаётся принятая заявка на выбранный склад; единицы пересчитываются (г → кг)", async () => {

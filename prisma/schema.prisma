@@ -2661,6 +2661,7 @@ model EdoDocument {
 
   @@unique([operator, externalId])
   @@index([legalEntityId, status])
+  @@index([legalEntityId, docDate])
   @@index([outletId])
   @@index([sellerInn])
 }

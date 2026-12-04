@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { db } from "../db";
 import { audit } from "../audit";
+import { findSameEdoDocument, lockEdoIdentity } from "./edo-identity";
 import { assertEntity, assertPerm, can, type AuthCtx } from "../auth/context";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
@@ -138,21 +139,26 @@ async function importParsed(ctx: AuthCtx, operator: "EMULATOR" | "DIADOC" | "SAB
     if (outlets.length === 1) outletId = outlets[0].id;
   }
   try {
-    const doc = await db.edoDocument.create({
-      data: {
-        operator, externalId, legalEntityId: buyer.entityId, outletId, supplierId: supplier?.id ?? null, purchaseOrderId: orderId,
-        sellerName: parsed.seller.name, sellerInn: inn, sellerKpp: parsed.seller.kpp, buyerName: parsed.buyer?.name ?? null, buyerInn: parsed.buyer?.inn ?? null,
-        number: parsed.number, docDate: parseDateOnly(parsed.date), totalNetKop: BigInt(parsed.totalNetKop), vatKop: BigInt(parsed.vatKop), totalKop: BigInt(parsed.totalKop),
-        xml, warnings: warnings as never, emulated: operator === "EMULATOR", receivedFromOperatorAt: receivedAt,
-        lines: {
-          create: parsed.lines.map((l, i) => ({
-            lineNo: l.lineNo, name: l.name, code: l.code, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), netKop: BigInt(l.netKop), vatRate: l.vatRate,
-            vatKop: BigInt(l.vatKop), totalKop: BigInt(l.totalKop), markingCodes: l.markingCodes, markingQty: l.markingQty, gtin: l.gtin, stockItemId: mapped[i],
-          })),
+    const identity = { legalEntityId: buyer.entityId, sellerInn: inn, sellerKpp: parsed.seller.kpp, sellerName: parsed.seller.name, number: parsed.number, docDate: parseDateOnly(parsed.date) };
+    return await db.$transaction(async (tx) => {
+      await lockEdoIdentity(tx, identity);
+      if (await findSameEdoDocument(tx, identity)) return { skipped: "duplicate" };
+      const doc = await tx.edoDocument.create({
+        data: {
+          operator, externalId, legalEntityId: buyer.entityId, outletId, supplierId: supplier?.id ?? null, purchaseOrderId: orderId,
+          sellerName: parsed.seller.name, sellerInn: inn, sellerKpp: parsed.seller.kpp, buyerName: parsed.buyer?.name ?? null, buyerInn: parsed.buyer?.inn ?? null,
+          number: parsed.number, docDate: parseDateOnly(parsed.date), totalNetKop: BigInt(parsed.totalNetKop), vatKop: BigInt(parsed.vatKop), totalKop: BigInt(parsed.totalKop),
+          xml, warnings: warnings as never, emulated: operator === "EMULATOR", receivedFromOperatorAt: receivedAt,
+          lines: {
+            create: parsed.lines.map((l, i) => ({
+              lineNo: l.lineNo, name: l.name, code: l.code, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), netKop: BigInt(l.netKop), vatRate: l.vatRate,
+              vatKop: BigInt(l.vatKop), totalKop: BigInt(l.totalKop), markingCodes: l.markingCodes, markingQty: l.markingQty, gtin: l.gtin, stockItemId: mapped[i],
+            })),
+          },
         },
-      },
+      });
+      return { id: doc.id };
     });
-    return { id: doc.id };
   } catch (e) {
     if ((e as { code?: string }).code === "P2002") return { skipped: "duplicate" };
     throw e;
@@ -417,6 +423,8 @@ export async function createReceiptFromEdo(ctx: AuthCtx, id: string, input: z.in
   const when = new Date();
   const label = `УПД №${doc.number} от ${doc.docDate.toISOString().slice(0, 10).split("-").reverse().join(".")}`;
   const result = await db.$transaction(async (tx) => {
+    await lockEdoIdentity(tx, doc);
+    if (await findSameEdoDocument(tx, doc, id)) throw conflict("По этому УПД уже есть приёмка из другой копии документа");
     const claim = await tx.edoDocument.updateMany({ where: { id, updatedAt: doc.updatedAt, receivedAt: null, status: { not: "REJECTED" } }, data: { receivedAt: when, receivedById: ctx.user.id, outletId: warehouse!.outletId ?? doc.outletId, purchaseOrderId: po?.id ?? null } });
     if (claim.count === 0) throw conflict("Приёмка уже создана или документ отклонён");
     let orderId = po?.id;
