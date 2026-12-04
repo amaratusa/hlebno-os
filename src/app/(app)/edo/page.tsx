@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { requirePagePerm } from "@/server/auth/server-ctx";
 import { can } from "@/server/auth/context";
-import { edoOverview, listEdoDocuments } from "@/server/services/edo";
+import { canSyncEdo, edoOverview, listEdoDocuments } from "@/server/services/edo";
 import { EdoNav } from "./nav";
 import { EdoInbox } from "./inbox";
 
@@ -14,7 +14,7 @@ export default async function EdoPage() {
   return (
     <>
       <EdoNav showSettings={manage} />
-      <EdoInbox rows={rows as never} overview={overview} canManage={manage} canEdit={can(ctx, "edo.edit")} />
+      <EdoInbox rows={rows as never} overview={overview} canManage={manage} canSync={canSyncEdo(ctx)} canEdit={can(ctx, "edo.edit")} />
     </>
   );
 }

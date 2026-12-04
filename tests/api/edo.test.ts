@@ -335,6 +335,30 @@ describe("ЭДО: права и область доступа", () => {
     const lost = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
     expect((await lost.c.call("GET", "/edo/documents")).status).toBe(403);
   });
+  it("при ручной загрузке управляющий привязывает только заявку своей точки и не получает чужие варианты", async () => {
+    const w = await world();
+    const local = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
+    await db.employee.create({ data: { legalEntityId: w.entity.id, outletId: w.outletA.id, userId: local.user.id, fullName: "Управляющий А", position: "Управляющий" } });
+    const foreign = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
+    await db.employee.create({ data: { legalEntityId: w.entity.id, outletId: w.outletB.id, userId: foreign.user.id, fullName: "Управляющий Б", position: "Управляющий" } });
+    const number = `L-${tag()}`;
+    const xml = buildUpdXml({ number, date: "2026-12-03", seller: { name: w.supplier.name, inn: w.sellerInn, kpp: null }, buyer: { name: w.entity.name, inn: w.buyerInn, kpp: null }, lines: [flourLine(w)] });
+    const form = () => { const f = new FormData(); f.set("file", new File([xml], "upd.xml", { type: "text/xml" })); return f; };
+    const denied = await foreign.c.call("POST", "/edo/documents/upload", form());
+    expect(denied.status).toBe(403);
+    expect(await db.edoDocument.count({ where: { number, legalEntityId: w.entity.id } })).toBe(0);
+    const foreignOrder = await db.purchaseOrder.create({
+      data: { legalEntityId: w.entity.id, supplierId: w.supplier.id, warehouseId: w.whB.id, status: "APPROVED", date: new Date("2026-12-01"),
+        lines: { create: { itemId: w.flour.id, qtyMilli: 10_000, priceKop: BigInt(5000) } } },
+    });
+    const accepted = await local.c.call("POST", "/edo/documents/upload", form());
+    expect(accepted.status).toBe(201);
+    expect(accepted.data.doc).toMatchObject({ outletId: w.outletA.id, purchaseOrderId: w.po.id });
+    expect(accepted.data.candidates.some((candidate: { id: string }) => candidate.id === foreignOrder.id)).toBe(false);
+    expect(accepted.data.warehouses.map((wh: { id: string }) => wh.id)).toEqual([w.whA.id]);
+    expect((await local.c.call("POST", "/edo/sync")).status).toBe(403);
+  });
+
 });
 
 describe("ЭДО: настройки и эмулятор", () => {

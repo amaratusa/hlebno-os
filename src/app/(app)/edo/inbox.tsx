@@ -21,7 +21,7 @@ interface Row {
 }
 interface Overview { operator: string; title: string; emulated: boolean; status: { state: string; message: string } }
 
-export function EdoInbox({ rows, overview, canManage, canEdit }: { rows: Row[]; overview: Overview; canManage: boolean; canEdit: boolean }) {
+export function EdoInbox({ rows, overview, canManage, canSync, canEdit }: { rows: Row[]; overview: Overview; canManage: boolean; canSync: boolean; canEdit: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -55,8 +55,8 @@ export function EdoInbox({ rows, overview, canManage, canEdit }: { rows: Row[]; 
           <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => file.current?.click()}><Upload /> Загрузить XML</Button>
         </>
       )}
-      {canManage && overview.emulated && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => simulate(false)}><TestTube2 /> Имитировать входящий</Button>}
-      {canEdit && <Button size="sm" disabled={busy !== null} onClick={sync}><RefreshCw className={busy === "sync" ? "animate-spin" : ""} /> Получить</Button>}
+      {canManage && canSync && overview.emulated && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => simulate(false)}><TestTube2 /> Имитировать входящий</Button>}
+      {canSync && <Button size="sm" disabled={busy !== null} onClick={sync}><RefreshCw className={busy === "sync" ? "animate-spin" : ""} /> Получить</Button>}
     </>
   );
 
@@ -72,7 +72,7 @@ export function EdoInbox({ rows, overview, canManage, canEdit }: { rows: Row[]; 
           search={(r) => `${r.number} ${r.sellerName} ${r.supplier?.name ?? ""}`}
           searchPlaceholder="Номер или поставщик"
           filters={[{ key: "st", label: "Статус", options: options(EDO_STATUS_LABELS), get: (r) => r.status }]}
-          empty={<EmptyState icon={<FileSignature />} title="Документов нет" description={overview.emulated ? "Нажмите «Имитировать входящий» — в эмуляторе появится учебный УПД по открытой заявке — затем «Получить». Или загрузите XML-файл УПД." : "Нажмите «Получить» или загрузите XML-файл УПД."} />}
+          empty={<EmptyState icon={<FileSignature />} title="Документов нет" description={!canSync ? "Загрузите XML по заявке своей точки. Входящие документы распределяет руководитель." : overview.emulated ? "Нажмите «Имитировать входящий» — в эмуляторе появится учебный УПД по открытой заявке — затем «Получить». Или загрузите XML-файл УПД." : "Нажмите «Получить» или загрузите XML-файл УПД."} />}
           columns={[
             { key: "n", header: "УПД", sort: (r) => r.docDate, cell: (r) => <div className="min-w-0"><div className="font-medium num">№ {r.number}</div><div className="text-xs text-muted-foreground num">{formatDate(r.docDate)}</div></div> },
             { key: "sup", header: "Поставщик", sort: (r) => r.sellerName, cell: (r) => <div className="min-w-0"><div className="truncate">{r.supplier?.name ?? r.sellerName}</div><div className="truncate text-xs text-muted-foreground">{r.supplier ? "" : "нет в справочнике · "}{r.outlet?.name ?? "точка не определена"}{r.purchaseOrder ? ` · заявка №${r.purchaseOrder.number}` : ""}</div></div> },
