@@ -12,8 +12,8 @@ if (origin && location.origin === origin) {
     version: process.argv.find((a) => a.startsWith("--kassa-version="))?.slice(16) ?? "0",
     queueStorage: {
       getItem: (k) => ipcRenderer.sendSync("kassa:journal:get", k) as string | null,
-      setItem: (k, v) => { ipcRenderer.sendSync("kassa:journal:set", k, v); },
-      removeItem: (k) => { ipcRenderer.sendSync("kassa:journal:remove", k); },
+      setItem: (k, v) => { if (ipcRenderer.sendSync("kassa:journal:set", k, v) !== true) throw new Error("Не удалось сохранить очередь офлайн-чеков"); },
+      removeItem: (k) => { if (ipcRenderer.sendSync("kassa:journal:remove", k) !== true) throw new Error("Не удалось обновить очередь офлайн-чеков"); },
     },
     hardware: {
       list: () => ipcRenderer.invoke("kassa:hw:list"),

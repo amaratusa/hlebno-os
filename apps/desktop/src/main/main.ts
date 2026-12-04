@@ -246,8 +246,15 @@ function registerIpc() {
   // Мост кассы: только со страницы адреса сервера из настроек.
   const guard = (e: { sender: WebContents }) => { if (!trustedSender(e.sender)) throw new Error("Запрещено"); };
   ipcMain.on("kassa:journal:get", (e, k: string) => { e.returnValue = trustedSender(e.sender) ? journal.getItem(String(k)) : null; });
-  ipcMain.on("kassa:journal:set", (e, k: string, v: string) => { if (trustedSender(e.sender)) { journal.setItem(String(k), String(v)); pushStatus(); } e.returnValue = null; });
-  ipcMain.on("kassa:journal:remove", (e, k: string) => { if (trustedSender(e.sender)) { journal.removeItem(String(k)); pushStatus(); } e.returnValue = null; });
+  const journalWrite = (event: Electron.IpcMainEvent, action: () => void) => {
+    event.returnValue = false;
+    if (!trustedSender(event.sender)) return;
+    try { action(); } catch { return; }
+    event.returnValue = true;
+    pushStatus();
+  };
+  ipcMain.on("kassa:journal:set", (e, k: string, v: string) => journalWrite(e, () => journal.setItem(String(k), String(v))));
+  ipcMain.on("kassa:journal:remove", (e, k: string) => journalWrite(e, () => journal.removeItem(String(k))));
   ipcMain.handle("kassa:hw:list", (e) => { guard(e); return describe(hw); });
   ipcMain.handle("kassa:hw:fiscal", (e, t) => { guard(e); return hw.fiscal.execute(t); });
   ipcMain.handle("kassa:hw:print", (e, d) => { guard(e); return hw.printer.print(d); });
@@ -302,7 +309,19 @@ app.whenReady().then(async () => {
   cfgFile = join(dir, "config.json");
   cfg = loadConfig(cfgFile);
   if (process.env.KASSA_SERVER_URL) cfg.serverUrl = process.env.KASSA_SERVER_URL;
-  journal = new Journal(join(dir, "queue-journal.json"));
+  const journalCrypter = {
+    available: () => safeStorage.isEncryptionAvailable()
+      && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend())),
+    encrypt: (value: string) => safeStorage.encryptString(value),
+    decrypt: (value: Buffer) => safeStorage.decryptString(value),
+  };
+  try {
+    journal = new Journal(join(dir, "queue-journal.json"), journalCrypter);
+  } catch (error) {
+    dialog.showErrorBox("Хлебно Касса", error instanceof Error ? error.message : "Не удалось открыть журнал офлайн-чеков");
+    app.quit();
+    return;
+  }
   hw = createHardware(dir, { fiscal: cfg.fiscal });
   keys = new KeyStore(join(dir, "terminal-key.json"), { available: () => safeStorage.isEncryptionAvailable(), encrypt: (x) => safeStorage.encryptString(x), decrypt: (b) => safeStorage.decryptString(b) });
   registerIpc();

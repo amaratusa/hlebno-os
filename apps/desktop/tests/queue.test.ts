@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,6 +9,23 @@ import { classifyResponse, flushJournal, queueCounts, statusText } from "../src/
 import { checkPin, hashPin, normalizeServerUrl } from "../src/main/config";
 
 const tmp = () => join(mkdtempSync(join(tmpdir(), "kassa-")), "queue-journal.json");
+
+const testKey = randomBytes(32);
+const testCrypter = {
+  available: () => true,
+  encrypt(text: string) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", testKey, nonce);
+    const bytes = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+    return Buffer.concat([nonce, cipher.getAuthTag(), bytes]);
+  },
+  decrypt(raw: Buffer) {
+    const cipher = createDecipheriv("aes-256-gcm", testKey, raw.subarray(0, 12));
+    cipher.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([cipher.update(raw.subarray(28)), cipher.final()]).toString("utf8");
+  },
+};
+const secureJournal = (file: string) => new Journal(file, testCrypter);
 
 /** Сервер как у ОС: чек принимается идемпотентно по clientId. */
 function fakeServer() {
@@ -26,24 +44,66 @@ function fakeServer() {
 describe("журнал на диске", () => {
   it("переживает перезапуск программы", () => {
     const f = tmp();
-    const q1 = new OfflineQueue(new Journal(f), "o1");
+    const q1 = new OfflineQueue(secureJournal(f), "o1");
     q1.add({ clientId: "a", payload: { clientId: "a" } });
     q1.add({ clientId: "b", payload: { clientId: "b" } });
-    const q2 = new OfflineQueue(new Journal(f), "o1");
+    const q2 = new OfflineQueue(secureJournal(f), "o1");
     expect(q2.list().map((x) => x.clientId)).toEqual(["a", "b"]);
   });
   it("повреждённый файл не теряет чеки: читается резервная копия", () => {
     const f = tmp();
-    const j = new Journal(f);
+    const j = secureJournal(f);
     const q = new OfflineQueue(j, "o1");
     q.add({ clientId: "a", payload: { clientId: "a" } });
     q.add({ clientId: "b", payload: { clientId: "b" } });
     writeFileSync(f, "{обрыв записи");
-    const list = new OfflineQueue(new Journal(f), "o1").list();
-    expect(list.map((x) => x.clientId)).toEqual(["a"]); // последняя удачная версия до обрыва
+    const list = new OfflineQueue(secureJournal(f), "o1").list();
+    expect(list.map((x) => x.clientId)).toEqual(["a", "b"]);
+  });
+  it("основной файл и резерв не содержат открытых данных", () => {
+    const file = tmp();
+    const q = new OfflineQueue(secureJournal(file), "o1");
+    q.add({ clientId: "demo-01", payload: { customerContact: "synthetic@example.invalid", cardRrn: "demo-reference" } });
+    for (const path of [file, file + ".bak"]) {
+      const raw = readFileSync(path, "utf8");
+      expect(JSON.parse(raw).format).toBe("hlebno-queue-encrypted-v1");
+      expect(raw).not.toContain("synthetic@example.invalid");
+      expect(raw).not.toContain("demo-reference");
+    }
+    expect(new OfflineQueue(secureJournal(file), "o1").list()[0]?.clientId).toBe("demo-01");
+  });
+  it("мигрирует открытые файлы без потери очереди", () => {
+    const file = tmp();
+    const legacy = JSON.stringify({ "hos_pos_queue:o1": JSON.stringify([{ clientId: "legacy" }]) });
+    writeFileSync(file, legacy);
+    writeFileSync(file + ".bak", legacy);
+    expect(new OfflineQueue(secureJournal(file), "o1").list()[0]?.clientId).toBe("legacy");
+    for (const path of [file, file + ".bak"]) expect(readFileSync(path, "utf8")).not.toContain("legacy");
+  });
+  it("не изменяет очередь без системной защиты", () => {
+    const file = tmp();
+    const original = JSON.stringify({ "hos_pos_queue:o1": "[]" });
+    writeFileSync(file, original);
+    expect(() => new Journal(file, { ...testCrypter, available: () => false })).toThrow("недоступно");
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+  it("не подменяет обе недоступные копии пустой очередью", () => {
+    const file = tmp();
+    secureJournal(file).setItem("hos_pos_queue:o1", "[]");
+    const original = readFileSync(file, "utf8");
+    expect(() => new Journal(file, { ...testCrypter, decrypt() { throw new Error("не тот профиль"); } })).toThrow("Обе копии");
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+  it("резерв не возвращает подтверждённый чек", () => {
+    const file = tmp();
+    const q = new OfflineQueue(secureJournal(file), "o1");
+    q.add({ clientId: "confirmed", payload: {} });
+    q.remove("confirmed");
+    writeFileSync(file, "{обрыв записи");
+    expect(new OfflineQueue(secureJournal(file), "o1").list()).toEqual([]);
   });
   it("одинаковый clientId в очередь дважды не попадает", () => {
-    const q = new OfflineQueue(new Journal(tmp()), "o1");
+    const q = new OfflineQueue(secureJournal(tmp()), "o1");
     q.add({ clientId: "a", payload: 1 }); q.add({ clientId: "a", payload: 1 });
     expect(q.list()).toHaveLength(1);
   });
@@ -51,7 +111,7 @@ describe("журнал на диске", () => {
 
 describe("отправка очереди", () => {
   it("нет связи: чеки остаются, после связи уходят по одному разу", async () => {
-    const j = new Journal(tmp()); const s = fakeServer();
+    const j = secureJournal(tmp()); const s = fakeServer();
     const q = new OfflineQueue(j, "o1");
     for (const id of ["a", "b", "c"]) q.add({ clientId: id, payload: { clientId: id } });
     s.setDown(true);
@@ -63,17 +123,17 @@ describe("отправка очереди", () => {
     expect(s.receipts.size).toBe(3);
   });
   it("повторная и одновременная отправка не создаёт дублей", async () => {
-    const j = new Journal(tmp()); const s = fakeServer();
+    const j = secureJournal(tmp()); const s = fakeServer();
     new OfflineQueue(j, "o1").add({ clientId: "a", payload: { clientId: "a" } });
     // страница и программа отправили один и тот же чек одновременно, потом ещё раз после «сбоя» удаления
-    const copy = new Journal(join(mkdtempSync(join(tmpdir(), "kassa-")), "x.json"));
+    const copy = secureJournal(join(mkdtempSync(join(tmpdir(), "kassa-")), "x.json"));
     copy.setItem("hos_pos_queue:o1", j.getItem("hos_pos_queue:o1")!);
     await Promise.all([flushJournal(j, s.send), flushJournal(copy, s.send)]);
     await flushJournal(copy, s.send);
     expect(s.receipts.size).toBe(1);
   });
   it("отказ сервера по данным не блокирует остальные чеки и остаётся на разбор", async () => {
-    const j = new Journal(tmp()); const s = fakeServer();
+    const j = secureJournal(tmp()); const s = fakeServer();
     const q = new OfflineQueue(j, "o1");
     q.add({ clientId: "a", payload: { clientId: "a", bad: true } });
     q.add({ clientId: "b", payload: { clientId: "b" } });
@@ -82,7 +142,7 @@ describe("отправка очереди", () => {
     expect([...s.receipts.keys()]).toEqual(["b"]);
   });
   it("очереди разных точек не смешиваются", async () => {
-    const j = new Journal(tmp()); const s = fakeServer();
+    const j = secureJournal(tmp()); const s = fakeServer();
     new OfflineQueue(j, "o1").add({ clientId: "a", payload: { clientId: "a" } });
     new OfflineQueue(j, "o2").add({ clientId: "b", payload: { clientId: "b" } });
     expect(queueCounts(j).queued).toBe(2);

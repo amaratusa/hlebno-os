@@ -1,58 +1,85 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync, copyFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
+import type { Crypter } from "./keystore";
 
-/**
- * Долговечный журнал «ключ → строка» для офлайн-очереди чеков.
- * Каждая запись: файл пишется во временный, сбрасывается на диск (fsync) и переименовывается;
- * перед этим предыдущая версия сохраняется в .bak. Повреждённый файл не теряет чеки: читается .bak.
- */
+const FORMAT = "hlebno-queue-encrypted-v1";
+type Entries = Record<string, string>;
+type Snapshot = { entries: Entries; legacy: boolean };
+
+function parseEntries(value: unknown): Entries {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((v) => typeof v !== "string")) {
+    throw new Error("Повреждён журнал офлайн-чеков");
+  }
+  return Object.assign(Object.create(null), value) as Entries;
+}
+
 export class Journal {
-  private data: Record<string, string> = {};
-  constructor(private file: string) {
-    mkdirSync(dirname(file), { recursive: true });
-    this.data = this.load();
-  }
+  private data: Entries;
 
-  private readFile(f: string): Record<string, string> | null {
-    try {
-      if (!existsSync(f)) return null;
-      const v = JSON.parse(readFileSync(f, "utf8"));
-      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : null;
-    } catch {
-      return null;
+  constructor(private file: string, private crypter: Crypter) {
+    if (!crypter.available()) throw new Error("Системное шифрование недоступно. Очередь офлайн-чеков не открыта, файлы не изменены.");
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const main = this.read(file);
+    const backup = this.read(file + ".bak");
+    const snapshot = main ?? backup;
+    if (!snapshot && [file, file + ".bak"].some(existsSync)) {
+      throw new Error("Обе копии журнала недоступны. Касса остановлена, файлы не изменены.");
     }
+    this.data = snapshot?.entries ?? parseEntries({});
+    // Старый открытый формат читается только для миграции. Не копируем его на диск.
+    // Если пришлось восстановиться, сразу записываем две защищённые копии.
+    if (snapshot && (!main || !backup || main.legacy || backup.legacy)) this.persist(this.data);
   }
 
-  private load() {
-    return this.readFile(this.file) ?? this.readFile(`${this.file}.bak`) ?? {};
-  }
-
-  private flush() {
-    const tmp = `${this.file}.tmp`;
-    const fd = openSync(tmp, "w");
+  private read(file: string): Snapshot | null {
+    if (!existsSync(file)) return null;
     try {
-      writeSync(fd, JSON.stringify(this.data));
+      const value = JSON.parse(readFileSync(file, "utf8"));
+      if (value?.format === FORMAT) {
+        if (typeof value.data !== "string" || !value.data) return null;
+        return { entries: parseEntries(JSON.parse(this.crypter.decrypt(Buffer.from(value.data, "base64")))), legacy: false };
+      }
+      // Старый журнал хранит только ключи очереди; повреждённый новый формат им не считается.
+      const legacy = parseEntries(value);
+      if (Object.keys(legacy).some((key) => !key.startsWith("hos_pos_queue:"))) return null;
+      return { entries: legacy, legacy: true };
+    } catch { return null; }
+  }
+
+  private atomicWrite(file: string, contents: string) {
+    const tmp = file + ".tmp";
+    const fd = openSync(tmp, "w", 0o600);
+    try {
+      if (process.platform !== "win32") chmodSync(tmp, 0o600);
+      writeSync(fd, contents);
       fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    if (existsSync(this.file)) copyFileSync(this.file, `${this.file}.bak`);
-    renameSync(tmp, this.file);
+    } finally { closeSync(fd); }
+    renameSync(tmp, file);
   }
 
-  getItem(k: string): string | null {
-    return Object.prototype.hasOwnProperty.call(this.data, k) ? this.data[k] : null;
+  private persist(entries: Entries) {
+    if (!this.crypter.available()) throw new Error("Системное шифрование недоступно");
+    const contents = JSON.stringify({ format: FORMAT, data: this.crypter.encrypt(JSON.stringify(entries)).toString("base64") });
+    // Резерв содержит тот же снимок: подтверждённые сервером чеки не остаются в старой копии.
+    this.atomicWrite(this.file + ".bak", contents);
+    this.atomicWrite(this.file, contents);
   }
-  setItem(k: string, v: string) {
-    this.data[k] = String(v);
-    this.flush();
+
+  getItem(key: string): string | null { return this.data[key] ?? null; }
+
+  setItem(key: string, value: string) {
+    const next = parseEntries({ ...this.data, [key]: String(value) });
+    this.persist(next);
+    this.data = next;
   }
-  removeItem(k: string) {
-    if (!(k in this.data)) return;
-    delete this.data[k];
-    this.flush();
+
+  removeItem(key: string) {
+    if (!Object.hasOwn(this.data, key)) return;
+    const next = parseEntries(this.data);
+    delete next[key];
+    this.persist(next);
+    this.data = next;
   }
-  keys(): string[] {
-    return Object.keys(this.data);
-  }
+
+  keys(): string[] { return Object.keys(this.data); }
 }

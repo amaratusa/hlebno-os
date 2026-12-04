@@ -444,7 +444,15 @@ export function PosApp() {
         }
         setBusy(null);
       }
-      q?.add({ clientId, payload: { ...payload, offline: true, soldAt: new Date().toISOString(), fiscal: fiscal ? { ...fiscal, info: undefined } : null, fiscalTaskId }, label: SALE_QUEUE_LABEL(total) });
+      try {
+        if (!q) throw new Error("Очередь ещё не готова");
+        q.add({ clientId, payload: { ...payload, offline: true, soldAt: new Date().toISOString(), fiscal: fiscal ? { ...fiscal, info: undefined } : null, fiscalTaskId }, label: SALE_QUEUE_LABEL(total) });
+      } catch {
+        toast.error(fiscal
+          ? "Чек напечатан, но не сохранён в очередь. Не пробивайте его повторно. Позовите управляющего для сверки."
+          : "Не удалось сохранить офлайн-чек. Проверьте очередь и связь перед повторной оплатой.");
+        throw new Error("Чек не записан в очередь");
+      }
       setQueue((s) => ({ ...s, count: s.count + 1 }));
       finishSale({ receipt: null, totalKop: total, changeKop: change, offline: true, fiscalError: null, emulated: settings.mode === "emulator" });
     }
