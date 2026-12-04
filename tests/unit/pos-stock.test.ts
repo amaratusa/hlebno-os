@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyStockDeltas, mergeOutletStock, stockLabel, stockTone } from "@/lib/pos/stock";
+import { applyStockDeltas, canShowExactStock, mergeOutletStock, stockLabel, stockTone } from "@/lib/pos/stock";
 
 describe("подпись остатка на плитке кассы", () => {
   it("штуки и килограммы по-русски, ноль — «нет»", () => {
@@ -21,6 +21,15 @@ describe("подпись остатка на плитке кассы", () => {
     expect(stockTone({ onHandMilli: 10_000, minQtyMilli: 12_000, isWeighted: false })).toBe("low");
     expect(stockTone({ onHandMilli: 12_001, minQtyMilli: 12_000, isWeighted: false })).toBe("ok");
     expect(stockTone({ onHandMilli: 2_000, minQtyMilli: 0, isWeighted: false })).toBe("low");
+  });
+
+  it("не показывает числа при очереди, офлайне или несверенной точке", () => {
+    const ready = { online: true, currentOutlet: "a", verifiedOutlet: "a", queued: 0 };
+    expect(canShowExactStock(ready)).toBe(true);
+    expect(canShowExactStock({ ...ready, queued: 1 })).toBe(false);
+    expect(canShowExactStock({ ...ready, online: false })).toBe(false);
+    expect(canShowExactStock({ ...ready, currentOutlet: "b" })).toBe(false);
+    expect(canShowExactStock({ ...ready, verifiedOutlet: null })).toBe(false);
   });
 
   it("слияние с ответом сервера и локальный сдвиг после продажи", () => {
