@@ -7,5 +7,5 @@
     }
   },
   "ignoreCommand": "test \"${HLEBNO_OWNER_RELEASE:-}\" != 1",
-  "buildCommand": "node scripts/build-closed-owner.mjs"
+  "buildCommand": "node scripts/build-closed-owner.mjs && node scripts/cutover-closed-owner-telegram.mjs"
 }
