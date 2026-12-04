@@ -30,7 +30,7 @@ import { edoRoutes } from "./routes-edo";
 import { coachRoutes } from "./routes-coach";
 import * as recovery from "../services/recovery";
 import { hitShared, LIMITS } from "../rate-limit";
-import { notifyPurchaseApprovers, pairTelegram, unlinkTelegram } from "../telegram/service";
+import { pairTelegram, unlinkTelegram } from "../telegram/service";
 import { PAIR_CODE } from "../telegram/config";
 
 const ok = { ok: true };
@@ -76,7 +76,6 @@ export const routes: RouteDef[] = [
 
   r({ method: "POST", path: "/me/telegram", tag: "Telegram", summary: "Привязать Telegram", maxBodyBytes: 512, body: z.object({ code: z.string().regex(PAIR_CODE) }), handler: ({ ctx, body }) => pairTelegram(ctx, body.code) }),
   r({ method: "DELETE", path: "/me/telegram", tag: "Telegram", summary: "Отключить Telegram", handler: ({ ctx }) => unlinkTelegram(ctx) }),
-  r({ method: "POST", path: "/purchase-orders/:id/telegram-review", tag: "Telegram", summary: "Уведомить согласующих о закупке", maxBodyBytes: 512, handler: ({ ctx, params }) => notifyPurchaseApprovers(ctx, params.id) }),
 
   // ── Пользователи ──
   r({ method: "GET", path: "/users", tag: "Users", summary: "Список пользователей", handler: ({ ctx }) => users.listUsers(ctx) }),

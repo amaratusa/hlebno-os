@@ -3,9 +3,8 @@ import { can, assertPerm, type AuthCtx } from "../auth/context";
 import { hashToken, randomToken } from "../auth/crypto";
 import { assertFreshFactor, factorRequired } from "../auth/privileged-policy";
 import { ALL_ENTITIES_ROLES, resolvePermissions } from "../auth/permissions";
-import { assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
-import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
+import { AppError, badRequest, conflict, forbidden } from "../errors";
 import { hitShared } from "../rate-limit";
 import { osButtonUrl, PAIR_CODE, telegramConfig, type TelegramConfig } from "./config";
 import { sendBotMessage } from "./client";
@@ -88,16 +87,12 @@ export async function unlinkTelegram(ctx: AuthCtx) {
 
 const purchaseSelection = { id: true, number: true, status: true, legalEntityId: true, warehouse: { select: { outletId: true } } } as const;
 
-export async function notifyPurchaseApprovers(ctx: AuthCtx, id: string) {
-  const config = activeConfig();
-  allowedCabinet(ctx);
-  assertPerm(ctx, "purchasing.view", "purchasing.edit");
-  const order = await db.purchaseOrder.findUnique({ where: { id }, select: purchaseSelection });
-  if (!order) throw notFound("Заявка не найдена");
-  await assertOutlet(ctx, order.warehouse.outletId, order.legalEntityId);
-  if (order.status !== "DRAFT") throw conflict("На согласование можно передать только черновик");
-  const wait = await hitShared(`telegram:notify:${ctx.user.id}`, { limit: 15, windowMs: 60_000 });
-  if (wait !== null) throw new AppError(429, "Слишком много уведомлений. Повторите позже", "rate_limited");
+/** Внутренний вызов только после успешного создания заявки. Решение о доступе к заявке уже принято сервером. */
+export async function notifyNewPurchaseApprovers(ctx: AuthCtx, id: string) {
+  const config = telegramConfig();
+  if (!config) return;
+  const order = await db.purchaseOrder.findUnique({ where: { id }, select: { ...purchaseSelection, createdById: true } });
+  if (!order || order.status !== "DRAFT" || order.createdById !== ctx.user.id) return;
   const links = await db.telegramLink.findMany({ where: { user: { isActive: true } }, include: linkedUser });
   const result = { eligible: 0, sent: 0, alreadyRequested: 0, failed: 0, uncertain: 0 };
   const button = { text: "Открыть в ХЛЕБНО ОС", url: osButtonUrl(config, `/purchasing/${order.id}`) };
@@ -125,7 +120,7 @@ export async function notifyPurchaseApprovers(ctx: AuthCtx, id: string) {
         await db.telegramPurchaseNotice.updateMany({ where, data: { deliveredAt: new Date() } });
         result.sent++;
       } else if (delivery === "rejected") {
-        await db.telegramPurchaseNotice.deleteMany({ where });
+        // Сохраняем запись как недоставленную: согласующий всё равно увидит её в /pending.
         result.failed++;
       } else {
         // Telegram мог принять сообщение до сетевого сбоя. Не дублируем его.
@@ -133,10 +128,9 @@ export async function notifyPurchaseApprovers(ctx: AuthCtx, id: string) {
       }
     }));
   }
-  await audit(ctx, "telegram.purchase_requested", "purchaseOrder", id, {
+  await audit(ctx, "telegram.purchase_auto_notified", "purchaseOrder", id, {
     summary: `Уведомления Telegram для закупки №${order.number}`, after: result,
   });
-  return result;
 }
 
 export async function handlePrivateCommand(config: TelegramConfig, chatId: string, command: string) {
@@ -187,7 +181,7 @@ export async function handlePrivateCommand(config: TelegramConfig, chatId: strin
       });
       const visible = notices.filter((n) => mayReceive(link.user, n.order)).slice(0, 10);
       const heading = done
-        ? (visible.length ? "✓ Согласованные за 14 дней из заявок, которые вам присылали." : "Нет согласованных заявок за последние 14 дней.")
+        ? (visible.length ? "✓ Согласованные за 14 дней из заявок, назначенных вам." : "Нет согласованных заявок за последние 14 дней.")
         : (visible.length ? "◷ Ждут решения. Проверьте сумму и позиции в ХЛЕБНО ОС." : "Нет заявок, переданных вам на согласование.");
       const labels = { DRAFT: "К согласованию", APPROVED: "Согласована", SENT: "Отправлена", RECEIVED: "Принята", CANCELLED: "Отменена" };
       await sendBotMessage(config, chatId, heading, visible.map(({ order }) => ({

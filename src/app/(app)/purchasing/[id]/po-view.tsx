@@ -33,26 +33,12 @@ interface Po {
 export function PurchaseOrderView({ po, attachments, opts, perms }: {
   po: Po; attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
   opts: { entities: Opt[]; suppliers: Opt[]; warehouses: (Opt & { legalEntityId: string })[]; items: LineOption[]; accounts: Opt[] };
-  perms: { edit: boolean; approve: boolean; receive: boolean; expense: boolean; notify?: boolean };
+  perms: { edit: boolean; approve: boolean; receive: boolean; expense: boolean };
 }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [receiving, setReceiving] = useState(false);
-  const [notifying, setNotifying] = useState(false);
-  async function notify() {
-    if (!(await confirm({ title: "Уведомить согласующих в Telegram?", description: "Бот отправит номер и ссылку только сотрудникам с правом согласования и привязанным Telegram. Статус заявки не изменится.", confirmLabel: "Уведомить" }))) return;
-    setNotifying(true);
-    try {
-      const r = await api<{ eligible: number; sent: number; alreadyRequested: number; failed: number; uncertain: number }>("POST", `/purchase-orders/${po.id}/telegram-review`);
-      if (r.sent) toast.success(`Уведомлений отправлено: ${r.sent}`);
-      if (!r.eligible) toast.info("Нет согласующих с привязанным Telegram");
-      else if (!r.sent && r.alreadyRequested && !r.failed && !r.uncertain) toast.info("Повторное уведомление не отправлено. Заявка доступна в /pending.");
-      if (r.failed) toast.error("Часть уведомлений не доставлена. Можно повторить отправку.");
-      if (r.uncertain) toast.warning("Не удалось подтвердить доставку части уведомлений. Заявка доступна в /pending.");
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка Telegram"); }
-    finally { setNotifying(false); }
-  }
   const act = async (action: string, msg: string) => {
     try { await api("POST", `/purchase-orders/${po.id}/${action}`); toast.success(msg); router.refresh(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
@@ -73,7 +59,6 @@ export function PurchaseOrderView({ po, attachments, opts, perms }: {
               if (!(await confirm({ title: "Удалить черновик заявки?", confirmLabel: "Удалить", destructive: true }))) return;
               await api("DELETE", `/purchase-orders/${po.id}`); toast.success("Заявка удалена"); router.push("/purchasing");
             }}><Trash2 /> Удалить</Button>}
-            {s === "DRAFT" && perms.notify && <Button size="sm" variant="outline" disabled={notifying} onClick={notify}><Send /> На согласование в Telegram</Button>}
             {s === "DRAFT" && perms.approve && <Button size="sm" onClick={() => act("approve", "Заявка подтверждена")}><Check /> Подтвердить</Button>}
             {s === "APPROVED" && perms.approve && <Button size="sm" variant="outline" onClick={() => act("send", "Отмечено: отправлена поставщику")}><Send /> Отправлена</Button>}
             {(s === "APPROVED" || s === "SENT") && perms.receive && <Button size="sm" onClick={() => setReceiving(true)}><PackageCheck /> Приёмка</Button>}
