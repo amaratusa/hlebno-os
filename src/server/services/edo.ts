@@ -1,3 +1,4 @@
+import { isPurchaseReceiptComplete } from "@/lib/calc/purchase-receipt";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { db } from "../db";
@@ -247,9 +248,10 @@ export async function getEdoDocument(ctx: AuthCtx, id: string) {
   const withVat = await vatInCost();
   const po = doc.purchaseOrderId ? await db.purchaseOrder.findFirst({ where: { id: doc.purchaseOrderId, legalEntityId: doc.legalEntityId, ...(own ? { warehouse: { outletId: own } } : {}) }, include: { lines: { include: { item: { select: { name: true } } } }, warehouse: { select: { id: true, name: true, outletId: true } } } }) : null;
   const itemUnits = new Map(doc.lines.filter((l) => l.stockItem).map((l) => [l.id, l.stockItem!.unit]));
-  const orderLines = po ? po.lines.map((l) => ({ itemId: l.itemId, itemName: l.item.name, qtyMilli: l.qtyMilli, receivedMilli: l.receivedMilli, priceKop: Number(l.priceKop) })) : null;
-  const orderTotal = po ? po.lines.reduce((s, l) => s + Math.round((l.qtyMilli * Number(l.priceKop)) / 1000), 0) : undefined;
-  // После приёмки сверять с заявкой уже нечего (остаток заявки обнулён самой приёмкой) — остаются только замечания разбора.
+  const pending = po?.lines.filter((line) => line.receivedMilli < line.qtyMilli);
+  const orderLines = pending ? pending.map((l) => ({ itemId: l.itemId, itemName: l.item.name, qtyMilli: l.qtyMilli, receivedMilli: l.receivedMilli, priceKop: Number(l.priceKop) })) : null;
+  const orderTotal = pending?.reduce((s, l) => s + Math.round(((l.qtyMilli - l.receivedMilli) * Number(l.priceKop)) / 1000), 0);
+  // Уже принятый документ не сверяем с остатком заявки: он мог измениться после приёмки.
   const discrepancies: Discrepancy[] = doc.receivedAt ? [] : compareDocument(
     doc.lines.map((l) => ({ lineNo: l.lineNo, name: l.name, unit: l.unit, qtyMilli: l.qtyMilli, priceKop: effPrice(l, withVat), stockItemId: l.stockItemId, itemUnit: itemUnits.get(l.id) ?? null })),
     orderLines, orderTotal, Number(withVat ? doc.totalKop : doc.totalNetKop),
@@ -405,28 +407,50 @@ export async function createReceiptFromEdo(ctx: AuthCtx, id: string, input: z.in
   const itemIds = doc.lines.map((l) => l.stockItemId!);
   const items = new Map((await db.stockItem.findMany({ where: { id: { in: itemIds } } })).map((i) => [i.id, i]));
   const prepared = doc.lines.map((l) => {
-    const item = items.get(l.stockItemId!)!;
-    const conv = toItemUnits({ qtyMilli: l.qtyMilli, priceKop: effPrice(l, withVat), unit: l.unit }, item.unit)!;
-    return { l, item, qtyMilli: conv.qtyMilli, priceKop: conv.priceKop };
+    const item = items.get(l.stockItemId!);
+    if (!item) throw badRequest("Строка УПД больше не сопоставлена с позицией склада");
+    const conv = toItemUnits({ qtyMilli: l.qtyMilli, priceKop: effPrice(l, withVat), unit: l.unit }, item.unit);
+    if (!conv || conv.qtyMilli <= 0) throw badRequest("Для приёмки требуется положительное количество в единицах склада");
+    return { item, qtyMilli: conv.qtyMilli, priceKop: conv.priceKop };
   });
+  if (!prepared.length) throw badRequest("В УПД нет позиций для приёмки");
   const when = new Date();
   const label = `УПД №${doc.number} от ${doc.docDate.toISOString().slice(0, 10).split("-").reverse().join(".")}`;
-  const orderId = await db.$transaction(async (tx) => {
-    const claim = await tx.edoDocument.updateMany({ where: { id, receivedAt: null, status: { not: "REJECTED" } }, data: { receivedAt: when, receivedById: ctx.user.id, outletId: warehouse!.outletId ?? doc.outletId, purchaseOrderId: po?.id ?? null } });
+  const result = await db.$transaction(async (tx) => {
+    const claim = await tx.edoDocument.updateMany({ where: { id, updatedAt: doc.updatedAt, receivedAt: null, status: { not: "REJECTED" } }, data: { receivedAt: when, receivedById: ctx.user.id, outletId: warehouse!.outletId ?? doc.outletId, purchaseOrderId: po?.id ?? null } });
     if (claim.count === 0) throw conflict("Приёмка уже создана или документ отклонён");
     let orderId = po?.id;
+    let complete = true;
     if (po) {
-      const lines = po.lines.map((l) => ({ ...l, used: false }));
+      // Та же блокировка строки заявки, что и при обычной складской приёмке.
+      const lock = await tx.purchaseOrder.updateMany({
+        where: { id: po.id, warehouseId: warehouse!.id, legalEntityId: doc.legalEntityId, status: { in: [...OPEN_ORDER] } },
+        data: { updatedAt: when },
+      });
+      if (!lock.count) throw conflict("Заявка больше недоступна для приёмки");
+      const lines = await tx.purchaseOrderLine.findMany({ where: { orderId: po.id }, orderBy: { id: "asc" } });
+      if (lines.length !== po.lines.length || lines.some((line) => {
+        const before = po.lines.find((p) => p.id === line.id);
+        return !before || line.receivedMilli !== before.receivedMilli || line.qtyMilli !== before.qtyMilli || line.priceKop !== before.priceKop;
+      })) throw conflict("Заявка изменилась. Обновите УПД и повторите сверку");
       for (const p of prepared) {
-        const ol = lines.find((x) => !x.used && x.itemId === p.item.id);
-        if (ol) {
-          ol.used = true;
-          const newReceived = ol.receivedMilli + p.qtyMilli;
-          await tx.purchaseOrderLine.update({ where: { id: ol.id }, data: { receivedMilli: newReceived, qtyMilli: Math.max(ol.qtyMilli, newReceived), priceKop: BigInt(p.priceKop) } });
-        } else await tx.purchaseOrderLine.create({ data: { orderId: po.id, itemId: p.item.id, qtyMilli: p.qtyMilli, receivedMilli: p.qtyMilli, priceKop: BigInt(p.priceKop) } });
+        let unallocated = p.qtyMilli;
+        for (const line of lines) {
+          if (line.itemId !== p.item.id || unallocated <= 0) continue;
+          const qty = Math.min(unallocated, Math.max(0, line.qtyMilli - line.receivedMilli));
+          if (!qty) continue;
+          await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { receivedMilli: { increment: qty }, priceKop: BigInt(p.priceKop) } });
+          line.receivedMilli += qty;
+          unallocated -= qty;
+        }
+        // Явно подтверждённые лишние позиции записываем отдельно, не увеличивая исходный заказ.
+        if (unallocated > 0) {
+          if (!input.acceptDiscrepancy) throw conflict("Количество превышает остаток заявки. Повторите сверку");
+          await tx.purchaseOrderLine.create({ data: { orderId: po.id, itemId: p.item.id, qtyMilli: unallocated, receivedMilli: unallocated, priceKop: BigInt(p.priceKop) } });
+        }
       }
-      const upd = await tx.purchaseOrder.updateMany({ where: { id: po.id, status: { in: [...OPEN_ORDER] } }, data: { status: "RECEIVED", receivedAt: when } });
-      if (upd.count === 0) throw conflict("Заявку уже приняли");
+      complete = isPurchaseReceiptComplete(lines);
+      if (complete) await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "RECEIVED", receivedAt: when } });
     } else {
       const created = await tx.purchaseOrder.create({
         data: {
@@ -444,9 +468,9 @@ export async function createReceiptFromEdo(ctx: AuthCtx, id: string, input: z.in
       });
       await tx.stockItem.update({ where: { id: p.item.id }, data: { costKop: BigInt(p.priceKop) } });
     }
-    return orderId!;
+    return { orderId: orderId!, complete };
   });
-  await audit(ctx, "edo.received", "edoDocument", id, { summary: `${label}: приёмка на склад, ${prepared.length} поз.${soft.length ? `, расхождений принято: ${soft.length}` : ""}`, after: { purchaseOrderId: orderId, discrepancies: soft.map((d) => d.message) } });
+  await audit(ctx, "edo.received", "edoDocument", id, { summary: `${label}: ${result.complete ? "полная" : "частичная"} приёмка на склад, ${prepared.length} поз.${soft.length ? `, расхождений принято: ${soft.length}` : ""}`, after: { purchaseOrderId: result.orderId, complete: result.complete, discrepancies: soft.map((d) => d.message) } });
   return getEdoDocument(ctx, id);
 }
 

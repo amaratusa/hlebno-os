@@ -179,6 +179,22 @@ describe("ЭДО: сопоставление и приёмка", () => {
     expect(audit.summary).toContain("расхождений принято");
   });
 
+  it("частичный УПД оставляет заявку открытой, следующий закрывает только оставшееся", async () => {
+    const w = await world();
+    const first = await importDoc(w, [flourLine(w, { qty: 40 })]);
+    expect((await owner.call("POST", `/edo/documents/${first.id}/receipt`, { acceptDiscrepancy: true })).status).toBe(200);
+    const open = await db.purchaseOrder.findUniqueOrThrow({ where: { id: w.po.id }, include: { lines: true } });
+    expect(open).toMatchObject({ status: "APPROVED", receivedAt: null });
+    expect(open.lines.find((l) => l.itemId === w.flour.id)).toMatchObject({ qtyMilli: 100_000, receivedMilli: 40_000 });
+    expect(open.lines.find((l) => l.itemId === w.butter.id)?.receivedMilli).toBe(0);
+    const last = await importDoc(w, [flourLine(w, { qty: 60 }), butterLine(w)]);
+    expect((await owner.call("POST", `/edo/documents/${last.id}/receipt`, {})).status).toBe(200);
+    const complete = await db.purchaseOrder.findUniqueOrThrow({ where: { id: w.po.id }, include: { lines: true } });
+    expect(complete.status).toBe("RECEIVED");
+    expect(complete.lines.every((l) => l.qtyMilli === l.receivedMilli)).toBe(true);
+    expect(await db.stockMovement.count({ where: { purchaseOrderId: w.po.id, type: "RECEIPT" } })).toBe(3);
+  });
+
   it("без заявки: создаётся принятая заявка на выбранный склад; единицы пересчитываются (г → кг)", async () => {
     const w = await world();
     await db.purchaseOrder.update({ where: { id: w.po.id }, data: { status: "CANCELLED" } });
@@ -327,9 +343,9 @@ describe("ЭДО: права и область доступа", () => {
     expect(rec.status).toBe(200);
     const s = await mgrA.c.call("POST", `/edo/documents/${a.id}/sign`, { confirmEmulation: true });
     expect(s.status).toBe(200);
-    // Склад чужой точки выбрать нельзя.
+    // Для УПД без связанной заявки нельзя подставить склад чужой точки.
     const c = await importDoc(w, [flourLine(w)]);
-    await owner.call("PATCH", `/edo/documents/${c.id}`, { outletId: w.outletA.id });
+    await owner.call("PATCH", `/edo/documents/${c.id}`, { outletId: w.outletA.id, purchaseOrderId: null });
     expect((await mgrA.c.call("POST", `/edo/documents/${c.id}/receipt`, { warehouseId: w.whB.id })).status).toBe(403);
     // Управляющий без назначенной точки ничего не видит.
     const lost = await userClient("OUTLET_MANAGER", { entities: [w.entity.id] });
