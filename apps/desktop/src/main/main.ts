@@ -1,12 +1,14 @@
-import { app, BrowserWindow, ipcMain, safeStorage, screen, session, shell, dialog, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, screen, session, dialog, type WebContents, type WebFrameMain } from "electron";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Journal } from "./journal";
 import { KeyStore } from "./keystore";
 import { checkKey, checkServer, exchangeCode, type Fetch } from "./server";
 import { checkPin, hashPin, loadConfig, normalizeServerUrl, publicConfig, saveConfig, validatePin, type KassaConfig } from "./config";
 import { queueCounts, statusText } from "./sync";
 import { createHardware, describe } from "./hardware";
+import { isCashierPage, isJournalKey, isPackagedPanel, mayUseCashierBridge } from "../shared/ipc-policy";
 import type { QueueStatus } from "../shared/hardware";
 
 const PARTITION = "persist:kassa";
@@ -46,7 +48,9 @@ async function applyKeyCookie(key: string | null) {
   await ses.cookies.set({ url, name: "hos_terminal", value: key, httpOnly: true, secure: url.startsWith("https:"), sameSite: "lax", expirationDate: Math.floor(Date.now() / 1000) + 400 * 86400 });
 }
 
-const pairPage = (mode: "pair" | "offline") => ({ file: join(__dirname, "../panel/panel.html"), query: { mode } });
+const panelFile = join(__dirname, "../panel/panel.html");
+const panelUrl = pathToFileURL(panelFile).href;
+const pairPage = (mode: "pair" | "offline") => ({ file: panelFile, query: { mode } });
 async function showPairing() {
   if (main && !main.isDestroyed()) await main.loadFile(pairPage("pair").file, { query: { mode: "pair" } });
   pushStatus();
@@ -55,12 +59,16 @@ async function showPairing() {
 function status(): QueueStatus { return { online, ...queueCounts(journal) }; }
 function pushStatus() {
   const s = status();
-  for (const w of [main, customer]) {
-    if (!w || w.isDestroyed()) continue;
-    w.webContents.send("kassa:status", s);
-    w.webContents.send("kassa:status-text", { text: statusText(s), online: s.online });
+  if (main && !main.isDestroyed()) {
+    const url = main.webContents.getURL();
+    if (isCashierPage(url, origin())) main.webContents.send("kassa:status", s);
+    if (isCashierPage(url, origin()) || isPackagedPanel(url, panelUrl)) {
+      main.webContents.send("kassa:status-text", { text: statusText(s), online: s.online });
+    }
   }
-  if (panel && !panel.isDestroyed()) panel.webContents.send("kassa:status-text", { text: online ? null : "Связи с сервером нет", online });
+  if (panel && !panel.isDestroyed() && isPackagedPanel(panel.webContents.getURL(), panelUrl)) {
+    panel.webContents.send("kassa:status-text", { text: online ? null : "Связи с сервером нет", online });
+  }
 }
 
 /** Связь проверяем сами: navigator.onLine врёт, когда сеть есть, а сервер недоступен. */
@@ -71,20 +79,27 @@ async function probe(): Promise<boolean> {
   } catch { return false; }
 }
 
-function trustedSender(wc: WebContents) {
-  try { return new URL(wc.getURL()).origin === origin(); } catch { return false; }
+type IpcSource = { sender: WebContents; senderFrame?: WebFrameMain | null };
+function isTopFrame(event: IpcSource) {
+  return !!event.senderFrame && event.senderFrame === event.sender.mainFrame;
+}
+function cashierSender(event: IpcSource) {
+  return mayUseCashierBridge({
+    cashierWindow: main?.webContents === event.sender,
+    topFrame: isTopFrame(event),
+    url: event.senderFrame?.url ?? "",
+    origin: origin(),
+  });
 }
 
 function lockDown(w: BrowserWindow, allowOrigin: () => string) {
   const wc = w.webContents;
-  wc.setWindowOpenHandler(({ url }) => {
-    try { if (new URL(url).origin !== allowOrigin()) void shell.openExternal(url); } catch { /* ignore */ }
-    return { action: "deny" };
-  });
-  wc.on("will-navigate", (e, url) => {
-    try { if (new URL(url).origin === allowOrigin() || url.startsWith("file:")) return; } catch { /* ignore */ }
-    e.preventDefault();
-  });
+  wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  const allowNavigation = (target: string) => {
+    try { return new URL(target).origin === allowOrigin(); } catch { return false; }
+  };
+  wc.on("will-navigate", (event, url) => { if (!allowNavigation(url)) event.preventDefault(); });
+  wc.on("will-redirect", (event, url) => { if (!allowNavigation(url)) event.preventDefault(); });
   wc.on("before-input-event", (e, i) => {
     const k = i.key.toLowerCase();
     if (i.type !== "keyDown") return;
@@ -136,9 +151,9 @@ function openCustomerDisplay() {
   const primary = screen.getPrimaryDisplay();
   const second = displays.find((d) => d.id !== primary.id);
   if (!second && !smoke) return; // второго монитора нет — экран покупателя можно открыть из меню кассы
-  customer = kioskWindow(second ?? primary, join(__dirname, "../preload/pos.js"));
+  customer = kioskWindow(second ?? primary);
   if (!second) { customer.setKiosk(false); customer.setFullScreen(false); customer.setSize(480, 320); customer.setPosition(40, 40); }
-  void customer.loadURL(`${origin()}/pos/display`).catch(() => customer?.loadFile(join(__dirname, "../panel/panel.html"), { query: { mode: "offline" } }));
+  void customer.loadURL(`${origin()}/pos/display`).catch(() => customer?.loadFile(join(__dirname, "../panel/display-offline.html")));
 }
 
 function openPanel(mode: "setup" | "menu") {
@@ -150,7 +165,10 @@ function openPanel(mode: "setup" | "menu") {
   });
   panel.removeMenu();
   panel.on("closed", () => { panel = null; if (mode === "setup" && !cfg.exitPin && !quitting) app.quit(); });
-  void panel.loadFile(join(__dirname, "../panel/panel.html"), { query: { mode } });
+  panel.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  panel.webContents.on("will-navigate", (event) => event.preventDefault());
+  panel.webContents.on("will-redirect", (event) => event.preventDefault());
+  void panel.loadFile(panelFile, { query: { mode } });
 }
 
 function pinGate(pin: string): string | null {
@@ -165,7 +183,8 @@ function applyAutostart() {
 }
 
 function registerIpc() {
-  const local = (e: { senderFrame?: { url: string } | null }) => !!e.senderFrame?.url.startsWith("file:");
+  const local = (e: IpcSource) => (panel?.webContents === e.sender || main?.webContents === e.sender)
+    && isTopFrame(e) && isPackagedPanel(e.senderFrame?.url ?? "", panelUrl);
   const deny = { error: "Запрещено" };
   ipcMain.handle("panel:state", (e) => (local(e) ? { ...publicConfig(cfg), paired: !!keys.load(), keyEncrypted: keys.encrypted() } : null));
   ipcMain.handle("panel:setup", async (e, d: { serverUrl: string; pin: string; autostart?: boolean; customerDisplay?: boolean }) => {
@@ -241,20 +260,20 @@ function registerIpc() {
   });
   ipcMain.handle("panel:retry", async (e) => { if (!local(e)) return; if (await probe()) { online = true; await loadPos(); } });
   ipcMain.handle("panel:cancel", (e) => { if (!local(e)) return; panel?.destroy(); panel = null; });
-  ipcMain.handle("kassa:status-request", () => { pushStatus(); });
+  ipcMain.handle("kassa:status-request", (event) => { if (cashierSender(event)) pushStatus(); });
 
   // Мост кассы: только со страницы адреса сервера из настроек.
-  const guard = (e: { sender: WebContents }) => { if (!trustedSender(e.sender)) throw new Error("Запрещено"); };
-  ipcMain.on("kassa:journal:get", (e, k: string) => { e.returnValue = trustedSender(e.sender) ? journal.getItem(String(k)) : null; });
-  const journalWrite = (event: Electron.IpcMainEvent, action: () => void) => {
+  const guard = (e: IpcSource) => { if (!cashierSender(e)) throw new Error("Запрещено"); };
+  ipcMain.on("kassa:journal:get", (e, k: string) => { e.returnValue = cashierSender(e) && isJournalKey(k) ? journal.getItem(k) : null; });
+  const journalWrite = (event: Electron.IpcMainEvent, key: unknown, action: () => void) => {
     event.returnValue = false;
-    if (!trustedSender(event.sender)) return;
+    if (!cashierSender(event) || !isJournalKey(key)) return;
     try { action(); } catch { return; }
     event.returnValue = true;
     pushStatus();
   };
-  ipcMain.on("kassa:journal:set", (e, k: string, v: string) => journalWrite(e, () => journal.setItem(String(k), String(v))));
-  ipcMain.on("kassa:journal:remove", (e, k: string) => journalWrite(e, () => journal.removeItem(String(k))));
+  ipcMain.on("kassa:journal:set", (e, k: string, v: string) => journalWrite(e, k, () => journal.setItem(k, String(v))));
+  ipcMain.on("kassa:journal:remove", (e, k: string) => journalWrite(e, k, () => journal.removeItem(k)));
   ipcMain.handle("kassa:hw:list", (e) => { guard(e); return describe(hw); });
   ipcMain.handle("kassa:hw:fiscal", (e, t) => { guard(e); return hw.fiscal.execute(t); });
   ipcMain.handle("kassa:hw:print", (e, d) => { guard(e); return hw.printer.print(d); });
@@ -264,7 +283,9 @@ function registerIpc() {
 
 async function start() {
   main = kioskWindow(screen.getPrimaryDisplay(), join(__dirname, "../preload/pos.js"));
-  hw.scanner.onScan((c) => main?.webContents.send("kassa:scan", c));
+  hw.scanner.onScan((code) => {
+    if (main && !main.isDestroyed() && isCashierPage(main.webContents.getURL(), origin())) main.webContents.send("kassa:scan", code);
+  });
   await loadPos();
   openCustomerDisplay();
   if (smoke) void smokeReport();
