@@ -67,6 +67,20 @@ describe("артикулы товаров", () => {
     expect((await owner.call("POST", "/product-categories", { name: `ТОВ ${RUN}`, skuPrefix: "ТОВ" })).status).toBe(409);
   });
 
+  it("не допускает дубли PLU с разным числом ведущих нулей в карточке и импорте", async () => {
+    const own = await owner.call("POST", "/products", { name: `PLU основной ${RUN}`, pluCode: "008842" });
+    expect(own.status).toBe(201);
+    expect((await owner.call("POST", "/products", { name: `PLU дубль ${RUN}`, pluCode: "8842" })).status).toBe(409);
+    expect((await owner.call("PATCH", `/products/${own.data.id}`, { pluCode: "08842" })).status).toBe(200);
+    const f = new FormData();
+    f.set("file", new File([`Наименование;Код PLU;Цена\nPLU из файла ${RUN};8842;200\nНекорректный ${RUN};88A42;200\n`], "plu.csv", { type: "text/csv" }));
+    f.set("commit", "true");
+    const imported = await owner.call("POST", "/import/products", f);
+    expect(imported.status).toBe(200);
+    expect(imported.data.created).toBe(0);
+    expect(imported.data.errors).toHaveLength(2);
+  });
+
   it("перевод старых кодов: прежний код и PLU сохраняются, повторный запуск ничего не меняет", async () => {
     const cat = await db.productCategory.create({ data: { name: `Старые ${RUN}` } });
     const old = await db.product.create({ data: { name: `Пряники ${RUN}`, sku: String(10_000 + Math.floor(Math.random() * 89_999)), categoryId: cat.id, isWeighted: true } });

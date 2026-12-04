@@ -15,7 +15,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Pill } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
 import { formatRub } from "@/lib/money";
-import { parseWeightBarcode, priceCart } from "@/lib/pos/calc";
+import { priceCart } from "@/lib/pos/calc";
 import { modifiersLabel, selectionKey } from "@/lib/pos/modifiers";
 import { EmulatorScale, SerialScaleStub } from "@/lib/pos/devices";
 import type { DisplayPay } from "@/lib/pos/display";
@@ -28,6 +28,7 @@ import {
   BOOT_CACHE, CASHIER_IDLE_MS, OUTLET_KEY, lineOptions, lineTitle, lineUnitPrice, TERMINAL_CART_KEY, cacheDisplayState, displayChannel, getTerminalKey, isNetworkError, qtyLabel, runAndAck, runOnKkt,
   type Boot, type CartLine, type DisplayMsg, type PosProduct, type Receipt, type Shift,
 } from "./lib";
+import { resolveWeightScan } from "@/lib/pos/weight-scan";
 import { applyStockDeltas, canShowExactStock, mergeOutletStock, stockLabel, stockTone, type OutletStockRow } from "@/lib/pos/stock";
 import { ModifierSheet } from "./parts/modifiers";
 import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDialog, QtyDialog, SetPinDialog, WeightDialog, XReportDialog } from "./parts/dialogs";
@@ -351,13 +352,13 @@ export function PosApp() {
 
   const handleScan = useCallback((code: string) => {
     const products = boot?.catalog.products ?? [];
-    const w = parseWeightBarcode(code);
-    if (w) {
-      // Весовой код: 2X + код товара (PLU) + вес. PLU ищем в коде весов, затем в артикуле или штрихкоде товара.
-      const plu = [w.productCode, w.productCode.slice(2), String(Number(w.productCode.slice(2)))];
-      const p = products.find((x) => x.barcode === code || (x.pluCode && plu.includes(x.pluCode)) || (x.sku && plu.includes(x.sku)) || (x.barcode && plu.includes(x.barcode)));
-      if (p) { addProduct(p, p.isWeighted ? w.grams : 1000); return; }
+    const weight = resolveWeightScan(code, products);
+    if (weight.kind === "ambiguous") {
+      toast.error("Весовая этикетка соответствует нескольким товарам. Проверьте PLU в ассортименте.");
+      return;
     }
+    if (weight.kind === "found") { addProduct(weight.product, weight.product.isWeighted ? weight.grams : 1000); return; }
+    if (weight.kind === "not-found") { toast.error("Товар по весовой этикетке не найден"); return; }
     const up = code.trim().toUpperCase();
     const p = products.find((x) => x.barcode === code) ?? products.find((x) => x.sku?.toUpperCase() === up);
     if (p) addProduct(p);

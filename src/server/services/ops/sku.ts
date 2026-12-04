@@ -68,8 +68,20 @@ export async function prepareCategoryPrefix(data: Record<string, unknown>, befor
   return data;
 }
 
+/** Ведущие нули не образуют отдельный код для весовой этикетки. */
+export async function assertUniquePlu(plu: string, exceptId?: string, tx: Pick<typeof db, "$queryRaw"> = db) {
+  const clash = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Product"
+    WHERE "pluCode" IS NOT NULL AND ltrim("pluCode", '0') = ltrim(${plu}::text, '0')
+      AND (${exceptId ?? null}::text IS NULL OR "id" <> ${exceptId ?? null})
+    LIMIT 1
+  `;
+  if (clash.length) throw conflict("Этот PLU уже назначен другому товару (ведущие нули не различаются)");
+}
+
 /** Подготовка артикула товара: пусто — присвоить новый; при правке пустое значение не стирает артикул. */
 export async function prepareProductSku(data: Record<string, unknown>, before: Record<string, unknown> | null) {
+  if (typeof data.pluCode === "string" && data.pluCode.length) await assertUniquePlu(data.pluCode, typeof before?.id === "string" ? before.id : undefined);
   const sku = typeof data.sku === "string" ? data.sku.trim() : null;
   if (sku) data.sku = sku;
   else if (before?.sku) data.sku = before.sku;
