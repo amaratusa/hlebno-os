@@ -206,29 +206,57 @@ async function ensureRoleTasks(legalEntityId: string, user: { id: string; role: 
   });
 }
 
-/** Закрыть задачи прошедших дней: выполнено → бонус в «Мой заработок» (в рамках бюджета бонусов), иначе — не выполнено. */
+/** Закрыть задачи прошедших дней: статус и подтверждённое начисление записываются вместе. */
 export async function settleRoleTasks(legalEntityId: string) {
   const today = todayMsk();
-  const stale = await db.roleCoachTask.findMany({ where: { legalEntityId, status: "ACTIVE", date: { lt: parseDateOnly(today) } } });
+  const stale = await db.roleCoachTask.findMany({
+    where: { legalEntityId, status: "ACTIVE", date: { lt: parseDateOnly(today) } },
+    orderBy: [{ date: "asc" }, { id: "asc" }],
+    take: 100,
+  });
   if (!stale.length) return 0;
-  const s = await earningSettings(legalEntityId);
-  const months = [...new Set(stale.map((t) => toDateOnly(t.date)!.slice(0, 7)))];
-  const budget = await Budget.load(s, months);
-  const entries: Prisma.EarningEntryCreateManyInput[] = [];
-  for (const t of stale) {
-    const date = toDateOnly(t.date)!;
-    const role = t.role as CoachRole;
-    const obs = await roleObs(role, [{ id: t.userId, outletId: t.outletId }], date, date);
-    const day = list(obs, t.userId)[0] ?? null;
-    const p = roleTaskProgress(t.metric, t.target, day);
-    if (p.done && Number(t.rewardKop) > 0) {
-      const c = budget.take(date.slice(0, 7), t.outletId, Number(t.rewardKop));
-      if (c.amount > 0) entries.push({ key: `role-task:${t.id}`, legalEntityId, outletId: t.outletId, userId: t.userId, month: date.slice(0, 7), date: t.date, kind: "GOAL", amountKop: BigInt(c.amount), title: `Задача смены: ${t.title}`, sourceType: "role-task", sourceId: t.id, note: c.capped ? "Урезано: исчерпан месячный бюджет бонусов" : null, decidedAt: new Date(), demo: t.demo });
-    }
-    await db.roleCoachTask.update({ where: { id: t.id }, data: { status: p.done ? "ACHIEVED" : "MISSED", progress: p as never } });
+  // Показатели считаем до транзакции, чтобы не держать блокировку во время тяжёлых запросов.
+  const work: { task: (typeof stale)[number]; date: string; progress: ReturnType<typeof roleTaskProgress> }[] = [];
+  for (const task of stale) {
+    const date = toDateOnly(task.date)!;
+    const obs = await roleObs(task.role as CoachRole, [{ id: task.userId, outletId: task.outletId }], date, date);
+    work.push({ task, date, progress: roleTaskProgress(task.metric, task.target, list(obs, task.userId)[0] ?? null) });
   }
-  if (entries.length) await db.earningEntry.createMany({ data: entries, skipDuplicates: true });
-  return stale.length;
+  const settings = await earningSettings(legalEntityId);
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('hlebno.role-coach.settle'), hashtext(${legalEntityId}))`;
+    const months = [...new Set(work.map(({ date }) => date.slice(0, 7)))];
+    const budget = await Budget.load(settings, months, tx);
+    let count = 0;
+    for (const { task, date, progress } of work) {
+      const updated = await tx.roleCoachTask.updateMany({
+        where: { id: task.id, status: "ACTIVE", updatedAt: task.updatedAt },
+        data: { status: progress.done ? "ACHIEVED" : "MISSED", progress: progress as Prisma.InputJsonValue },
+      });
+      if (!updated.count) continue;
+
+      if (progress.done && task.rewardKop > 0) {
+        const key = `role-task:${task.id}`;
+        if (!(await tx.earningEntry.findUnique({ where: { key }, select: { id: true } }))) {
+          const month = date.slice(0, 7);
+          const cut = budget.take(month, task.outletId, Number(task.rewardKop));
+          if (cut.amount > 0) await tx.earningEntry.create({ data: {
+            key, legalEntityId, outletId: task.outletId, userId: task.userId, month, date: task.date,
+            kind: "GOAL", amountKop: BigInt(cut.amount), title: `Задача смены: ${task.title}`,
+            sourceType: "role-task", sourceId: task.id, note: cut.capped ? "Урезано: исчерпан месячный бюджет бонусов" : null,
+            decidedAt: new Date(), demo: task.demo,
+          } });
+        }
+      }
+      count++;
+    }
+    return count;
+  });
+}
+
+/** При сбое карточка доступна; следующий запуск повторит расчёт оставшихся ACTIVE. */
+async function settleRoleTasksOnRead(legalEntityId: string) {
+  try { await settleRoleTasks(legalEntityId); } catch { console.warn("[role-coach] Начисление не завершилось; задачи остались для повтора"); }
 }
 
 async function tasksView(user: { id: string; role: CoachRole; outletId: string | null }, today: string) {
@@ -255,7 +283,7 @@ async function cardPayload(legalEntityId: string, user: { id: string; name: stri
   const today = todayMsk();
   const from = addDays(today, -(PERIOD_DAYS - 1));
   const s = await earningSettings(legalEntityId);
-  await settleRoleTasks(legalEntityId).catch(() => 0);
+  await settleRoleTasksOnRead(legalEntityId);
   const d = await loadRole(user.role, legalEntityId, from, today);
   if (!d.users.some((u) => u.id === user.id)) d.users.push({ ...user });
   const card = cardFor(user.role, user.id, d, s, from, today);
@@ -303,7 +331,7 @@ export async function teamCoach(ctx: AuthCtx) {
   const today = todayMsk();
   const from = addDays(today, -(PERIOD_DAYS - 1));
   const s = await earningSettings(scope.legalEntityId);
-  await settleRoleTasks(scope.legalEntityId).catch(() => 0);
+  await settleRoleTasksOnRead(scope.legalEntityId);
   const roles = [];
   for (const role of COACH_ROLES) {
     const d = await loadRole(role, scope.legalEntityId, from, today);
