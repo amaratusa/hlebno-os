@@ -164,14 +164,27 @@ export async function importCatalog(ctx: AuthCtx, kind: "products" | "stock-item
     if (plu && !/^\d{1,6}$/.test(plu)) { errors.push({ line: i + 1, message: "PLU — до 6 цифр" }); continue; }
     rows.push({ line: i + 1, name: name.slice(0, 200), sku: s("sku"), plu, barcode: s("barcode")?.replace(/\D/g, "") || null, category: s("category"), priceKop: price, costKop: cost, weight, unit: s("unit"), minMilli: minV === null ? null : Math.round(minV * 1000), kind: s("kind") });
   }
-  if (!commit) return { total: rows.length, errors, preview: rows.slice(0, 30) };
+  if (!commit && kind === "stock-items") return { total: rows.length, errors, preview: rows.slice(0, 30) };
+  const accepted: typeof rows = [];
   let created = 0, updated = 0;
   for (const r of rows) {
     if (kind === "products") {
-      // Ищем по артикулу, затем по прежнему коду (файлы до перехода на артикулы категорий), затем по названию.
-      const bySku = r.sku ? await db.product.findUnique({ where: { sku: r.sku } }) : null;
-      const byPrev = !bySku && r.sku ? await db.product.findFirst({ where: { prevSku: r.sku } }) : null;
-      const existing = bySku ?? byPrev ?? (await db.product.findFirst({ where: { name: r.name } }));
+      // Тот же артикул мог быть прежним у одного товара и действующим у другого.
+      // Два кандидата — ошибка строки, независимо от порядка их выдачи из базы.
+      const byCode = r.sku ? await db.product.findMany({
+        where: { OR: [{ sku: r.sku }, { prevSku: r.sku }] },
+        take: 2,
+      }) : [];
+      if (byCode.length > 1) {
+        errors.push({ line: r.line, message: "Артикул соответствует нескольким товарам. Укажите однозначный действующий артикул." });
+        continue;
+      }
+      const byName = byCode.length === 0 ? await db.product.findMany({ where: { name: r.name }, take: 2 }) : [];
+      if (byName.length > 1) {
+        errors.push({ line: r.line, message: "Есть несколько товаров с таким названием. Укажите действующий артикул." });
+        continue;
+      }
+      const existing = byCode[0] ?? byName[0] ?? null;
       if (r.plu) {
         try { await assertUniquePlu(r.plu, existing?.id); }
         catch (error) {
@@ -180,15 +193,28 @@ export async function importCatalog(ctx: AuthCtx, kind: "products" | "stock-item
           continue;
         }
       }
+      if (!commit) { accepted.push(r); continue; }
       const cat = r.category ? await db.productCategory.upsert({ where: { name: r.category }, create: { name: r.category }, update: {} }) : null;
       // Действующий артикул импорт не меняет; товару без артикула — код из файла или новый по категории.
-      const sku = existing ? (existing.sku ? undefined : (!byPrev && r.sku) || (await nextSku(cat?.id ?? existing.categoryId))) : r.sku ?? (await nextSku(cat?.id));
+      const sku = existing ? (existing.sku ? undefined : (existing.prevSku !== r.sku && r.sku) || (await nextSku(cat?.id ?? existing.categoryId))) : r.sku ?? (await nextSku(cat?.id));
       const data = {
         name: r.name, sku, pluCode: r.plu ?? undefined, barcode: r.barcode && /^\d{8,14}$/.test(r.barcode) ? r.barcode : null, categoryId: cat?.id ?? undefined,
         priceKop: r.priceKop === null ? undefined : BigInt(r.priceKop), manualCostKop: r.costKop === null ? undefined : BigInt(r.costKop),
         weightGrams: r.weight === null ? undefined : Math.round(r.weight), unit: r.unit && ["шт", "кг", "г", "л", "упак"].includes(r.unit) ? r.unit : undefined,
       };
-      if (existing) { await db.product.update({ where: { id: existing.id }, data }); updated++; } else { await db.product.create({ data }); created++; }
+      try {
+        if (existing) {
+          const changed = await db.product.updateMany({ where: { id: existing.id, updatedAt: existing.updatedAt }, data });
+          if (!changed.count) { errors.push({ line: r.line, message: "Товар изменился во время импорта. Проверьте строку и повторите." }); continue; }
+          updated++;
+        } else {
+          await db.product.create({ data });
+          created++;
+        }
+      } catch (error) {
+        if ((error as { code?: string }).code !== "P2002") throw error;
+        errors.push({ line: r.line, message: "Артикул или PLU уже занят. Проверьте строку и повторите." });
+      }
     } else {
       const existing = await db.stockItem.findFirst({ where: r.sku ? { OR: [{ sku: r.sku }, { name: r.name }] } : { name: r.name } });
       const k = norm(r.kind ?? "");
@@ -200,6 +226,7 @@ export async function importCatalog(ctx: AuthCtx, kind: "products" | "stock-item
       if (existing) { await db.stockItem.update({ where: { id: existing.id }, data }); updated++; } else { await db.stockItem.create({ data }); created++; }
     }
   }
+  if (!commit) return { total: accepted.length, errors, preview: accepted.slice(0, 30) };
   await audit(ctx, `${kind}.imported`, kind, null, { summary: `Импорт ${file.name}: создано ${created}, обновлено ${updated}` });
   return { total: rows.length, errors, created, updated };
 }
