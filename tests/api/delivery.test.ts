@@ -49,7 +49,7 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(o.data.deliveryFeeKop).toBe(25000);
   });
 
-  it("курьер открывает смену, берёт готовый заказ, отмечает путь и доставку, пишет чаевые", async () => {
+  it("курьер открывает смену, берёт готовый заказ, отмечает путь и доставку, чаевые подтверждает руководитель", async () => {
     const pay = await owner.call("PATCH", `/delivery/pay-settings/${outletId}`, {
       shiftEnabled: true, shiftKop: 40000, perOrderEnabled: true, perOrderKop: 15000,
       perKmEnabled: true, perKmKop: 2000, tipsEnabled: true, bonusesEnabled: true,
@@ -74,15 +74,21 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(again.status).toBe(409);
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "PICKED_UP" })).status).toBe(200);
     expect((await courier.call("POST", "/courier/location", { deliveryId: o.data.delivery.id, lat: 59.935, lng: 30.315 })).status).toBe(200);
-    expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "IN_TRANSIT" })).status).toBe(200);
+    expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "IN_TRANSIT", distanceMeters: 900_000 })).status).toBe(200);
+    const trusted = (await db.delivery.findUniqueOrThrow({ where: { id: o.data.delivery.id } })).distanceMeters;
+    expect(trusted).toBeGreaterThan(0);
+    expect(trusted).toBeLessThan(5_000);
     expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/cash`, { collectedKop: 15000 })).status).toBe(200);
-    expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000 })).status).toBe(200);
+    expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(403);
     const photo = new FormData();
     photo.set("file", new File([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])], "door.jpg", { type: "image/jpeg" }));
     expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/photos`, photo)).status).toBe(201);
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
     const done = await owner.call("GET", `/orders/${o.data.id}`);
     expect(done.data.status).toBe("DONE");
+    expect(await db.earningEntry.count({ where: { userId: user.id, sourceId: o.data.delivery.id, kind: "TIP" } })).toBe(0);
+    expect((await owner.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(200);
+    expect((await owner.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(409);
     const entries = await db.earningEntry.findMany({ where: { userId: user.id, sourceId: o.data.delivery.id } });
     const kinds = entries.map((e) => e.kind).sort();
     expect(kinds).toContain("DELIVERY_ORDER");
@@ -90,7 +96,8 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(entries.find((e) => e.kind === "TIP")?.amountKop).toBe(BigInt(5000));
     expect(entries.find((e) => e.kind === "DELIVERY_ORDER")?.amountKop).toBe(BigInt(15000));
     const guestTip = await client().call("POST", `/public/track/${done.data.trackingToken}/tip`, { tipKop: 7000 });
-    expect(guestTip.status).toBe(200);
+    expect(guestTip.status).toBe(409);
+    expect((await db.earningEntry.findUniqueOrThrow({ where: { key: `delivery-tip:${o.data.delivery.id}` } })).amountKop).toBe(BigInt(5000));
     const shiftClose = await courier.call("POST", "/courier/shift/close");
     expect(shiftClose.status).toBe(200);
     const shiftPay = await db.earningEntry.findFirst({ where: { userId: user.id, kind: "DELIVERY_SHIFT" } });

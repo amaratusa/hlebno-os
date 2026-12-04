@@ -299,7 +299,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
-    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason, distanceMeters: input.distanceMeters });
+    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason });
   }
   if (full && input.courierId) {
     const u = await db.user.findFirst({

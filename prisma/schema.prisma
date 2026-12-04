@@ -1470,6 +1470,8 @@ model Delivery {
   lastLocatedAt DateTime?
   tipKop      BigInt          @default(0)
   tipAt       DateTime?
+  tipConfirmedAt DateTime?
+  tipConfirmedById String?
   ratingScore Int?
   ratingAt    DateTime?
   createdAt   DateTime        @default(now())

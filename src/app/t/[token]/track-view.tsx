@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { formatRub } from "@/lib/money";
 import { api } from "@/lib/api-client";
 import { DemoMap, MapCaption, type MapPoint } from "@/components/delivery/demo-map";
@@ -20,7 +19,6 @@ type Data = {
 
 export function TrackView({ token, data: initial }: { token: string; data: Data }) {
   const [data, setData] = useState(initial);
-  const [tip, setTip] = useState("");
   const points = useMemo(() => {
     const p: MapPoint[] = [];
     if (data.outlet?.lat != null && data.outlet.lng != null) p.push({ lat: data.outlet.lat, lng: data.outlet.lng, label: data.outlet.name, kind: "outlet" });
@@ -55,14 +53,11 @@ export function TrackView({ token, data: initial }: { token: string; data: Data 
       )}
       {data.carrier === "OWN" && data.status === "DONE" && (
         <div className="mt-6 space-y-3 rounded-xl border p-4">
-          <div className="font-medium">Оцените доставку и оставьте чаевые</div>
+          <div className="font-medium">Оцените доставку</div>
           <div className="flex gap-2">
             {[1, 2, 3, 4, 5].map((n) => <Button key={n} size="sm" variant="outline" onClick={() => send("rating", { score: n })}>{n}</Button>)}
           </div>
-          <div className="flex gap-2">
-            <Input inputMode="decimal" placeholder="Чаевые, ₽" value={tip} onChange={(e) => setTip(e.target.value)} />
-            <Button onClick={() => send("tip", { tipKop: Math.round(Number(tip.replace(",", ".")) * 100) })}>Отправить</Button>
-          </div>
+          <p className="text-xs text-muted-foreground">Онлайн-чаевые пока не подключены.</p>
         </div>
       )}
     </main>

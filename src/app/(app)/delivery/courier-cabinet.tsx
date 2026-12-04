@@ -37,7 +37,6 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
   const [data, setData] = useState<Cabinet>(initial);
   const [busy, setBusy] = useState(false);
   const [outletId, setOutletId] = useState(outlets[0]?.value ?? "");
-  const [tip, setTip] = useState("");
   const [cash, setCash] = useState("");
   const [problem, setProblem] = useState("");
   const [route, setRoute] = useState<{ key: string; points: { lat: number; lng: number }[] } | null>(null);
@@ -162,15 +161,7 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
               {active.cashCollectedKop != null && <span className="text-xs text-olive">Принято {formatRub(active.cashCollectedKop)}</span>}
             </div>
           )}
-          {data.pay.tipsEnabled && (
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <label className="text-sm">Чаевые, ₽
-                <Input className="mt-1 w-32" inputMode="decimal" value={tip} onChange={(e) => setTip(e.target.value)} />
-              </label>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => api("POST", `/deliveries/${active.id}/tip`, { tipKop: Math.round(Number(tip.replace(",", ".")) * 100) }), "Чаевые сохранены")}>Сохранить чаевые</Button>
-              {!!active.tipKop && <span className="text-xs">{formatRub(active.tipKop)}</span>}
-            </div>
-          )}
+          {data.pay.tipsEnabled && <p className="text-sm text-muted-foreground">После доставки руководитель подтверждает уже полученные чаевые.</p>}
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <label className="text-sm">Фотоотчёт
               <Input className="mt-1 w-56" type="file" accept="image/*" onChange={(e) => {

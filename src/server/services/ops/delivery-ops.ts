@@ -194,7 +194,15 @@ export async function claimDelivery(ctx: AuthCtx, id: string) {
   return serialize(await loadDelivery(id));
 }
 
-export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null; distanceMeters?: number | null }) {
+function deliveryDistance(order: { addressLat: number | null; addressLng: number | null; outlet: { lat: number | null; lng: number | null } | null }) {
+  const values = [order.outlet?.lat, order.outlet?.lng, order.addressLat, order.addressLng];
+  if (!values.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+  const [lat, lng, addressLat, addressLng] = values as number[];
+  if (Math.abs(lat) > 90 || Math.abs(addressLat) > 90 || Math.abs(lng) > 180 || Math.abs(addressLng) > 180) return null;
+  return Math.round(distanceMeters({ lat, lng }, { lat: addressLat, lng: addressLng }));
+}
+
+export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null }) {
   const d = await loadDelivery(id);
   const role = await assertCourierOrEditor(ctx, d);
   if (d.carrier === "AGGREGATOR" && role === "own") throw forbidden("Заказ везёт курьер агрегатора");
@@ -203,18 +211,12 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
   if (role === "own" && !allowed.includes(input.status)) throw conflict(`Нельзя перевести доставку из «${d.status}» в «${input.status}»`);
   if (input.status === "PROBLEM" && !input.problemReason && !d.order.problemReason) throw badRequest("Укажите, что случилось");
   const data: Record<string, unknown> = { status: input.status, comment: input.comment ?? d.comment };
-  if (input.distanceMeters != null) data.distanceMeters = Math.max(0, Math.round(input.distanceMeters));
   if (input.status === "PICKED_UP") data.pickedUpAt = d.pickedUpAt ?? new Date();
   if (input.status === "DELIVERED") data.deliveredAt = new Date();
   if (input.status === "PROBLEM") {
     await db.order.update({ where: { id: d.orderId }, data: { problemReason: input.problemReason ?? d.order.problemReason } });
   }
-  if (input.status === "IN_TRANSIT" && !d.distanceMeters && input.distanceMeters == null && d.order.addressLat != null && d.order.addressLng != null && d.order.outlet?.lat != null && d.order.outlet?.lng != null) {
-    data.distanceMeters = Math.round(distanceMeters(
-      { lat: d.order.outlet.lat, lng: d.order.outlet.lng },
-      { lat: d.order.addressLat, lng: d.order.addressLng },
-    ));
-  }
+  if (input.status === "IN_TRANSIT" || input.status === "DELIVERED") data.distanceMeters = deliveryDistance(d.order);
   const upd = await db.delivery.update({ where: { id }, data });
   if (input.status === "PICKED_UP" || input.status === "IN_TRANSIT") {
     if (["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status)) await db.order.update({ where: { id: d.orderId }, data: { status: "DELIVERING" } });
@@ -253,16 +255,29 @@ export async function collectCash(ctx: AuthCtx, id: string, collectedKop: number
   return serialize(upd);
 }
 
-export async function setTip(ctx: AuthCtx, id: string, tipKop: number) {
+export async function setTip(ctx: AuthCtx, id: string, input: { tipKop: number; confirmed: boolean }) {
+  assertPerm(ctx, "delivery.edit");
+  if (!input.confirmed || !Number.isSafeInteger(input.tipKop) || input.tipKop < 1) throw badRequest("Подтвердите уже полученные чаевые");
   const d = await loadDelivery(id);
-  await assertCourierOrEditor(ctx, d);
-  if (tipKop < 0) throw badRequest("Чаевые не могут быть отрицательными");
+  await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
+  if (!d.courierId || d.status !== "DELIVERED" || d.carrier !== "OWN") throw conflict("Подтвердить чаевые можно после доставки своим курьером");
   const pay = d.order.outletId ? asPay(await db.deliveryPaySettings.findUnique({ where: { outletId: d.order.outletId } })) : { ...EMPTY_PAY_SETTINGS };
   if (!pay.tipsEnabled) throw conflict("Чаевые на этой точке выключены");
-  const upd = await db.delivery.update({ where: { id }, data: { tipKop: BigInt(Math.round(tipKop)), tipAt: new Date() } });
-  if (upd.status === "DELIVERED") await accrueDeliveryPay(id);
-  await audit(ctx, "delivery.tip", "delivery", id, { summary: `Чаевые по заказу №${d.order.number}` });
-  return serialize(upd);
+  const now = new Date();
+  const updated = await db.$transaction(async (tx) => {
+    const claim = await tx.delivery.updateMany({
+      where: { id, status: "DELIVERED", courierId: d.courierId, tipConfirmedAt: null },
+      data: { tipKop: BigInt(input.tipKop), tipAt: now, tipConfirmedAt: now, tipConfirmedById: ctx.user.id },
+    });
+    if (!claim.count) throw conflict("Чаевые уже подтверждены или доставка изменилась");
+    await upsertEarning({
+      key: `delivery-tip:${id}`, legalEntityId: d.order.legalEntityId, outletId: d.order.outletId, userId: d.courierId!,
+      amountKop: input.tipKop, title: `Чаевые за заказ №${d.order.number}`, kind: "TIP", sourceId: id,
+    }, tx);
+    return tx.delivery.findUniqueOrThrow({ where: { id } });
+  });
+  await audit(ctx, "delivery.tip.confirmed", "delivery", id, { summary: `Чаевые подтверждены по заказу №${d.order.number}` });
+  return serialize(updated);
 }
 
 export async function addPhoto(ctx: AuthCtx, id: string, file: File) {
@@ -322,11 +337,11 @@ export async function savePaySettings(ctx: AuthCtx, outletId: string, input: Del
   return serialize(row);
 }
 
-async function upsertEarning(row: { key: string; legalEntityId: string; outletId: string | null; userId: string; amountKop: number; title: string; kind: "TIP" | "DELIVERY_SHIFT" | "DELIVERY_ORDER" | "DELIVERY_KM"; sourceId: string }) {
+async function upsertEarning(row: { key: string; legalEntityId: string; outletId: string | null; userId: string; amountKop: number; title: string; kind: "TIP" | "DELIVERY_SHIFT" | "DELIVERY_ORDER" | "DELIVERY_KM"; sourceId: string }, tx: Pick<typeof db, "earningEntry"> = db) {
   if (row.amountKop <= 0) return;
   const month = todayMsk().slice(0, 7);
   const date = parseDateOnly(todayMsk());
-  await db.earningEntry.upsert({
+  await tx.earningEntry.upsert({
     where: { key: row.key },
     create: {
       key: row.key, legalEntityId: row.legalEntityId, outletId: row.outletId, userId: row.userId,
@@ -340,14 +355,16 @@ async function upsertEarning(row: { key: string; legalEntityId: string; outletId
 export async function accrueDeliveryPay(deliveryId: string) {
   const d = await db.delivery.findUnique({
     where: { id: deliveryId },
-    include: { order: { select: { number: true, legalEntityId: true, outletId: true } } },
+    include: { order: { select: { number: true, legalEntityId: true, outletId: true, addressLat: true, addressLng: true, outlet: { select: { lat: true, lng: true } } } } },
   });
   if (!d?.courierId || d.status !== "DELIVERED" || d.carrier !== "OWN") return;
   const pay = d.order.outletId ? asPay(await db.deliveryPaySettings.findUnique({ where: { outletId: d.order.outletId } })) : { ...EMPTY_PAY_SETTINGS };
-  const parts = orderPayout(pay, { distanceMeters: d.distanceMeters, tipKop: Number(d.tipKop) });
+  const trustedDistance = deliveryDistance(d.order);
+  const parts = orderPayout(pay, { distanceMeters: trustedDistance, tipKop: d.tipConfirmedAt ? Number(d.tipKop) : 0 });
+  if (trustedDistance !== d.distanceMeters) await db.delivery.update({ where: { id: d.id }, data: { distanceMeters: trustedDistance } });
   const base = { legalEntityId: d.order.legalEntityId, outletId: d.order.outletId, userId: d.courierId, sourceId: d.id };
   await upsertEarning({ ...base, key: `delivery-order:${d.id}`, kind: "DELIVERY_ORDER", amountKop: parts.orderKop, title: `За доставку заказа №${d.order.number}` });
-  await upsertEarning({ ...base, key: `delivery-km:${d.id}`, kind: "DELIVERY_KM", amountKop: parts.kmKop, title: `Километраж заказа №${d.order.number}` });
+  await upsertEarning({ ...base, key: `delivery-km:${d.id}`, kind: "DELIVERY_KM", amountKop: parts.kmKop, title: `Расчётное расстояние заказа №${d.order.number}` });
   await upsertEarning({ ...base, key: `delivery-tip:${d.id}`, kind: "TIP", amountKop: parts.tipKop, title: `Чаевые за заказ №${d.order.number}` });
 }
 
@@ -414,16 +431,8 @@ export async function guestTrack(token: string) {
   };
 }
 
-export async function guestTip(token: string, tipKop: number) {
-  if (tipKop < 0) throw badRequest("Чаевые не могут быть отрицательными");
-  const o = await db.order.findUnique({ where: { trackingToken: token }, include: { delivery: true } });
-  if (!o?.delivery) throw notFound("Заказ не найден");
-  if (o.delivery.carrier !== "OWN") throw conflict("Чаевые курьеру агрегатора оставляют в его приложении");
-  const pay = o.outletId ? asPay(await db.deliveryPaySettings.findUnique({ where: { outletId: o.outletId } })) : { ...EMPTY_PAY_SETTINGS };
-  if (!pay.tipsEnabled) throw conflict("Чаевые на этой точке выключены");
-  await db.delivery.update({ where: { id: o.delivery.id }, data: { tipKop: BigInt(Math.round(tipKop)), tipAt: new Date() } });
-  if (o.delivery.status === "DELIVERED") await accrueDeliveryPay(o.delivery.id);
-  return guestTrack(token);
+export function guestTip(): never {
+  throw conflict("Онлайн-чаевые ещё не подключены. Оплата не проводилась.");
 }
 
 export async function guestRate(token: string, score: number) {
