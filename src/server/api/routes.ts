@@ -30,6 +30,8 @@ import { edoRoutes } from "./routes-edo";
 import { coachRoutes } from "./routes-coach";
 import * as recovery from "../services/recovery";
 import { hitShared, LIMITS } from "../rate-limit";
+import { notifyPurchaseApprovers, pairTelegram, unlinkTelegram } from "../telegram/service";
+import { PAIR_CODE } from "../telegram/config";
 
 const ok = { ok: true };
 
@@ -71,6 +73,10 @@ export const routes: RouteDef[] = [
   r({ method: "GET", path: "/auth/sessions", tag: "Auth", summary: "Активные сессии", handler: ({ ctx }) => auth.listSessions(ctx) }),
   r({ method: "DELETE", path: "/auth/sessions/:id", tag: "Auth", summary: "Завершить сессию", handler: ({ ctx, params }) => auth.revokeSession(ctx, params.id) }),
   r({ method: "PATCH", path: "/me/preferences", tag: "Auth", summary: "Состав виджетов главной", body: S.preferencesSchema, handler: ({ ctx, body }) => users.savePreferences(ctx, body.dashboardWidgets) }),
+
+  r({ method: "POST", path: "/me/telegram", tag: "Telegram", summary: "Привязать Telegram", maxBodyBytes: 512, body: z.object({ code: z.string().regex(PAIR_CODE) }), handler: ({ ctx, body }) => pairTelegram(ctx, body.code) }),
+  r({ method: "DELETE", path: "/me/telegram", tag: "Telegram", summary: "Отключить Telegram", handler: ({ ctx }) => unlinkTelegram(ctx) }),
+  r({ method: "POST", path: "/purchase-orders/:id/telegram-review", tag: "Telegram", summary: "Уведомить согласующих о закупке", maxBodyBytes: 512, handler: ({ ctx, params }) => notifyPurchaseApprovers(ctx, params.id) }),
 
   // ── Пользователи ──
   r({ method: "GET", path: "/users", tag: "Users", summary: "Список пользователей", handler: ({ ctx }) => users.listUsers(ctx) }),

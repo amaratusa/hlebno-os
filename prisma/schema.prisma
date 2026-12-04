@@ -135,6 +135,7 @@ model User {
   sessions    Session[]
   memberships UserLegalEntity[]
   auditLogs   AuditLog[]
+  telegramLink TelegramLink?
 
   createdProjects  OpeningProject[]     @relation("ProjectCreator")
   responsibleItems BudgetItem[]         @relation("ItemResponsible")
@@ -1085,6 +1086,7 @@ model PurchaseOrder {
   lines     PurchaseOrderLine[]
   movements StockMovement[]
   edoDocuments EdoDocument[]
+  telegramNotices TelegramPurchaseNotice[]
 
   @@unique([number])
   @@index([supplierId, date])
@@ -2756,4 +2758,33 @@ model RoleCoachTask {
 
   @@unique([userId, date, metric])
   @@index([legalEntityId, date])
+}
+
+// Telegram — только opt-in уведомления. Право принять решение остаётся в ОС.
+model TelegramLink {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatId String @unique
+  linkedAt DateTime @default(now())
+  purchaseNotices TelegramPurchaseNotice[]
+}
+
+model TelegramPairCode {
+  chatId String @id
+  codeHash String @unique
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model TelegramPurchaseNotice {
+  orderId String
+  order PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId String
+  link TelegramLink @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  reservedAt DateTime @default(now())
+  deliveredAt DateTime?
+
+  @@id([orderId, userId])
+  @@index([userId, reservedAt])
 }

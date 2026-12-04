@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/api-client";
 
-export function LoginForm({ initialStep, next = "/" }: { initialStep: "password" | "2fa" | "setup"; next?: "/" | "/pos" }) {
+export function LoginForm({ initialStep, next = "/" }: { initialStep: "password" | "2fa" | "setup"; next?: string }) {
   const [step, setStep] = useState(initialStep);
   const [enrollment, setEnrollment] = useState<{ secret: string; uri: string; qr: string } | null>(null);
   const [backup, setBackup] = useState(false);
