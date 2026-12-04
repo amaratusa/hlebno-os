@@ -8,12 +8,12 @@ import { api } from "@/lib/api-client";
 import { DemoMap, MapCaption, type MapPoint } from "@/components/delivery/demo-map";
 
 type Data = {
-  number: number; status: string; statusLabel: string; paymentStatus: string; isDelivery: boolean;
+  number: number; status: string; statusLabel: string; paymentStatus: string | null; isDelivery: boolean;
   carrier: string | null; aggregator: boolean; aggregatorName: string | null;
   address: string | null; addressLat: number | null; addressLng: number | null;
   outlet: { name: string; address: string | null; lat: number | null; lng: number | null } | null;
-  dueAt: string | Date | null; totalKop: number; lines: { name: string; qtyMilli: number; amountKop: number }[];
-  courier: { lat: number | null; lng: number | null; lastLat: number | null; lastLng: number | null; stale: boolean; note: string } | null;
+  dueAt: string | Date | null; totalKop: number | null; lines: { name: string; qtyMilli: number; amountKop: number }[];
+  courier: { lat: number | null; lng: number | null; stale: boolean; note: string } | null;
   deliveredAt: string | Date | null;
 };
 
@@ -25,7 +25,6 @@ export function TrackView({ token, data: initial }: { token: string; data: Data 
     if (data.addressLat != null && data.addressLng != null) p.push({ lat: data.addressLat, lng: data.addressLng, label: data.address ?? "Адрес", kind: "guest" });
     const c = data.courier;
     if (c?.lat != null && c.lng != null) p.push({ lat: c.lat, lng: c.lng, label: "Курьер", kind: "courier" });
-    else if (c?.stale && c.lastLat != null && c.lastLng != null) p.push({ lat: c.lastLat, lng: c.lastLng, label: "Последнее место курьера", kind: "courier" });
     return p;
   }, [data]);
 
@@ -39,7 +38,7 @@ export function TrackView({ token, data: initial }: { token: string; data: Data 
       <div className="text-sm text-muted-foreground">ХЛЕБНО</div>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">Заказ №{data.number}</h1>
       <p className="mt-2 text-lg">{data.statusLabel}</p>
-      <p className="text-sm text-muted-foreground">{formatRub(data.totalKop)}{data.address ? ` · ${data.address}` : ""}</p>
+      {data.totalKop !== null && <p className="text-sm text-muted-foreground">{formatRub(data.totalKop)}{data.address ? ` · ${data.address}` : ""}</p>}
       {data.aggregator && (
         <p className="mt-3 rounded-lg border bg-muted/40 p-3 text-sm">Дальше заказ везёт курьер {data.aggregatorName ?? "агрегатора"}. Следить за ним можно в их приложении. Здесь показываем только шаги кухни.</p>
       )}

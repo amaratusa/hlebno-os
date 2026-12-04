@@ -34,6 +34,28 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(track.data.aggregator).toBe(false);
   });
 
+  it("ссылка скрывает устаревшие координаты и данные после доставки, затем истекает", async () => {
+    const o = await owner.call("POST", "/orders", {
+      legalEntityId: entityId, outletId, isDelivery: true, address: "Тестовый адрес", addressLat: 59.936, addressLng: 30.314,
+      lines: [{ name: "Тестовая позиция", qtyMilli: 1000, priceKop: 15000 }],
+    });
+    expect(o.status).toBe(201);
+    const url = `/public/track/${o.data.trackingToken}`;
+    await db.delivery.update({ where: { id: o.data.delivery.id }, data: { lastLat: 59.94, lastLng: 30.31, lastLocatedAt: new Date(Date.now() - 10 * 60_000) } });
+    const stale = await client().call("GET", url);
+    expect(stale.data.courier).toMatchObject({ stale: true, lat: null, lng: null });
+    expect(stale.data.courier).not.toHaveProperty("lastLat");
+    expect(stale.res.headers.get("cache-control")).toBe("no-store");
+    await db.order.update({ where: { id: o.data.id }, data: { status: "DONE" } });
+    await db.delivery.update({ where: { id: o.data.delivery.id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
+    const finished = await client().call("GET", url);
+    expect(finished.status).toBe(200);
+    expect(finished.data).toMatchObject({ status: "DONE", address: null, addressLat: null, addressLng: null, lines: [], totalKop: null, courier: null });
+    await db.delivery.update({ where: { id: o.data.delivery.id }, data: { deliveredAt: new Date(Date.now() - 25 * 60 * 60_000) } });
+    expect((await client().call("GET", url)).status).toBe(404);
+    expect((await client().call("POST", `${url}/rating`, { score: 5 })).status).toBe(404);
+  });
+
   it("круговая зона подставляется по координатам", async () => {
     const z = await owner.call("POST", "/delivery-zones", {
       name: `Круг ${RUN}`, priceKop: 25000, minOrderKop: 0, outletId,

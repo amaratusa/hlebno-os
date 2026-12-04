@@ -10,6 +10,7 @@ import { readStoredFile, writeStoredFile } from "../media-storage";
 import { assertUploadsAllowed, deliveryEmulatorEnabled } from "../../demo";
 import { todayMsk, parseDateOnly } from "@/lib/dates";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
+import { trackingPrivacy } from "@/lib/delivery/tracking-privacy";
 import { distanceMeters, pickZoneForPoint } from "@/lib/delivery/geo";
 import { EMPTY_PAY_SETTINGS, orderPayout, shiftPayout, type DeliveryPaySettingsInput } from "@/lib/delivery/pay";
 import { AGGREGATOR_FLOW, COURIER_STATUSES, DELIVERY_FLOW, fromAggregatorStatus, toAggregatorStatus, type AggregatorStatus } from "@/lib/delivery/status";
@@ -397,33 +398,35 @@ export async function guestTrack(token: string) {
     },
   });
   if (!o || (o.deliverySimulation && !deliveryEmulatorEnabled())) throw notFound("Заказ не найден");
+  const now = Date.now();
+  const privacy = trackingPrivacy(o, now);
+  if (!privacy.active) throw notFound("Заказ не найден");
   const own = o.delivery?.carrier === "OWN";
-  const fresh = o.delivery?.lastLocatedAt && Date.now() - o.delivery.lastLocatedAt.getTime() < 5 * 60_000;
+  const age = o.delivery?.lastLocatedAt ? now - o.delivery.lastLocatedAt.getTime() : Infinity;
+  const fresh = age >= 0 && age < 5 * 60_000;
   return {
     number: o.number,
     status: o.status,
     statusLabel: GUEST_PUBLIC[o.status as keyof typeof GUEST_PUBLIC] ?? o.status,
-    paymentStatus: o.paymentStatus,
+    paymentStatus: privacy.closed ? null : o.paymentStatus,
     isDelivery: o.isDelivery,
     carrier: o.delivery?.carrier ?? null,
     aggregator: o.delivery?.carrier === "AGGREGATOR",
     aggregatorName: o.source === "YANDEX_EDA" ? "Яндекс Еда" : o.source === "KUPER" ? "Купер" : null,
-    address: o.address,
-    addressLat: o.addressLat,
-    addressLng: o.addressLng,
-    outlet: o.outlet,
-    dueAt: o.dueAt,
-    totalKop: Number(o.totalKop),
-    lines: o.lines.map((l) => ({ name: l.name, qtyMilli: l.qtyMilli, amountKop: Number(l.amountKop) })),
+    address: privacy.closed ? null : o.address,
+    addressLat: privacy.closed ? null : o.addressLat,
+    addressLng: privacy.closed ? null : o.addressLng,
+    outlet: privacy.closed ? null : o.outlet,
+    dueAt: privacy.closed ? null : o.dueAt,
+    totalKop: privacy.closed ? null : Number(o.totalKop),
+    lines: privacy.closed ? [] : o.lines.map((l) => ({ name: l.name, qtyMilli: l.qtyMilli, amountKop: Number(l.amountKop) })),
     demoMap: true,
-    courier: own && o.delivery && !["DELIVERED", "CANCELLED", "FAILED"].includes(o.delivery.status)
+    courier: own && o.delivery && !privacy.closed
       ? {
           lat: fresh ? o.delivery.lastLat : null,
           lng: fresh ? o.delivery.lastLng : null,
           at: fresh ? o.delivery.lastLocatedAt : null,
           stale: !fresh && !!(o.delivery.lastLat && o.delivery.lastLng),
-          lastLat: o.delivery.lastLat,
-          lastLng: o.delivery.lastLng,
           note: "Точка курьера обновляется, только когда приложение открыто на экране.",
         }
       : null,
@@ -438,7 +441,8 @@ export function guestTip(): never {
 export async function guestRate(token: string, score: number) {
   if (!Number.isInteger(score) || score < 1 || score > 5) throw badRequest("Оценка от 1 до 5");
   const o = await db.order.findUnique({ where: { trackingToken: token }, include: { delivery: true } });
-  if (!o?.delivery || (o.deliverySimulation && !deliveryEmulatorEnabled())) throw notFound("Заказ не найден");
+  if (!o?.delivery || (o.deliverySimulation && !deliveryEmulatorEnabled()) || !trackingPrivacy(o).active) throw notFound("Заказ не найден");
+  if (o.status !== "DONE" || o.delivery.status !== "DELIVERED") throw conflict("Оценка доступна после завершения доставки");
   if (o.delivery.carrier !== "OWN") throw conflict("Оценку курьера агрегатора оставляют в его приложении");
   await db.delivery.update({ where: { id: o.delivery.id }, data: { ratingScore: score, ratingAt: new Date() } });
   return guestTrack(token);
