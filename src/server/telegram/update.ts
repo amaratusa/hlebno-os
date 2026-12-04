@@ -17,7 +17,7 @@ export function privateCommand(input: unknown, username: string, now = Date.now(
   if (!parsed.success) return null;
   const { update_id, message } = parsed.data;
   if (message.chat.id !== message.from.id || Math.abs(now - message.date * 1000) > 5 * 60_000) return null;
-  const match = /^\/(start|help|link|status|pending|unlink)(?:@([A-Za-z0-9_]+))?$/.exec(message.text.trim());
+  const match = /^\/(start|help|link|status|pending|done|unlink)(?:@([A-Za-z0-9_]+))?$/.exec(message.text.trim());
   if (!match || (match[2] && match[2].toLowerCase() !== username.toLowerCase())) return null;
   return { id: update_id, chatId: String(message.chat.id), command: match[1] };
 }

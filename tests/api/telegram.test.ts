@@ -98,6 +98,10 @@ describe("Telegram: подпись не переносится из ОС", () =>
     const approval = await managerA.c.call("POST", `${path}/approve`);
     expect(approval.status).toBe(200);
     expect(approval.data.status).toBe("APPROVED");
+    expect((await command(80001, "/done")).status).toBe(204);
+    expect(sent.at(-1)?.reply_markup?.inline_keyboard).toHaveLength(1);
+    expect((await command(80002, "/done")).status).toBe(204);
+    expect(sent.at(-1)?.reply_markup).toBeUndefined();
     expect((await command(80001, "/pending")).status).toBe(204);
     expect(sent.at(-1)?.reply_markup).toBeUndefined();
     expect((await keeper.c.call("POST", `${path}/telegram-review`)).status).toBe(409);

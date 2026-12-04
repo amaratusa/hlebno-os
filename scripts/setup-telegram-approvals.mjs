@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 /** Run only from a trusted terminal; inject secrets via environment, not argv. */
 const token = process.env.TELEGRAM_APPROVALS_BOT_TOKEN;
 const username = process.env.TELEGRAM_APPROVALS_BOT_USERNAME;
@@ -9,9 +11,11 @@ if (!token || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token) || !username ||
   process.exit(1);
 }
 async function tg(method, body) {
+  const multipart = body instanceof FormData;
   const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(8000), headers: { "content-type": "application/json" },
-    body: JSON.stringify(body ?? {}),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
+    headers: multipart ? undefined : { "content-type": "application/json" },
+    body: multipart ? body : JSON.stringify(body ?? {}),
   });
   const result = await response.json();
   if (!response.ok || result.ok !== true) throw new Error(`Telegram отклонил ${method}`);
@@ -35,12 +39,21 @@ try {
   await tg("setMyCommands", { commands: [
     { command: "start", description: "Что умеет бот" },
     { command: "link", description: "Код для подключения профиля" },
-    { command: "pending", description: "Заявки на согласование" },
+    { command: "pending", description: "Ждут согласования" },
+    { command: "done", description: "Недавно согласованы" },
     { command: "status", description: "Проверить привязку" },
     { command: "unlink", description: "Отключить уведомления" },
   ] });
+  await tg("setMyName", { name: "ХЛЕБНО ОС" });
+  await tg("setMyShortDescription", { short_description: "Закупки ХЛЕБНО. Личные уведомления, согласования и переход в рабочий кабинет." });
+  await tg("setMyDescription", { description: "Бот команды ХЛЕБНО. Пришлёт уведомление о закупке и покажет, какие заявки ждут решения и какие уже согласованы. Откройте заявку в ХЛЕБНО ОС, чтобы проверить позиции и подтвердить её. Бот не запрашивает пароли, не оплачивает счета и не подписывает документы." });
+  const image = await readFile(new URL("../assets/telegram/xlebno-os-avatar.jpg", import.meta.url));
+  const form = new FormData();
+  form.set("photo", JSON.stringify({ type: "static", photo: "attach://avatar" }));
+  form.set("avatar", new Blob([image], { type: "image/jpeg" }), "xlebno-os-avatar.jpg");
+  await tg("setMyProfilePhoto", form);
   if ((await tg("getWebhookInfo")).url !== endpoint.href) throw new Error("verification");
-  console.log(`@${me.username}: endpoint проверен, webhook и меню команд настроены.`);
+  console.log(`@${me.username}: endpoint проверен, webhook, профиль и меню команд настроены.`);
 } catch {
   // Любая диагностическая ошибка может включать URL с токеном; наружу отдаём только фиксированный текст.
   console.error("Подключение не подтверждено. Проверьте владельца бота, наличие старого webhook, доступность HTTPS-маршрута и совпадение секретов.");
