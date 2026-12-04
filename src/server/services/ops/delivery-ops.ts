@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
 import { audit } from "../../audit";
-import { assertAnyPerm, assertEntity, assertPerm, can, type AuthCtx } from "../../auth/context";
+import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
+import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import { safeFileName, MAX_UPLOAD_BYTES } from "../attachments";
@@ -61,29 +62,43 @@ async function loadDelivery(id: string) {
   return d;
 }
 
-function assertCourierOrEditor(ctx: AuthCtx, d: { courierId: string | null; order: { legalEntityId: string } }) {
-  assertEntity(ctx, d.order.legalEntityId);
-  const full = can(ctx, "delivery.edit");
-  if (full) return "edit" as const;
-  assertAnyPerm(ctx, "delivery.own");
+export async function fixedOutlet(ctx: AuthCtx) {
+  const assigned = await assignedOutlet(ctx);
+  const terminal = ctx.posSessionOutletId ?? ctx.terminal?.outletId ?? null;
+  if (assigned && terminal && assigned.id !== terminal) throw forbidden("Доступна только назначенная точка");
+  return assigned?.id ?? terminal;
+}
+
+export async function currentCourierShift(ctx: AuthCtx) {
+  return db.courierShift.findFirst({
+    where: { userId: ctx.user.id, endedAt: null, legalEntityId: { in: ctx.legalEntityIds } },
+    include: { outlet: { select: { id: true, name: true, address: true, lat: true, lng: true, legalEntityId: true } } },
+    orderBy: { startedAt: "desc" },
+  });
+}
+
+async function assertCourierOrEditor(ctx: AuthCtx, d: { courierId: string | null; order: { legalEntityId: string; outletId: string | null } }) {
+  await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
+  if (can(ctx, "delivery.edit")) return "edit" as const;
+  assertPerm(ctx, "delivery.own");
   if (d.courierId !== ctx.user.id) throw forbidden("Это не ваша доставка");
+  const shift = await currentCourierShift(ctx);
+  if (!shift || shift.outletId !== d.order.outletId) throw forbidden("Доставка недоступна на текущей смене");
   return "own" as const;
 }
 
 export async function getCabinet(ctx: AuthCtx) {
   assertAnyPerm(ctx, "delivery.own", "delivery.view");
-  const shift = await db.courierShift.findFirst({
-    where: { userId: ctx.user.id, endedAt: null },
-    include: { outlet: { select: { id: true, name: true, address: true, lat: true, lng: true, legalEntityId: true } } },
-    orderBy: { startedAt: "desc" },
-  });
+  const scoped = await fixedOutlet(ctx);
+  const foundShift = await currentCourierShift(ctx);
+  const shift = foundShift && (!scoped || foundShift.outletId === scoped) ? foundShift : null;
   const pay = shift ? asPay(await db.deliveryPaySettings.findUnique({ where: { outletId: shift.outletId } })) : { ...EMPTY_PAY_SETTINGS };
   const own = !can(ctx, "delivery.view");
-  const active = await db.delivery.findMany({
+  const active = own && !shift ? [] : await db.delivery.findMany({
     where: {
       carrier: "OWN",
       status: { in: ["ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"] },
-      order: { legalEntityId: { in: ctx.legalEntityIds } },
+      order: { legalEntityId: { in: ctx.legalEntityIds }, ...((own && shift) || scoped ? { outletId: own ? shift!.outletId : scoped } : {}) },
       ...(own ? { courierId: ctx.user.id } : {}),
     },
     include: {
@@ -104,6 +119,13 @@ export async function getCabinet(ctx: AuthCtx) {
 
 export async function listAvailable(ctx: AuthCtx, outletId?: string | null) {
   assertAnyPerm(ctx, "delivery.own", "delivery.edit", "delivery.view");
+  const own = !can(ctx, "delivery.view") && !can(ctx, "delivery.edit");
+  const fixed = await fixedOutlet(ctx);
+  const shift = own ? await currentCourierShift(ctx) : null;
+  if (own && !shift) return [];
+  const allowedOutlet = shift?.outletId ?? fixed;
+  if ((fixed && allowedOutlet !== fixed) || (allowedOutlet && outletId && outletId !== allowedOutlet)) throw forbidden("Доступна только назначенная точка");
+  const filteredOutlet = allowedOutlet ?? outletId;
   const rows = await db.delivery.findMany({
     where: {
       carrier: "OWN",
@@ -113,11 +135,11 @@ export async function listAvailable(ctx: AuthCtx, outletId?: string | null) {
         legalEntityId: { in: ctx.legalEntityIds },
         isDelivery: true,
         status: "READY",
-        ...(outletId ? { outletId } : {}),
+        ...(filteredOutlet ? { outletId: filteredOutlet } : {}),
       },
     },
     include: {
-      order: { select: { id: true, number: true, address: true, addressLat: true, addressLng: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, customer: { select: { name: true, phone: true } }, zone: { select: { name: true } }, outlet: { select: { id: true, name: true, lat: true, lng: true } }, lines: { select: { name: true, qtyMilli: true, amountKop: true } } } },
+      order: { select: { id: true, number: true, dueAt: true, totalKop: true, paymentStatus: true, zone: { select: { name: true } }, outlet: { select: { id: true, name: true, lat: true, lng: true } }, ...(own ? {} : { address: true, addressLat: true, addressLng: true, comment: true, customer: { select: { name: true, phone: true } }, lines: { select: { name: true, qtyMilli: true, amountKop: true } } }) } },
     },
     orderBy: [{ scheduledAt: "asc" }, { createdAt: "asc" }],
     take: 100,
@@ -129,7 +151,9 @@ export async function openShift(ctx: AuthCtx, outletId: string) {
   assertAnyPerm(ctx, "delivery.own", "delivery.edit");
   const outlet = await db.outlet.findUnique({ where: { id: outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
+  const worker = await db.employee.findUnique({ where: { userId: ctx.user.id }, select: { outletId: true, status: true } });
+  if (!can(ctx, "delivery.edit") && worker && (worker.status !== "ACTIVE" || (worker.outletId && worker.outletId !== outlet.id))) throw forbidden("Смену можно открыть только на назначенной точке");
   const existing = await db.courierShift.findFirst({ where: { userId: ctx.user.id, endedAt: null } });
   if (existing) throw conflict("Смена уже открыта");
   const row = await db.courierShift.create({ data: { userId: ctx.user.id, outletId, legalEntityId: outlet.legalEntityId } });
@@ -141,6 +165,7 @@ export async function closeShift(ctx: AuthCtx) {
   assertAnyPerm(ctx, "delivery.own", "delivery.edit");
   const shift = await db.courierShift.findFirst({ where: { userId: ctx.user.id, endedAt: null }, include: { outlet: true } });
   if (!shift) throw conflict("Открытой смены нет");
+  await assertOutlet(ctx, shift.outletId, shift.legalEntityId);
   const open = await db.delivery.count({
     where: { courierId: ctx.user.id, status: { in: ["ASSIGNED", "PICKED_UP", "IN_TRANSIT", "PROBLEM"] } },
   });
@@ -153,15 +178,15 @@ export async function closeShift(ctx: AuthCtx) {
 
 export async function claimDelivery(ctx: AuthCtx, id: string) {
   assertPerm(ctx, "delivery.own");
-  const shift = await db.courierShift.findFirst({ where: { userId: ctx.user.id, endedAt: null } });
+  const shift = await currentCourierShift(ctx);
   if (!shift) throw conflict("Откройте смену, чтобы взять заказ");
   const d = await loadDelivery(id);
-  assertEntity(ctx, d.order.legalEntityId);
+  await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   if (d.carrier !== "OWN") throw conflict("Этот заказ везёт курьер агрегатора");
   if (d.order.status !== "READY") throw conflict("Заказ ещё не готов к выдаче курьеру");
-  if (d.order.outletId && d.order.outletId !== shift.outletId) throw conflict("Заказ другой точки");
+  if (d.order.outletId !== shift.outletId) throw forbidden("Заказ другой точки");
   const upd = await db.delivery.updateMany({
-    where: { id, courierId: null, status: "PLANNED", carrier: "OWN" },
+    where: { id, courierId: null, status: "PLANNED", carrier: "OWN", order: { outletId: shift.outletId, legalEntityId: shift.legalEntityId, status: "READY" } },
     data: { courierId: ctx.user.id, status: "ASSIGNED" },
   });
   if (!upd.count) throw conflict("Заказ уже взял другой курьер");
@@ -171,7 +196,7 @@ export async function claimDelivery(ctx: AuthCtx, id: string) {
 
 export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null; distanceMeters?: number | null }) {
   const d = await loadDelivery(id);
-  const role = assertCourierOrEditor(ctx, d);
+  const role = await assertCourierOrEditor(ctx, d);
   if (d.carrier === "AGGREGATOR" && role === "own") throw forbidden("Заказ везёт курьер агрегатора");
   if (role === "own" && !COURIER_STATUSES.includes(input.status as never)) throw forbidden("Курьер может отметить только забор, путь, доставку, проблему или неудачу");
   const allowed = DELIVERY_FLOW[d.status] ?? [];
@@ -206,7 +231,7 @@ export async function pingLocation(ctx: AuthCtx, input: { lat: number; lng: numb
   assertPerm(ctx, "delivery.own");
   if (!Number.isFinite(input.lat) || !Number.isFinite(input.lng)) throw badRequest("Некорректные координаты");
   const d = await loadDelivery(input.deliveryId);
-  if (d.courierId !== ctx.user.id) throw forbidden("Это не ваша доставка");
+  if (await assertCourierOrEditor(ctx, d) !== "own" || d.courierId !== ctx.user.id) throw forbidden("Это не ваша доставка");
   if (d.carrier !== "OWN") throw forbidden("Координаты своего курьера для заказа агрегатора не передаются");
   const upd = await db.delivery.update({
     where: { id: d.id },
@@ -217,7 +242,7 @@ export async function pingLocation(ctx: AuthCtx, input: { lat: number; lng: numb
 
 export async function collectCash(ctx: AuthCtx, id: string, collectedKop: number) {
   const d = await loadDelivery(id);
-  assertCourierOrEditor(ctx, d);
+  await assertCourierOrEditor(ctx, d);
   if (d.carrier !== "OWN") throw conflict("Наложенный платёж по заказу агрегатора принимает агрегатор");
   if (collectedKop < 0) throw badRequest("Сумма не может быть отрицательной");
   const upd = await db.delivery.update({
@@ -230,7 +255,7 @@ export async function collectCash(ctx: AuthCtx, id: string, collectedKop: number
 
 export async function setTip(ctx: AuthCtx, id: string, tipKop: number) {
   const d = await loadDelivery(id);
-  assertCourierOrEditor(ctx, d);
+  await assertCourierOrEditor(ctx, d);
   if (tipKop < 0) throw badRequest("Чаевые не могут быть отрицательными");
   const pay = d.order.outletId ? asPay(await db.deliveryPaySettings.findUnique({ where: { outletId: d.order.outletId } })) : { ...EMPTY_PAY_SETTINGS };
   if (!pay.tipsEnabled) throw conflict("Чаевые на этой точке выключены");
@@ -242,7 +267,7 @@ export async function setTip(ctx: AuthCtx, id: string, tipKop: number) {
 
 export async function addPhoto(ctx: AuthCtx, id: string, file: File) {
   const d = await loadDelivery(id);
-  assertCourierOrEditor(ctx, d);
+  await assertCourierOrEditor(ctx, d);
   if (d.carrier !== "OWN") throw conflict("Фотоотчёт нужен только для своей доставки");
   if (!PHOTO_MIME.has(file.type)) throw badRequest("Нужна фотография (JPEG, PNG, WebP или HEIC)");
   if (file.size > MAX_UPLOAD_BYTES) throw badRequest("Файл больше 15 МБ");
@@ -259,8 +284,8 @@ export async function readPhoto(ctx: AuthCtx, photoId: string) {
   assertAnyPerm(ctx, "delivery.own", "delivery.view", "orders.view");
   const p = await db.deliveryPhoto.findUnique({ where: { id: photoId }, include: { delivery: { include: { order: true } } } });
   if (!p) throw notFound("Фото не найдено");
-  assertEntity(ctx, p.delivery.order.legalEntityId);
-  if (!can(ctx, "delivery.view") && !can(ctx, "orders.view") && p.delivery.courierId !== ctx.user.id) throw forbidden();
+  await assertOutlet(ctx, p.delivery.order.outletId, p.delivery.order.legalEntityId);
+  if (!can(ctx, "delivery.view") && !can(ctx, "orders.view")) await assertCourierOrEditor(ctx, p.delivery);
   const buf = await readStoredFile(p.storageKey);
   if (!buf) throw notFound("Файл отсутствует в хранилище");
   return { buf, mimeType: p.mimeType, fileName: p.fileName };
@@ -270,7 +295,11 @@ export async function getPaySettings(ctx: AuthCtx, outletId: string) {
   assertAnyPerm(ctx, "earnings.manage", "delivery.edit", "earnings.own");
   const outlet = await db.outlet.findUnique({ where: { id: outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
+  if (!can(ctx, "earnings.manage") && !can(ctx, "delivery.edit")) {
+    assertPerm(ctx, "delivery.own");
+    if ((await currentCourierShift(ctx))?.outletId !== outlet.id) throw forbidden("Доступна только точка открытой смены");
+  }
   const row = await db.deliveryPaySettings.findUnique({ where: { outletId } });
   return { outlet: { id: outlet.id, name: outlet.name }, settings: row ? serialize(row) : { ...EMPTY_PAY_SETTINGS, outletId, legalEntityId: outlet.legalEntityId } };
 }
@@ -279,7 +308,7 @@ export async function savePaySettings(ctx: AuthCtx, outletId: string, input: Del
   assertAnyPerm(ctx, "earnings.manage", "delivery.edit");
   const outlet = await db.outlet.findUnique({ where: { id: outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
   const data = {
     legalEntityId: outlet.legalEntityId,
     shiftEnabled: input.shiftEnabled, shiftKop: BigInt(Math.max(0, Math.round(input.shiftKop))),
@@ -417,7 +446,7 @@ export async function emulatorCreate(ctx: AuthCtx, input: {
   assertAnyPerm(ctx, "delivery.edit", "orders.edit", "integrations.manage");
   const outlet = await db.outlet.findUnique({ where: { id: input.outletId } });
   if (!outlet) throw notFound("Точка не найдена");
-  assertEntity(ctx, outlet.legalEntityId);
+  await assertOutlet(ctx, outlet.id, outlet.legalEntityId);
   if (!input.lines.length) throw badRequest("Добавьте позиции");
   const ext = `emu-${input.source.toLowerCase()}-${randomUUID().slice(0, 8)}`;
   const lines = input.lines.map((l) => ({ name: l.name, qtyMilli: l.qtyMilli, priceKop: BigInt(l.priceKop), amountKop: BigInt(Math.round((l.qtyMilli * l.priceKop) / 1000)) }));
@@ -454,7 +483,7 @@ export async function emulatorAdvance(ctx: AuthCtx, orderId: string, status: Agg
   assertAnyPerm(ctx, "delivery.edit", "orders.edit", "integrations.manage");
   const o = await db.order.findUnique({ where: { id: orderId }, include: { delivery: true } });
   if (!o) throw notFound("Заказ не найден");
-  assertEntity(ctx, o.legalEntityId);
+  await assertOutlet(ctx, o.outletId, o.legalEntityId);
   if (o.source !== "YANDEX_EDA" && o.source !== "KUPER") throw conflict("Это не заказ эмулятора агрегатора");
   const current = toAggregatorStatus(o.status, o.delivery?.status ?? null);
   if (!AGGREGATOR_FLOW[current].includes(status)) throw conflict(`Нельзя перевести статус агрегатора из «${current}» в «${status}»: только соседний шаг`);
@@ -473,8 +502,9 @@ export async function emulatorAdvance(ctx: AuthCtx, orderId: string, status: Agg
 
 export async function kitchenInbox(ctx: AuthCtx) {
   assertPerm(ctx, "orders.view");
+  const scoped = await fixedOutlet(ctx);
   const rows = await db.order.findMany({
-    where: { legalEntityId: { in: ctx.legalEntityIds }, status: { in: ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"] } },
+    where: { legalEntityId: { in: ctx.legalEntityIds }, ...(scoped ? { outletId: scoped } : {}), status: { in: ["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERING"] } },
     include: {
       outlet: { select: { id: true, name: true } },
       customer: { select: { id: true, name: true, phone: true } },

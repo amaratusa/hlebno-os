@@ -20,6 +20,7 @@ type OrderInfo = {
   id: string; number: number; address: string | null; addressLat: number | null; addressLng: number | null;
   dueAt: string | null; totalKop: number; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; comment: string | null; trackingToken?: string | null;
   customer: { name: string; phone: string | null } | null;
+  zone?: { name: string } | null;
   outlet?: { id: string; name: string; lat: number | null; lng: number | null; address?: string | null } | null;
   lines?: { name: string; qtyMilli: number; amountKop: number }[];
 };
@@ -197,7 +198,7 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
               {data.available.map((r) => (
                 <div key={r.id} className="rounded-xl border p-3">
                   <div className="font-medium">Заказ №{r.order.number}</div>
-                  <div className="mt-1 text-sm">{r.order.address}</div>
+                  <div className="mt-1 text-sm">{r.order.zone?.name ?? "Адрес откроется после назначения"}</div>
                   <div className="text-xs text-muted-foreground">{formatRub(r.order.totalKop)} · {ORDER_PAYMENT_LABELS[r.order.paymentStatus]}{r.order.dueAt ? ` · к ${formatDateTime(r.order.dueAt)}` : ""}</div>
                   <Button className="mt-2" size="sm" disabled={busy} onClick={() => act(() => api("POST", `/deliveries/${r.id}/claim`), "Заказ ваш")}>Взять заказ</Button>
                 </div>

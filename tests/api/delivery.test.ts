@@ -97,6 +97,37 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect(shiftPay?.amountKop).toBe(BigInt(40000));
   });
 
+  it("контакты открываются после назначения, управляющий ограничен своей точкой", async () => {
+    const other = await db.outlet.create({ data: { legalEntityId: entityId, name: `Проверка точки ${RUN}`, city: "СПб", status: "OPEN" } });
+    const newReady = async (point: string, address: string) => {
+      const o = await owner.call("POST", "/orders", { legalEntityId: entityId, outletId: point, isDelivery: true, address, lines: [{ name: "Демо", qtyMilli: 1000, priceKop: 1000 }] });
+      expect(o.status).toBe(201);
+      for (const status of ["CONFIRMED", "IN_PRODUCTION", "READY"]) expect((await owner.call("POST", `/orders/${o.data.id}/status`, { status })).status).toBe(200);
+      return o.data;
+    };
+    const own = await newReady(outletId, "Тестовый адрес A");
+    const foreign = await newReady(other.id, "Тестовый адрес Б");
+    const { c: courier } = await userClient("COURIER", { entities: [entityId] });
+    expect((await courier.call("GET", "/courier/available")).data).toEqual([]);
+    expect((await courier.call("POST", "/courier/shift/open", { outletId })).status).toBe(201);
+    const all = await courier.call("GET", "/courier/available");
+    expect(all.data.some((r: { id: string }) => r.id === foreign.delivery.id)).toBe(false);
+    const ready = all.data.find((r: { id: string }) => r.id === own.delivery.id);
+    expect(ready.order).not.toHaveProperty("address");
+    expect(ready.order).not.toHaveProperty("customer");
+    expect((await courier.call("GET", `/courier/available?outletId=${other.id}`)).status).toBe(403);
+    const claim = await courier.call("POST", `/deliveries/${own.delivery.id}/claim`);
+    expect(claim.data.order.address).toBe("Тестовый адрес A");
+    const { c: manager, user } = await userClient("OUTLET_MANAGER", { entities: [entityId] });
+    await db.employee.create({ data: { userId: user.id, legalEntityId: entityId, outletId: other.id, fullName: "Тестовый управляющий", position: "Управляющий" } });
+    const cabinet = await manager.call("GET", "/courier/cabinet");
+    expect(cabinet.data.active.some((r: { id: string }) => r.id === own.delivery.id)).toBe(false);
+    const kitchen = await manager.call("GET", "/orders/kitchen");
+    expect(kitchen.data.some((r: { id: string }) => r.id === own.id)).toBe(false);
+    expect(kitchen.data.some((r: { id: string }) => r.id === foreign.id)).toBe(true);
+    expect((await manager.call("POST", `/deliveries/${own.delivery.id}/cash`, { collectedKop: 1000 })).status).toBe(403);
+  });
+
   it("эмулятор агрегатора не отдаёт заказ своему курьеру и двигает статусы только по шагам", async () => {
     const created = await owner.call("POST", "/delivery/emulator/orders", {
       source: "YANDEX_EDA", carrier: "AGGREGATOR", outletId,
