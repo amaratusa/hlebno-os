@@ -44,7 +44,7 @@ async function run() {
         await tx.legalEntity.create({ data: { name, status: "ACTIVE" } });
       const pointName = "Учебная точка А";
       const point = await tx.outlet.findFirst({ where: { legalEntityId: entity.id, name: pointName } }) ??
-        await tx.outlet.create({ data: { name: pointName, city: "Тест", legalEntityId: entity.id, status: "ACTIVE" } });
+        await tx.outlet.create({ data: { name: pointName, city: "Тест", legalEntityId: entity.id, status: "OPEN" } });
       const warehouse = await tx.warehouse.findFirst({ where: { outletId: point.id, name: "Учебный склад" } }) ??
         await tx.warehouse.create({ data: { name: "Учебный склад", legalEntityId: entity.id, outletId: point.id } });
       const vendor = await tx.supplier.findFirst({ where: { name: "Учебный поставщик" } }) ??
