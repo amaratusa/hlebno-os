@@ -8,6 +8,7 @@ import { ArrowLeft, Boxes, ImageIcon, NotebookPen, Pencil, RefreshCw, Trash2 } f
 import { Button } from "@/components/ui/button";
 import { EmptyState, Metric, PageHeader, Pill, Section } from "@/components/kit/page";
 import { EntityFormDialog } from "@/components/kit/entity-form";
+import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import { Attachments } from "@/components/kit/attachments";
 import { useConfirm } from "@/components/kit/confirm";
 import { api } from "@/lib/api-client";
@@ -24,8 +25,9 @@ interface Data {
   modifierGroups?: { id: string; name: string; required: boolean; isActive: boolean; options: string[] }[];
 }
 
-export function ProductCard({ data, attachments, options, canEdit, canRecipes, canWarehouse }: {
+export function ProductCard({ data, attachments, covers, options, canEdit, canRecipes, canWarehouse }: {
   data: Data; attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
+  covers: { id: string; fileName: string; sizeBytes: number; mimeType: string; createdAt: string }[];
   options: { categories: Opt[]; suppliers: Opt[]; outlets: Opt[] }; canEdit: boolean; canRecipes: boolean; canWarehouse: boolean;
 }) {
   const router = useRouter();
@@ -94,7 +96,10 @@ export function ProductCard({ data, attachments, options, canEdit, canRecipes, c
               </div>
             )}
           </Section>
-          <Section padded title="Фото и файлы" description="Фото для сайта и витрины, декларации, этикетки.">
+          <Section padded title="Фото на экране покупателя" description="Только фото из этого раздела попадают на кассу и экран покупателя.">
+            <Attachments entityType={PUBLIC_PRODUCT_COVER} entityId={p.id} items={covers} canEdit={canEdit} icon={<ImageIcon />} publishPhoto />
+          </Section>
+          <Section padded title="Служебные файлы" description="Декларации, этикетки и другие файлы. Покупатели их не видят.">
             <Attachments entityType="product" entityId={p.id} items={attachments} canEdit={canEdit} icon={<ImageIcon />} />
           </Section>
         </div>
