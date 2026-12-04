@@ -106,7 +106,11 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/tip`, { tipKop: 5000, confirmed: true })).status).toBe(403);
     const photo = new FormData();
     photo.set("file", new File([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])], "door.jpg", { type: "image/jpeg" }));
-    expect((await courier.call("POST", `/deliveries/${o.data.delivery.id}/photos`, photo)).status).toBe(201);
+    const savedPhoto = await courier.call("POST", `/deliveries/${o.data.delivery.id}/photos`, photo);
+    expect(savedPhoto.status).toBe(201);
+    const photoReply = await courier.call("GET", `/delivery-photos/${savedPhoto.data.id}`);
+    expect(photoReply.status).toBe(200);
+    expect(photoReply.res.headers.get("cache-control")).toBe("private, no-store");
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
     const done = await owner.call("GET", `/orders/${o.data.id}`);
     expect(done.data.status).toBe("DONE");

@@ -172,7 +172,7 @@ export const opsRoutes: RouteDef[] = [
   } }),
   r({ method: "GET", path: "/delivery-photos/:id", tag: "Delivery", summary: "Файл фотоотчёта", handler: async ({ ctx, params }) => {
     const { buf, mimeType, fileName } = await deliv.readPhoto(ctx, params.id);
-    return new Response(new Uint8Array(buf), { headers: { "Content-Type": mimeType, "Content-Disposition": `inline; filename="${fileName}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600" } });
+    return new Response(new Uint8Array(buf), { headers: { "Content-Type": mimeType, "Content-Disposition": `inline; filename="${fileName}"`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });
   } }),
   r({ method: "GET", path: "/delivery/pay-settings", tag: "Delivery", summary: "Схема оплаты курьеров точки", handler: ({ ctx, query }) => {
     const outletId = query.get("outletId");

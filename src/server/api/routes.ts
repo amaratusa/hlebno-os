@@ -188,7 +188,7 @@ export const routes: RouteDef[] = [
           "Content-Type": attachment.mimeType,
           "Content-Disposition": `${disposition}; filename="file"; filename*=UTF-8''${encodeURIComponent(attachment.fileName)}`,
           "X-Content-Type-Options": "nosniff",
-          "Cache-Control": image ? "private, max-age=300" : "private, no-store",
+          "Cache-Control": "private, no-store",
         },
       });
     },
