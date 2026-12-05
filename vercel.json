@@ -7,5 +7,6 @@
       "test/recipe-excel-import": false
     }
   },
-  "ignoreCommand": "case \"$(git log -1 --format=%s)\" in 'Merge HLEBNO OS release [repo-only-20261204]'|'Merge Telegram purchase notifications [repo-only-20261204]') exit 0;; *) exit 1;; esac"
+  "ignoreCommand": "test \"${HLEBNO_RECIPE_STAND_ONLY:-}\" != 1",
+  "buildCommand": "node scripts/build-recipe-test-stand.mjs"
 }
