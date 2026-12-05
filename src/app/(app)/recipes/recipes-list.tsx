@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { NotebookPen, Plus } from "lucide-react";
+import { NotebookPen, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader, Pill, Section } from "@/components/kit/page";
 import { DataTable } from "@/components/kit/data-table";
@@ -19,7 +19,7 @@ export function RecipesList({ rows, canEdit }: { rows: Row[]; canEdit: boolean }
   const add = canEdit && <Button size="sm" asChild><Link href="/recipes/new"><Plus /> Техкарта</Link></Button>;
   return (
     <>
-      <PageHeader title="Технологические карты" description="Рецептуры с версиями, пекарскими процентами, гидратацией и себестоимостью по текущим ценам сырья. Доступ — только у ролей с правом на рецептуры." actions={add} />
+      <PageHeader title="Технологические карты" description="Рецептуры с версиями, пекарскими процентами, гидратацией и себестоимостью по текущим ценам сырья. Доступ — только у ролей с правом на рецептуры." actions={canEdit ? <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" asChild><Link href="/recipes/import"><Upload /> Импорт из Excel</Link></Button>{add}</div> : undefined} />
       <Section>
         <DataTable
           rows={rows}

@@ -3,8 +3,9 @@
     "deploymentEnabled": {
       "fix/privileged-role-security": false,
       "release/hlebno-os-2026-12-04": false,
-      "test/telegram-approvals": false
+      "test/telegram-approvals": false,
+      "test/recipe-excel-import": false
     }
   },
-  "ignoreCommand": "case \"$(git log -1 --format=%s)\" in 'Merge HLEBNO OS release [repo-only-20261204]'|'Merge Telegram purchase notifications [repo-only-20261204]') exit 0;; *) exit 1;; esac"
+  "ignoreCommand": "case \"$(git log -1 --format=%s)\" in 'Merge HLEBNO OS release [repo-only-20261204]'|'Merge Telegram purchase notifications [repo-only-20261204]'|'Merge recipe Excel import [repo-only-20261205]') exit 0;; *) exit 1;; esac"
 }
