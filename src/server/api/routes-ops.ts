@@ -8,6 +8,8 @@ import * as writeoffs from "../services/ops/writeoffs";
 import * as purch from "../services/ops/purchasing";
 import { notifyNewPurchaseApprovers } from "../telegram/service";
 import { telegramConfig } from "../telegram/config";
+import { importRecipes } from "../services/ops/recipe-import";
+import { RECIPE_IMPORT_BYTES } from "../services/ops/recipe-xlsx";
 import * as rec from "../services/ops/recipes";
 import * as prod from "../services/ops/production";
 import * as cat from "../services/ops/catalog";
@@ -136,6 +138,7 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "POST", path: "/purchase-orders/:id/:action", tag: "Purchasing", summary: "approve | send | cancel | reopen", handler: ({ ctx, params }) => purch.transitionPurchaseOrder(ctx, params.id, params.action) }),
 
   // ── Технологические карты ──
+  r({ method: "POST", path: "/recipes/import", tag: "Recipes", summary: "Предпросмотр и импорт техкарт из Excel в черновики", multipart: true, maxBodyBytes: RECIPE_IMPORT_BYTES + 65536, handler: ({ ctx, req }) => importRecipes(ctx, req) }),
   r({ method: "GET", path: "/recipes", tag: "Recipes", summary: "Техкарты с расчётом себестоимости", handler: ({ ctx }) => rec.listRecipes(ctx) }),
   r({ method: "GET", path: "/recipe-options", tag: "Recipes", summary: "Список техкарт для планирования (без себестоимости)", handler: ({ ctx }) => rec.listRecipeOptions(ctx) }),
   r({ method: "POST", path: "/recipes", tag: "Recipes", summary: "Создать техкарту", created: true, body: O.recipeSchema, handler: ({ ctx, body }) => rec.createRecipe(ctx, body) }),
