@@ -9,7 +9,7 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header('Referrer-Policy: no-referrer');
+header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
 
 $closed=static function(): never { http_response_code(503); echo 'Служебный пилот не подключён.'; exit; };
