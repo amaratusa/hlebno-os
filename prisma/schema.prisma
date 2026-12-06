@@ -1284,6 +1284,7 @@ model Customer {
   updatedAt        DateTime  @updatedAt
 
   orders Order[]
+  storefront StorefrontAccount?
 
   @@index([phone])
 }
@@ -1330,6 +1331,8 @@ model Order {
   isDelivery     Boolean       @default(false)
   deliverySimulation Boolean    @default(false)
   address        String?
+  recipientName  String?
+  recipientPhone String?
   zoneId         String?
   zone           DeliveryZone? @relation(fields: [zoneId], references: [id])
   deliveryFeeKop BigInt        @default(0)
@@ -2787,4 +2790,38 @@ model TelegramPurchaseNotice {
 
   @@id([orderId, userId])
   @@index([userId, reservedAt])
+}
+
+model StorefrontAccount {
+  id             String   @id @default(cuid())
+  customerId     String   @unique
+  customer       Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  email          String?  @unique
+  phone          String?  @unique
+  cardNumber     String   @unique
+  consentVersion String
+  createdAt      DateTime @default(now())
+  sessions       StorefrontSession[]
+}
+
+model StorefrontSession {
+  tokenHash  String   @id
+  accountId  String
+  account    StorefrontAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  @@index([accountId])
+  @@index([expiresAt])
+}
+
+model StorefrontChallenge {
+  id             String   @id
+  channel        String
+  contact        String
+  accountId      String?
+  codeHash       String
+  consentVersion String?
+  expiresAt      DateTime
+  attempts       Int      @default(0)
+  used           Boolean  @default(false)
+  @@index([expiresAt])
 }

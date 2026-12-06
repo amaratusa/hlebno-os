@@ -2,7 +2,7 @@ import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
-import { badRequest, conflict, notFound } from "../../errors";
+import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import type { ResourceDef } from "../resource";
 import { todayMsk } from "@/lib/dates";
@@ -18,16 +18,24 @@ import * as deliv from "./delivery-ops";
 export const customerDef: ResourceDef = {
   key: "customers", model: "customer", label: "Клиент", titleField: "name", schema: customerSchema,
   view: ["customers.view"], edit: "customers.edit", orderBy: { name: "asc" },
-  include: { _count: { select: { orders: true } } },
+  include: { _count: { select: { orders: true } }, storefront: {select:{cardNumber:true}} },
+  where: async ctx => {
+    const point=await assignedOutlet(ctx);
+    return point ? {orders:{some:{legalEntityId:point.legalEntityId,outletId:point.id,deliverySimulation:false}}} : undefined;
+  },
   prepare: (_c, data, before) => {
+    if(before?.storefront && (data.phone!==before.phone || data.email!==before.email || data.pdConsent!==before.pdConsent)) {
+      throw badRequest("Подтверждённые контакты покупатель меняет в своём аккаунте");
+    }
     // Фиксируем момент получения согласия.
     if (data.pdConsent && !(before?.pdConsent)) data.pdConsentAt = new Date();
     if (!data.pdConsent) data.pdConsentAt = null;
     return data;
   },
-  beforeDelete: async (_c, row) => {
+  beforeDelete: async (ctx, row) => {
+    if(row.storefront && !can(ctx,"settings.manage")) throw forbidden("Удалить профиль покупателя может только администратор с правами на настройки");
     // Удаление по требованию субъекта ПДн: заказы сохраняются обезличенными.
-    await db.order.updateMany({ where: { customerId: row.id as string }, data: { customerId: null } });
+    await db.order.updateMany({ where: { customerId: row.id as string }, data: { customerId: null, recipientName: null, recipientPhone: null } });
   },
 };
 
