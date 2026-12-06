@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { db } from "@/server/db";
 import { AppError, badRequest, conflict, forbidden, unauthorized } from "@/server/errors";
+import { permitsSyntheticStorefront } from "./storefront-collection-hold";
 
 export type Channel = "email" | "phone";
 export const SESSION_TTL = 7 * 86400;
@@ -21,6 +22,7 @@ export function pilotSettings() {
   } catch {
     throw new AppError(503, "Витрина ещё не настроена");
   }
+  if (!permitsSyntheticStorefront(origin)) throw new AppError(503, "Регистрация на витрине пока недоступна");
   return {secret, origin, privacy, version};
 }
 export function normalizePhone(value: string) {

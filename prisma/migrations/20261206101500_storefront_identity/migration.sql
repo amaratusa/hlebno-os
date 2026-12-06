@@ -30,3 +30,11 @@ CREATE INDEX "StorefrontChallenge_expiresAt_idx" ON "StorefrontChallenge"("expir
 ALTER TABLE "StorefrontAccount" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "StorefrontSession" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "StorefrontChallenge" ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE "StorefrontRateLimitBucket" (
+  "key" TEXT NOT NULL PRIMARY KEY,
+  "count" INTEGER NOT NULL DEFAULT 0,
+  "resetAt" TIMESTAMP(3) NOT NULL
+);
+CREATE INDEX "StorefrontRateLimitBucket_resetAt_idx" ON "StorefrontRateLimitBucket" ("resetAt");
+ALTER TABLE "StorefrontRateLimitBucket" ENABLE ROW LEVEL SECURITY;

@@ -4,7 +4,7 @@ import { AppError, unauthorized } from "@/server/errors";
 import { gatewayContext } from "@/server/services/storefront-ingress";
 import { db } from "@/server/db";
 import { storefrontMailReady, sendStorefrontCode } from "@/server/services/storefront-mailer";
-import { hitShared } from "@/server/rate-limit";
+import { hitStorefrontLimit } from "@/server/services/storefront-rate-limit";
 import { accountFor, COOKIE, normalizeContact, pilotSettings, profile, SESSION_TTL, startChallenge, tokenHash, verifyChallenge } from "@/server/services/storefront-account";
 import { storefrontCatalog, placeStorefrontOrder } from "@/server/services/storefront-checkout";
 
@@ -28,7 +28,7 @@ async function body(req:NextRequest) {
   }catch(e){if(e instanceof AppError)throw e;throw new AppError(400,"Некорректный запрос");}
 }
 async function guard(key:string,limit:number,windowMs:number) {
-  if(await hitShared("storefront-buyer:"+key,{limit,windowMs},Date.now(),{requireShared:true})) throw new AppError(429,"Слишком много попыток. Повторите позже.");
+  if(await hitStorefrontLimit(key,limit,windowMs)) throw new AppError(429,"Слишком много попыток. Повторите позже.");
 }
 const run = async (req:NextRequest,ctx:Context,post:boolean)=>{
   try{

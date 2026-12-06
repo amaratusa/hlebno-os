@@ -6,8 +6,9 @@ function config() {
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASSWORD;
   const from = process.env.SMTP_FROM;
-  if (!host || !user || !pass || !from || ![465, 587].includes(port)) return null;
-  return { host, port, secure: port === 465, requireTLS: port === 587, auth: { user, pass }, from };
+  const fixture = process.env.STOREFRONT_SYNTHETIC_ONLY === "1" && host==="127.0.0.1" && port===8465;
+  if (!host || !user || !pass || !from || (!fixture && ![465, 587].includes(port))) return null;
+  return { host, port, secure: fixture || port === 465, requireTLS: port === 587, auth: { user, pass }, from };
 }
 export function storefrontMailReady() {
   return config() !== null;

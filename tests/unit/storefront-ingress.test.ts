@@ -19,3 +19,13 @@ describe("private storefront ingress",()=>{
     expect(gatewayContext(request(key,"2001:db8::1"),env)).toEqual({ip:"2001:db8::1"});
   });
 });
+
+import { permitsSyntheticStorefront } from "../../src/server/services/storefront-collection-hold";
+it("cannot enable live collection through environment flags",()=>{
+  const env={STOREFRONT_SYNTHETIC_ONLY:"1",DATABASE_URL:"postgresql://fixture@127.0.0.1:5432/storefront_accounts_test"} as NodeJS.ProcessEnv;
+  expect(permitsSyntheticStorefront("https://shop.example.test",env)).toBe(true);
+  expect(permitsSyntheticStorefront("https://xlebno.ru",env)).toBe(false);
+  expect(permitsSyntheticStorefront("https://shop.example.test",{...env,DATABASE_URL:"postgresql://fixture@db.invalid/storefront_accounts_test"})).toBe(false);
+  expect(permitsSyntheticStorefront("https://shop.example.test",{...env,DATABASE_URL:"postgresql://fixture@127.0.0.1:5432/prod"})).toBe(false);
+  expect(permitsSyntheticStorefront("https://shop.example.test",{...env,STOREFRONT_SYNTHETIC_ONLY:"0"})).toBe(false);
+});
