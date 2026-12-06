@@ -28,6 +28,36 @@ same(true,str_contains($screen['html'],'Заказы с сайта'),'order list
 same(true,str_contains($screen['html'],'№ '.$o['body']['number']),'buyer order missing in staff view');
 same(false,str_contains($screen['html'],$staffCookie),'raw session token leaked into HTML');
 same(303,$req('GET','orders',token:$l2['cookie']['token'])['status'],'buyer cookie accepted by staff view');
+
+$sql=file_get_contents(__DIR__.'/../migrations/005_order_status_history.sql');
+foreach(array_filter(array_map('trim',explode(';',$sql))) as $part) $db->exec($part);
+[$actingId,$acting]=$make('MANAGER',$point);
+[,$neighbor]=$make('MANAGER',$otherPoint);
+[,$ceo]=$make('CEO');
+$number=(string)$o['body']['number'];
+$payload=['number'=>$number,'expected'=>'NEW','next'=>'ACCEPTED'];
+same(true,str_contains($screen['html'],'?action=status'),'status controls absent');
+same(false,str_contains($req('GET','orders',token:$ceo)['html'],'?action=status'),'reader received write controls');
+same(405,$req('GET','status',$payload,$acting)['status'],'GET changed a status');
+same(403,$req('POST','status',$payload,$acting,'https://buyer.example.test')['status'],'foreign origin changed status');
+same(404,$req('POST','status',$payload,$neighbor)['status'],'neighboring manager changed the order');
+same(404,$req('POST','status',$payload,$ceo)['status'],'unconfigured role changed the order');
+same(404,$req('POST','status',$payload,$l2['cookie']['token'])['status'],'buyer session changed the order');
+same(400,$req('POST','status',array_replace($payload,['next'=>'COMPLETED']),$acting)['status'],'illegal jump accepted');
+same(303,$req('POST','status',$payload,$acting)['status'],'outlet manager cannot confirm order');
+same(409,$req('POST','status',$payload,$acting)['status'],'stale update accepted');
+$buyerAgain=$login('httpbuyer@example.test')['cookie']['token'];
+same('CONFIRMED',$call('orders',token:$buyerAgain)['body']['orders'][0]['status'],'buyer cannot see changed status after sign-in');
+same([],$call('orders',token:$l2['cookie']['token'])['body']['orders'],'unrelated customer sees order');
+same(303,$req('POST','status',['number'=>$number,'expected'=>'ACCEPTED','next'=>'READY'],$staffCookie)['status'],'owner cannot mark ready');
+same(303,$req('POST','status',['number'=>$number,'expected'=>'READY','next'=>'COMPLETED'],$acting)['status'],'manager cannot complete order');
+same('DONE',$call('orders',token:$buyerAgain)['body']['orders'][0]['status'],'buyer cannot see completion');
+same(70000,$call('orders',token:$buyerAgain)['body']['orders'][0]['totalKop'],'status changed order amount');
+$history=$db->query('SELECT staff_id,from_state,to_state FROM hc_order_status_event ORDER BY event_id')->fetchAll(PDO::FETCH_ASSOC);
+same(3,count($history),'missing or duplicate audit event');
+same(['staff_id'=>$actingId,'from_state'=>'NEW','to_state'=>'ACCEPTED'],$history[0],'first actor or transition not recorded');
+echo "Staff status, outlet isolation, audit trail and buyer history passed\n";
+
 same(0,$req('POST','logout',token:$staffCookie)['cookie']['maxAge'],'logout cookie not expired');
 same(303,$req('GET','orders',token:$staffCookie)['status'],'logged-out staff still authorized');
 echo "Closed staff HTTP login, buyer order rendering and logout passed\n";
