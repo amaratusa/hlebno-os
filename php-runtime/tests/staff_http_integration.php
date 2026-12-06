@@ -92,7 +92,7 @@ same(70000,$call('orders',token:$buyerAgain)['body']['orders'][0]['totalKop'],'s
 $existing=['mode'=>'save_outlet','outlet'=>$point,'name'=>'Configured fixture outlet',
     'address'=>'Current test address 52','hours'=>'Weekdays 09:00–18:00','accepts'=>'1'];
 same(303,$req('POST','setup-save',$existing,$staffCookie)['status'],'owner could not save existing pickup details');
-$withPickup=new \\Hlebno\\PhpRuntime\\BuyerHttp($db,$auth,$origin,$origin.'/privacy.html','test-policy-v1',$point,true,true);
+$withPickup=new \Hlebno\PhpRuntime\BuyerHttp($db,$auth,$origin,$origin.'/privacy.html','test-policy-v1',$point,true,true);
 $publicInfo=$withPickup->handle('catalog','GET',$host,'','','',$buyerAgain,'192.0.2.9')['body'];
 same('Current test address 52',$publicInfo['pickupAddress'],'buyer did not see pickup address');
 same('Weekdays 09:00–18:00',$publicInfo['pickupHours'],'buyer did not see pickup hours');
