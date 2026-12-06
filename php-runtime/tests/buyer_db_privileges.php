@@ -29,8 +29,11 @@ $verified=$req('verify','POST',['id'=>$start['body']['id'],'code'=>$mail->otp]);
 $check($verified['status']===200&&isset($verified['body']['account']['card']['number']));
 $token=$verified['cookie']['token'];
 $check($req('catalog','GET',session:$token)['body']['products'][0]['id']===$sku);
-$order=$req('order','POST',['method'=>'pickup','key'=>'01234567-fedc-4def-8abc-0123456789ab',
-    'name'=>'Fixture buyer','phone'=>'+12025550199','saveName'=>true,'items'=>[['id'=>$sku,'qty'=>2,'priceKop'=>17500]]],$token);
+$payload=['method'=>'pickup','key'=>'01234567-fedc-4def-8abc-0123456789ab',
+    'name'=>'Fixture buyer','phone'=>'+12025550199','saveName'=>true,'items'=>[['id'=>$sku,'qty'=>2,'priceKop'=>17500]]];
+$order=$req('order','POST',$payload,$token);
+$replay=$req('order','POST',$payload,$token);
+$check($replay===$order);
 $check($order['status']===200&&$order['body']['totalKop']===35000);
 $row=$setup->prepare('SELECT outlet_id,total_kop FROM hc_order WHERE number=?');
 $row->execute([$order['body']['number']]); $staged=$row->fetch(PDO::FETCH_ASSOC);
