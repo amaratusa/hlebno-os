@@ -35,6 +35,8 @@ jobs:
           php -l php-runtime/tests/pickup_integration.php
           php -l php-runtime/src/EmailAuth.php
           php -l php-runtime/src/RegRuEmailTransport.php
+          php -l php-runtime/src/RegRuCurlEmailTransport.php
+          php -l php-runtime/reg-qa/RegBrowserQa.php
           php -l php-runtime/tests/email_integration.php
           php -l php-runtime/public/buyer-api.php
           php -l php-runtime/src/BuyerHttp.php
