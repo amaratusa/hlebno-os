@@ -54,7 +54,7 @@ jobs:
         run: |
           git init "$RUNNER_TEMP/hlebno-site"
           git -C "$RUNNER_TEMP/hlebno-site" remote add origin https://github.com/amaratusa/hlebno-site.git
-          git -C "$RUNNER_TEMP/hlebno-site" fetch --depth=1 origin 905728da373443f27860a96a534a0f8469de53a8
+          git -C "$RUNNER_TEMP/hlebno-site" fetch --depth=1 origin d5fb318efd54280ad82fe5bdbacf1c92e0d7c173
           git -C "$RUNNER_TEMP/hlebno-site" checkout --detach FETCH_HEAD
           python3 php-runtime/scripts/stage_buyer_pilot.py "$RUNNER_TEMP/hlebno-site" "$RUNNER_TEMP/hlebno-php-bundle"
           test ! -e "$RUNNER_TEMP/hlebno-php-bundle/public/api/storefront-gateway.php"
