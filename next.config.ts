@@ -2,13 +2,15 @@ import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== "production";
 
+const captcha = process.env.STOREFRONT_TURNSTILE_SITE_KEY && process.env.STOREFRONT_ACCOUNT_ENABLED === "1" ? " https://challenges.cloudflare.com" : "";
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${captcha}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://api.maptiler.com https://*.maptiler.com https://tiles.api-maps.yandex.ru",
   "font-src 'self' data:",
   "connect-src 'self' https://router.project-osrm.org https://api.maptiler.com https://tiles.api-maps.yandex.ru",
+  `frame-src 'self'${captcha}`,
   "frame-ancestors 'self'", // только свои страницы: разделы во фрейме поверх кассы
   "base-uri 'self'",
   "form-action 'self'",
