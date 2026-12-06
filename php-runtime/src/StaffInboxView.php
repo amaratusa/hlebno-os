@@ -5,6 +5,11 @@ namespace Hlebno\PhpRuntime;
 
 final class StaffInboxView
 {
+    private const ACTION_LABELS=[
+        'ACCEPTED'=>'Подтвердить','READY'=>'Готов к выдаче',
+        'COMPLETED'=>'Завершить','CANCELLED'=>'Отменить',
+    ];
+
     public static function html(array $orders): string
     {
         $escape=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -27,8 +32,17 @@ final class StaffInboxView
             $amt=number_format(((int)$row['totalKop'])/100,2,',',' ');
             $out.='<li><div><strong>№ '.$escape($row['number']).'</strong><strong>'.$escape($amt).' ₽</strong></div>'
                 .'<p><span class="badge">'.$escape($status[$row['status']]??'Статус уточняется').'</span> · '
-                .$escape($row['outlet']).'</p><p>'.$escape($row['recipientName']).' · '.$escape($row['recipientPhone']).'</p>'
-                .'</li>';
+                .$escape($row['outlet']).'</p><p>'.$escape($row['recipientName']).' · '.$escape($row['recipientPhone']).'</p>';
+            if (($row['canChange']??false)===true && ($targets=StaffOrderStatus::allowed($row['status']))) {
+                $out.='<form method="post" action="?action=status" aria-label="Статус заказа № '.$escape($row['number']).'">'
+                    .'<input type="hidden" name="number" value="'.$escape($row['number']).'">'
+                    .'<input type="hidden" name="expected" value="'.$escape($row['status']).'">';
+                foreach ($targets as $to) {
+                    $out.='<button type="submit" name="next" value="'.$escape($to).'">'.$escape(self::ACTION_LABELS[$to]).'</button> ';
+                }
+                $out.='</form>';
+            }
+            $out.='</li>';
         }
         return $out.'</ul></main></body></html>';
     }
