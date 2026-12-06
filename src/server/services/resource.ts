@@ -30,7 +30,7 @@ export interface ResourceDef<S extends z.ZodObject = z.ZodObject> {
   include?: Record<string, unknown>;
   orderBy?: unknown;
   /** Дополнительный фильтр списка (например, курьер видит только свои). */
-  where?: (ctx: AuthCtx) => Record<string, unknown> | undefined;
+  where?: (ctx: AuthCtx) => Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined>;
   /** Подготовка данных перед записью (проверки, вычисляемые поля). */
   prepare?: (ctx: AuthCtx, data: Record<string, unknown>, before: Record<string, unknown> | null) => Promise<Record<string, unknown>> | Record<string, unknown>;
   /** Удаление запрещено, если есть связанные данные. */
@@ -72,7 +72,7 @@ function present(ctx: AuthCtx, def: ResourceDef, row: unknown) {
 export async function listResource(ctx: AuthCtx, def: ResourceDef) {
   assertAnyPerm(ctx, ...def.view);
   const rows = await delegate(def).findMany({
-    where: { ...scopeWhere(ctx, def), ...(def.where?.(ctx) ?? {}), ...await pointFilter(ctx, def) },
+    where: { ...scopeWhere(ctx, def), ...((await def.where?.(ctx)) ?? {}), ...await pointFilter(ctx, def) },
     include: def.include,
     orderBy: def.orderBy ?? { createdAt: "desc" },
   });
@@ -80,7 +80,7 @@ export async function listResource(ctx: AuthCtx, def: ResourceDef) {
 }
 
 async function load(ctx: AuthCtx, def: ResourceDef, id: string) {
-  const row = await delegate(def).findFirst({ where: { id, ...scopeWhere(ctx, def), ...(def.where?.(ctx) ?? {}), ...await pointFilter(ctx, def) }, include: def.include });
+  const row = await delegate(def).findFirst({ where: { id, ...scopeWhere(ctx, def), ...((await def.where?.(ctx)) ?? {}), ...await pointFilter(ctx, def) }, include: def.include });
   if (!row) throw notFound(`${def.label}: запись не найдена`);
   return row as Record<string, unknown>;
 }

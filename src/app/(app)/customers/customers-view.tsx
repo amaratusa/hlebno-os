@@ -8,7 +8,7 @@ import { formatDate } from "@/lib/dates";
 
 interface Row {
   id: string; name: string; phone: string | null; email: string | null; birthday: string | null; pdConsent: boolean; pdConsentAt: string | null; marketingConsent: boolean;
-  tags: string | null; notes: string | null; _count: { orders: number }; [k: string]: unknown;
+  storefront?: {cardNumber:string}|null; tags: string | null; notes: string | null; _count: { orders: number }; [k: string]: unknown;
 }
 
 export function CustomersView({ rows, canEdit, canOrder, q }: { rows: Row[]; canEdit: boolean; canOrder: boolean; q: string }) {
@@ -45,8 +45,9 @@ export function CustomersView({ rows, canEdit, canOrder, q }: { rows: Row[]; can
       empty={{ icon: <Users />, title: "Клиентов пока нет", description: "Клиенты добавляются вручную и автоматически из заказов сайта (при согласии на обработку ПДн)." }}
       columns={[
         { key: "name", header: "Клиент", sort: (r) => r.name, cell: (r) => (
-          <div className="min-w-0"><div className="truncate font-medium">{r.name}</div><div className="truncate text-xs text-muted-foreground">{[r.phone, r.email].filter(Boolean).join(" · ") || "контакты не хранятся"}</div></div>
+          <div className="min-w-0"><div className="truncate font-medium">{r.name || "Без имени"}</div><div className="truncate text-xs text-muted-foreground">{[r.phone, r.email].filter(Boolean).join(" · ") || "контакты не хранятся"}</div></div>
         ) },
+        { key: "storefront", header: "Карта", hideSm: true, cell: (r) => r.storefront ? <Pill>Мякиш · {r.storefront.cardNumber}</Pill> : "—" },
         { key: "orders", header: "Заказов", align: "right", sort: (r) => r._count.orders, cell: (r) => <span className="num">{r._count.orders}</span> },
         { key: "tags", header: "Метки", hideSm: true, cell: (r) => <div className="flex flex-wrap gap-1">{(r.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean).map((t) => <Pill key={t}>{t}</Pill>)}</div> },
         { key: "pd", header: "Согласия", cell: (r) => (

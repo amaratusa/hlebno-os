@@ -20,6 +20,7 @@ import { NEXT, ORDER_TONE } from "../shared";
 interface Order {
   id: string; number: number; status: keyof typeof ORDER_STATUS_LABELS; source: keyof typeof ORDER_SOURCE_LABELS; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS;
   legalEntityId: string; outletId: string | null; customerId: string | null; dueAt: string | null; createdAt: string; isDelivery: boolean; address: string | null; zoneId: string | null;
+  recipientName?: string|null; recipientPhone?: string|null;
   deliveryFeeKop: number; discountKop: number; totalKop: number; comment: string | null; externalId: string | null;
   customer: { id: string; name: string; phone: string | null } | null; outlet: { name: string } | null; zone: { name: string } | null; promoCode: { code: string } | null;
   lines: { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli?: number | null; priceKop: number; amountKop: number }[];
@@ -64,7 +65,7 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
       <PageHeader
         title={`Заказ №${o.number}`}
         eyebrow={<div className="flex flex-wrap gap-1"><Pill tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABELS[o.status]}</Pill><Pill tone={o.paymentStatus === "PAID" ? "olive" : o.paymentStatus === "PARTIAL" ? "warning" : "neutral"}>{ORDER_PAYMENT_LABELS[o.paymentStatus]}</Pill><SourceBadge source={o.source} /><CarrierBadge carrier={o.delivery?.carrier} /></div>}
-        description={`${ORDER_SOURCE_LABELS[o.source]}${o.externalId ? ` · №${o.externalId} на сайте` : ""} · создан ${formatDateTime(o.createdAt)}${o.dueAt ? ` · к ${formatDateTime(o.dueAt)}` : ""}`}
+        description={`${ORDER_SOURCE_LABELS[o.source]}${o.externalId && !o.externalId.startsWith("web:") ? ` · №${o.externalId} на сайте` : ""} · создан ${formatDateTime(o.createdAt)}${o.dueAt ? ` · к ${formatDateTime(o.dueAt)}` : ""}`}
         actions={canEdit && !edit && (
           <>
             {NEXT[o.status]?.filter((n) => (n.to !== "DELIVERING" || (o.isDelivery && !aggregator)) && !(aggregator && n.to === "DONE")).map((n) => <Button key={n.to} size="sm" onClick={() => setStatus(n.to, `Статус: ${ORDER_STATUS_LABELS[n.to as keyof typeof ORDER_STATUS_LABELS]}`)}>{n.label}</Button>)}
@@ -100,6 +101,7 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
           <div className="space-y-4">
             {canPos && <OrderPaySection orderId={o.id} outletId={o.outletId ?? opts?.outlets[0]?.value ?? null} onChanged={() => router.refresh()} />}
             <Section padded title="Клиент">
+              {o.recipientName && <div className="mb-2 text-sm"><b>Получатель: </b>{o.recipientName} · {o.recipientPhone}</div>}
               {o.customer ? (
                 <div className="text-sm"><Link className="font-medium hover:underline" href={`/customers?q=${encodeURIComponent(o.customer.name)}`}>{o.customer.name}</Link>{o.customer.phone && <div className="text-muted-foreground">{o.customer.phone}</div>}</div>
               ) : <p className="text-sm text-muted-foreground">Без карточки клиента</p>}
