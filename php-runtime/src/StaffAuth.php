@@ -35,7 +35,7 @@ final class StaffAuth
     {
         $email=strtolower(trim($email));
         if (strlen($email)>254 || !preg_match('/^[!-~]+$/D',$email) || !filter_var($email,FILTER_VALIDATE_EMAIL)
-            || strlen($password)<1 || strlen($password)>200 || str_contains($password,chr(0))
+            || strlen($password)<1 || strlen($password)>72 || str_contains($password,chr(0))
             || !filter_var($peerIp,FILTER_VALIDATE_IP)) {
             throw new DomainException('invalid_login');
         }
