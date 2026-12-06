@@ -1,0 +1,30 @@
+name: One-time REG owner cabinet transfer
+on:
+  push:
+    branches: ['test/php-mysql-host0']
+    paths: ['.github/workflows/reg-owner-cabinet-transfer-once.yml']
+permissions:
+  contents: read
+jobs:
+  cabinet-preflight-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 26db0a7c892b6c522a1193635112dcfef2ef9210
+          persist-credentials: false
+      - name: Deliver the fixed owner cabinet source without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/cabinet"
+          mkdir -p "$work/cabinet-runtime" "$work/cabinet-public"
+          cp php-runtime/src/{OwnerCabinetHttp,StaffHttp,StaffOrders,StaffOrderStatus,StaffInboxView,OutletSetup}.php "$work/cabinet-runtime/"
+          cp php-runtime/owner-public/{owner-access,owner-cabinet}.php "$work/cabinet-public/"
+          cd "$work"
+          find cabinet-runtime cabinet-public -name '*.php' -type f -print0 | xargs -0 -n1 php -l
+          LC_ALL=C find cabinet-runtime cabinet-public -type f -print | LC_ALL=C sort | tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 -T - -cf cabinet.tar
+          echo '97a405515cd0fc06cabfd5ee3ea63dd8a8b6d22efef6d16835b8f34c7744263c  cabinet.tar' | sha256sum --check --strict
+          receipt=$(curl --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 30 --fail-with-body --silent --show-error -H 'Content-Type: application/octet-stream' --data-binary @cabinet.tar 'https://qa-office.xlebno.ru/reg-qa-in-3d2097936e48c66a5797349f47b740fd.php')
+          test "$receipt" = QA_PRIVATE_ARCHIVE_RECEIVED
