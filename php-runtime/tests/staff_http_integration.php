@@ -46,6 +46,8 @@ same(404,$req('POST','status',$payload,$l2['cookie']['token'])['status'],'buyer 
 same(400,$req('POST','status',array_replace($payload,['next'=>'COMPLETED']),$acting)['status'],'illegal jump accepted');
 same(303,$req('POST','status',$payload,$acting)['status'],'outlet manager cannot confirm order');
 same(409,$req('POST','status',$payload,$acting)['status'],'stale update accepted');
+// Simulate the one-minute resend cooldown passing, in this disposable fixture only.
+$db->prepare('UPDATE hc_email_otp SET created_at=UTC_TIMESTAMP(6)-INTERVAL 61 SECOND WHERE email=?')->execute(['httpbuyer@example.test']);
 $buyerAgain=$login('httpbuyer@example.test')['cookie']['token'];
 same('CONFIRMED',$call('orders',token:$buyerAgain)['body']['orders'][0]['status'],'buyer cannot see changed status after sign-in');
 same([],$call('orders',token:$l2['cookie']['token'])['body']['orders'],'unrelated customer sees order');
