@@ -11,7 +11,7 @@ const server=http.createServer(async(req,res)=>{
     for await (const c of req) chunks.push(c);
     const txt=Buffer.concat(chunks).toString(),body=txt?JSON.parse(txt):undefined;
     let response;
-    if (action==='session') response={privacy:'https://qa-shop.xlebno.ru/qa-privacy',privacyVersion:'qa-v1',account:current};
+    if (action==='session') response={privacy:'https://qa-shop.xlebno.ru/qa-privacy',privacyVersion:'qa-v1',methods:{email:true,phone:false},account:current};
     if (action==='start') {startPayload=body; response={id:'fixture-challenge',expiresIn:600};}
     if (action==='verify') {assert.equal(body.code,'284710');current=account;response={account};}
     if (action==='catalog') response={outlet:'Тестовая точка',delivery:false,products:[item]};
@@ -36,7 +36,7 @@ const server=http.createServer(async(req,res)=>{
    browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
    const {defaultBrowserType,...phone}=devices['iPhone 13'];
    const ctx=await browser.newContext(phone);
-   const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+   const page=await ctx.newPage();page.setDefaultTimeout(8500);const errors=[];page.on('pageerror',e=>errors.push(String(e)));
    await page.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
    await page.goto(origin+'/buyer.html');
    async function noOverflow(label){const r=await page.evaluate(()=>[document.documentElement.scrollWidth,innerWidth]);assert.ok(r[0]<=r[1]+1,label+' '+r.join('/'));}
