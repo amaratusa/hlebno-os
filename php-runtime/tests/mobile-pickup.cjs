@@ -75,6 +75,11 @@ const server=http.createServer(async(req,res)=>{
      return r.fulfill({response:await r.fetch({url:origin+u.pathname+u.search})});
    });
    await live.goto('https://xlebno.ru/buyer.html');
+   await live.getByRole('heading',{name:'Вход',exact:true}).waitFor();
+   assert.equal(await live.getByRole('button',{name:'По телефону',exact:true}).isEnabled(),false);
+   assert.equal(await live.getByRole('button',{name:'По почте',exact:true}).getAttribute('aria-current'),'true');
+   assert.equal(await live.getByRole('link',{name:'Корзина',exact:true}).getAttribute('href'),'buyer.html#checkout');
+   assert.equal(await live.getByText('Код 1234',{exact:false}).count(),0);
    const checkbox=live.getByRole('checkbox');
    await checkbox.waitFor();
    assert.equal(await checkbox.isChecked(),false);
