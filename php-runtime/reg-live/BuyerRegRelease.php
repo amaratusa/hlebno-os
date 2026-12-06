@@ -19,15 +19,21 @@ final class BuyerRegRelease
         if (!is_array($settings)||($settings['enabled']??null)!==true) throw new RuntimeException();
         $version=$settings['policyVersion']??null;
         $digest=$settings['policySha256']??null;
+        $consentDigest=$settings['consentSha256']??null;
         $point=$settings['outletId']??null;
         if (!is_string($version)||!preg_match('/^v[1-9][0-9]{0,7}$/D',$version)
             ||!is_string($point)||!preg_match('/^[a-f0-9]{32}$/D',$point)
             ||!is_string($digest)||!preg_match('/^[a-f0-9]{64}$/D',$digest)) throw new RuntimeException();
+        if (!is_string($consentDigest)||!preg_match('/^[a-f0-9]{64}$/D',$consentDigest)) throw new RuntimeException();
         $policy='/privacy-'.$version.'.html';
         $path=$public.$policy;
         if (!is_file($path)||is_link($path)||!hash_equals($digest,hash('sha256',self::read($path,262144))))
             throw new RuntimeException();
-        return [$point,$version,self::ORIGIN.$policy];
+        $consent='/consent-'.$version.'.html';
+        $consentPath=$public.$consent;
+        if (!is_file($consentPath)||is_link($consentPath)||!hash_equals($consentDigest,hash('sha256',self::read($consentPath,262144)))
+            ||hash_equals($digest,$consentDigest)) throw new RuntimeException();
+        return [$point,$version,self::ORIGIN.$policy,self::ORIGIN.$consent];
     }
 
     public static function open(string $private,string $public): BuyerHttp
@@ -37,7 +43,7 @@ final class BuyerRegRelease
         if (!$root||!$web||$root!==$private||$web!==$public
             ||$root!==dirname($web,2).'/hlebno-production-private'||basename($web)!=='xlebno.ru'
             ||basename(dirname($web))!=='www') throw new RuntimeException();
-        [$point,$version,$policy]=self::settings($root,$web);
+        [$point,$version,$policy,$consent]=self::settings($root,$web);
         require_once __DIR__.'/src/BuyerHttp.php';
         require_once __DIR__.'/src/RegRuCurlEmailTransport.php';
         $key=self::secret($root.'/buyer-hmac.key',32);
@@ -49,7 +55,7 @@ final class BuyerRegRelease
             ]);
         if ($db->query('SELECT DATABASE()')->fetchColumn()!==self::DATABASE) throw new RuntimeException();
         $db->exec("SET time_zone='+00:00'");
-        return new BuyerHttp($db,new EmailAuth($db,$mail,$key,$version),self::ORIGIN,$policy,$version,$point,false,true);
+        return new BuyerHttp($db,new EmailAuth($db,$mail,$key,$version),self::ORIGIN,$policy,$version,$point,false,true,$consent);
     }
 
     private static function secret(string $path,int $max): string
