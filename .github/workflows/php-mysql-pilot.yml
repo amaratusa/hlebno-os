@@ -41,7 +41,9 @@ jobs:
           php -l php-runtime/tests/buyer_http_integration.php
           php -l php-runtime/src/StaffOrders.php
           php -l php-runtime/tests/staff_order_inbox.php
-          php php-runtime/tests/staff_order_inbox.php
+          php -l php-runtime/src/StaffAuth.php
+          php -l php-runtime/src/StaffInboxView.php
+          php php-runtime/tests/staff_auth_integration.php
           php php-runtime/public/buyer-api.php | grep -q 'Кабинет пока не подключён'
       - name: Assemble matching storefront with local PHP only
         run: |
