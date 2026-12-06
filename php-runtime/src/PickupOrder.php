@@ -45,7 +45,7 @@ final class PickupOrder
             $lock->execute([$buyer]);
             if (!$lock->fetchColumn()) throw new DomainException('no_buyer');
             $read = $db->prepare('SELECT number,total_kop,status,request_fingerprint FROM hc_order
-                WHERE buyer_id = ? AND request_key = ? FOR UPDATE');
+                WHERE buyer_id = ? AND request_key = ? FOR SHARE');
             $read->execute([$buyer, $key]);
             $old = $read->fetch(PDO::FETCH_ASSOC);
             if ($old !== false) {
