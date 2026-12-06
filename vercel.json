@@ -10,5 +10,5 @@
       "setup/clean-owner-bootstrap": false
     }
   },
-  "ignoreCommand": "case \"$(git log -1 --format=%s)\" in 'Merge HLEBNO OS release [repo-only-20261204]'|'Merge Telegram purchase notifications [repo-only-20261204]'|'Merge recipe Excel import [repo-only-20261205]'|'Merge clean Hlebno owner baseline [repo-only-20261206]') exit 0;; *) exit 1;; esac"
+  "ignoreCommand": "case \"$(git log -1 --format=%s)\" in 'Merge HLEBNO OS release [repo-only-20261204]'|'Merge Telegram purchase notifications [repo-only-20261204]'|'Merge recipe Excel import [repo-only-20261205]'|'Merge clean Hlebno owner baseline [repo-only-20261206]'|'Merge clean owner bootstrap [repo-only-20261206]') exit 0;; *) exit 1;; esac"
 }
