@@ -101,3 +101,29 @@ echo "Owner-only outlet setup, pickup switch, hidden/published offers and exact 
 same(0,$req('POST','logout',token:$staffCookie)['cookie']['maxAge'],'logout cookie not expired');
 same(303,$req('GET','orders',token:$staffCookie)['status'],'logged-out staff still authorized');
 echo "Closed staff HTTP login, buyer order rendering and logout passed\n";
+
+require_once __DIR__.'/../src/BuyerAuthRetention.php';
+$before=[];
+foreach (['hc_buyer','hc_buyer_consent','hc_order','hc_order_line'] as $table) {
+    $before[$table]=(int)$db->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+}
+$currentBuyer=$db->query('SELECT id FROM hc_buyer LIMIT 1')->fetchColumn();
+$session=$db->prepare('INSERT INTO hc_buyer_session(token_hash,buyer_id,expires_at)
+    VALUES (?, ?, UTC_TIMESTAMP(6)-INTERVAL 25 HOUR), (?, ?, UTC_TIMESTAMP(6)+INTERVAL 1 HOUR)');
+$session->execute([str_repeat('1',64),$currentBuyer,str_repeat('2',64),$currentBuyer]);
+$db->exec("INSERT INTO hc_auth_rate(scope_key,window_start,hits)
+    VALUES (REPEAT('3',64),FLOOR(UNIX_TIMESTAMP()/3600)-26,1),(REPEAT('4',64),FLOOR(UNIX_TIMESTAMP()/3600),1)");
+$db->exec("INSERT INTO hc_email_otp(email,id,code_mac,consent_version,created_at,expires_at)
+    VALUES ('retention-old@example.test',REPEAT('5',32),REPEAT('5',64),'v1',UTC_TIMESTAMP(6)-INTERVAL 26 HOUR,UTC_TIMESTAMP(6)-INTERVAL 25 HOUR),
+    ('retention-active@example.test',REPEAT('6',32),REPEAT('6',64),'v1',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 10 MINUTE)");
+$expected=['expired_codes'=>1,'expired_sessions'=>1,'old_rate_windows'=>1];
+same($expected,\Hlebno\PhpRuntime\BuyerAuthRetention::run($db),'dry run did not count only eligible records');
+same($expected,\Hlebno\PhpRuntime\BuyerAuthRetention::run($db),'dry run modified the data');
+same($expected,\Hlebno\PhpRuntime\BuyerAuthRetention::run($db,true),'cleanup removed the wrong counts');
+same(['expired_codes'=>0,'expired_sessions'=>0,'old_rate_windows'=>0],
+    \Hlebno\PhpRuntime\BuyerAuthRetention::run($db,true),'cleanup is not repeatable');
+same(1,(int)$db->query("SELECT COUNT(*) FROM hc_buyer_session WHERE token_hash=REPEAT('2',64)")->fetchColumn(),'active session was removed');
+same(1,(int)$db->query("SELECT COUNT(*) FROM hc_auth_rate WHERE scope_key=REPEAT('4',64)")->fetchColumn(),'current rate window was removed');
+same(1,(int)$db->query("SELECT COUNT(*) FROM hc_email_otp WHERE email='retention-active@example.test'")->fetchColumn(),'active challenge was removed');
+foreach ($before as $table=>$count) same($count,(int)$db->query("SELECT COUNT(*) FROM $table")->fetchColumn(),$table.' unexpectedly changed');
+echo "BUYER_AUTH_RETENTION_PASS\n";
