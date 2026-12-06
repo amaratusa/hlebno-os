@@ -43,7 +43,7 @@ try {
     echo '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         .'<title>ХЛЕБНО ОС · Вход собственника</title><style>body{margin:auto;max-width:32rem;padding:1.2rem;font:17px system-ui;background:#191613;color:#f8efe4}button,input{font:inherit;padding:.55rem}input{display:block;box-sizing:border-box;width:100%}</style><main>';
     if($authenticated){
-        echo '<h1>Вход подтверждён</h1><p>Ты вошёл как собственник ХЛЕБНО. Это проверка доступа, не весь рабочий кабинет. Публичный приём заказов ещё не включён.</p>'
+        echo '<h1>Вход подтверждён</h1><p>Ты вошёл как собственник ХЛЕБНО. Доступны заказы сайта и настройки самовывоза. Публичный приём заказов ещё не включён.</p><p><a style="color:#f5c888" href="/owner-cabinet.php">Открыть кабинет</a></p>'
             .'<form method="post"><input type="hidden" name="mode" value="logout"><button>Выйти</button></form>';
     }else{
         echo '<h1>Вход собственника</h1>'.$message.'<form method="post">'
