@@ -44,6 +44,7 @@ const server=http.createServer(async(req,res)=>{
    await noOverflow('email');
    await page.getByRole('checkbox').check();
    await page.getByRole('button',{name:'Получить код'}).click();
+   await page.locator('input[name=code]').waitFor();
    assert.deepEqual(startPayload,{channel:'email',contact:'buyer@example.test',mode:'login',consent:true,policyVersion:'qa-v1'});
    await page.locator('input[name=code]').fill('284710');
    await page.getByRole('button',{name:'Войти',exact:true}).click();
