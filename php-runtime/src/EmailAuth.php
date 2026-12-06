@@ -98,7 +98,7 @@ final class EmailAuth
             }
             $email = $entry['email'];
             $find = $this->db->prepare("SELECT b.id,b.card_number FROM hc_buyer b JOIN hc_buyer_contact c
-                ON c.buyer_id=b.id WHERE c.kind='email' AND c.canonical=? FOR UPDATE");
+                ON c.buyer_id=b.id WHERE c.kind='email' AND c.canonical=? FOR UPDATE OF b FOR SHARE OF c");
             $find->execute([$email]);
             $account = $find->fetch(PDO::FETCH_ASSOC);
             if (!$account) {
