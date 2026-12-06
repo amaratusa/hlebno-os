@@ -80,6 +80,18 @@ const server=http.createServer(async(req,res)=>{
    assert.equal(await live.getByRole('button',{name:'По почте',exact:true}).getAttribute('aria-current'),'true');
    assert.equal(await live.getByRole('link',{name:'Корзина',exact:true}).getAttribute('href'),'buyer.html#checkout');
    assert.equal(await live.getByText('Код 1234',{exact:false}).count(),0);
+   await live.getByRole('button',{name:'Меню',exact:true}).click();
+   const drawer=live.locator('#drawer');
+   assert.equal(await drawer.locator('nav a').count(),1);
+   assert.equal(await drawer.locator('nav a').textContent(),'Каталог');
+   const accountCard=drawer.locator('.drawer-account'), cartCard=drawer.locator('.drawer-cart');
+   assert.equal(await accountCard.getAttribute('href'),'buyer.html');
+   assert.equal(await cartCard.getByRole('link',{name:'Корзина'}).getAttribute('href'),'buyer.html#checkout');
+   const firstCard=await accountCard.boundingBox(), secondCard=await cartCard.boundingBox();
+   assert.ok(firstCard&&secondCard&&firstCard.y > 300 && Math.abs(firstCard.y-secondCard.y)<2);
+   assert.equal(await drawer.getByText('Пусто',{exact:true}).count(),1);
+   await live.getByRole('button',{name:'Закрыть меню'}).click();
+   await drawer.waitFor({state:'hidden'});
    const checkbox=live.getByRole('checkbox');
    await checkbox.waitFor();
    assert.equal(await checkbox.isChecked(),false);
