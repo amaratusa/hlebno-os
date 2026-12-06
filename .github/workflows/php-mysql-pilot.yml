@@ -41,3 +41,14 @@ jobs:
           php -l php-runtime/tests/buyer_http_integration.php
           php php-runtime/tests/buyer_http_integration.php
           php php-runtime/public/buyer-api.php | grep -q 'Кабинет пока не подключён'
+      - name: Assemble matching storefront with local PHP only
+        run: |
+          git init "$RUNNER_TEMP/hlebno-site"
+          git -C "$RUNNER_TEMP/hlebno-site" remote add origin https://github.com/amaratusa/hlebno-site.git
+          git -C "$RUNNER_TEMP/hlebno-site" fetch --depth=1 origin ef38b4b62ed775680d2fddb84217df906d6d61fa
+          git -C "$RUNNER_TEMP/hlebno-site" checkout --detach FETCH_HEAD
+          python3 php-runtime/scripts/stage_buyer_pilot.py "$RUNNER_TEMP/hlebno-site" "$RUNNER_TEMP/hlebno-php-bundle"
+          test ! -e "$RUNNER_TEMP/hlebno-php-bundle/public/api/storefront-gateway.php"
+          grep -Fq 'buyer-api.php?action=$1' "$RUNNER_TEMP/hlebno-php-bundle/public/.htaccess"
+          node --check "$RUNNER_TEMP/hlebno-php-bundle/public/js/buyer.js"
+          php "$RUNNER_TEMP/hlebno-php-bundle/public/buyer-api.php" | grep -q 'Кабинет пока не подключён'
