@@ -24,7 +24,7 @@ $http=new OwnerEnrollmentHttp($svc,'https://owner.example.test');
 $now=time();$invite=bin2hex(random_bytes(32));
 $req=static fn($method,$action,$payload=[],$cookie='',$origin='https://owner.example.test',$site='same-origin') =>
     $http->handle($method,'owner.example.test',$origin,$site,'application/x-www-form-urlencoded',$action,$payload,$cookie,str_repeat('a',24),$now);
-$svc->arm('owner@example.test',$invite,$now);
+$svc->arm('owner@example.test',hash('sha256',$invite),$now);
 want('MZXW6YTBOI',OwnerEnrollment::base32('foobar'),'RFC base32 sample failed');
 want(200,$req('GET','')['status'],'start page unavailable');
 want(403,$req('POST','begin',['invite'=>$invite],'','https://other.example.test','cross-site')['status'],'external invite request accepted');
