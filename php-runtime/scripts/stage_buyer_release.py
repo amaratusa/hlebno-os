@@ -14,4 +14,6 @@ subprocess.run([sys.executable, str(runtime / "scripts/stage_buyer_pilot.py"),
 shutil.copyfile(runtime / "reg-live/buyer-api.php", dest / "public/buyer-api.php")
 shutil.copyfile(runtime / "reg-live/BuyerRegRelease.php", dest / "BuyerRegRelease.php")
 shutil.copyfile(runtime / "src/RegRuCurlEmailTransport.php", dest / "src/RegRuCurlEmailTransport.php")
+shutil.copyfile(runtime / "reg-live/buyer-auth-retention.php", dest / "buyer-auth-retention.php")
+shutil.copyfile(runtime / "src/BuyerAuthRetention.php", dest / "src/BuyerAuthRetention.php")
 print("Copy only public/ into the storefront document root. Keep runtime and src outside www.")
