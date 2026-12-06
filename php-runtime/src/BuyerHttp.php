@@ -17,7 +17,7 @@ final class BuyerHttp
 
     public function __construct(private readonly PDO $db, private readonly EmailAuth $auth,
         private readonly string $origin, private readonly string $privacyUrl,
-        private readonly string $policy, private readonly string $point, private readonly bool $synthetic = true)
+        private readonly string $policy, private readonly string $point, private readonly bool $synthetic = true, private readonly bool $hasPickupProfile = false)
     {
         if (!preg_match('~^https://[a-z0-9]+(?:[.-][a-z0-9]+)+$~D',$origin)
             || !str_starts_with($privacyUrl, $origin . '/') || preg_match('/[\r\n]/', $privacyUrl)
@@ -88,7 +88,14 @@ final class BuyerHttp
                     $q->execute([$this->point]);
                     foreach ($q as $row) $products[]=['id'=>$row['id'],'name'=>$row['name'],'priceKop'=>(int)$row['price_kop']];
                 }
-                return self::ok(['outlet'=>$name === false ? null : $name,'delivery'=>false,'products'=>$products]);
+                $profile=[];
+                if ($name!==false && $this->hasPickupProfile) {
+                    $q=$this->db->prepare('SELECT address,hours_label FROM hc_outlet_pickup_profile WHERE outlet_id=?');
+                    $q->execute([$this->point]);
+                    $profile=$q->fetch(PDO::FETCH_ASSOC)?:[];
+                }
+                return self::ok(['outlet'=>$name === false ? null : $name,'delivery'=>false,'products'=>$products,
+                    'pickupAddress'=>$profile['address']??null,'pickupHours'=>$profile['hours_label']??null]);
             }
             if ($action === 'order') {
                 if (($payload['method']??null)!=='pickup' || !is_array($payload['items']??null)
