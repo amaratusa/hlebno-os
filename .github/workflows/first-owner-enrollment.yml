@@ -2,7 +2,7 @@ name: First owner enrollment acceptance
 on:
   push:
     branches: ['test/php-mysql-host0']
-    paths: ['php-runtime/src/OwnerEnrollment*.php','php-runtime/owner-public/**','php-runtime/owner-reg/**','php-runtime/tests/owner_enrollment_integration.php','php-runtime/migrations/007_owner_enrollment.sql','.github/workflows/first-owner-enrollment.yml']
+    paths: ['php-runtime/src/OwnerEnrollment*.php','php-runtime/src/OwnerCabinetHttp.php','php-runtime/owner-public/**','php-runtime/owner-reg/**','php-runtime/tests/owner_enrollment_integration.php','php-runtime/migrations/007_owner_enrollment.sql','.github/workflows/first-owner-enrollment.yml']
 permissions:
   contents: read
 jobs:
@@ -36,4 +36,6 @@ jobs:
           php -l php-runtime/owner-reg/OwnerRegRuntime.php
           php -l php-runtime/owner-public/owner-setup.php
           php -l php-runtime/owner-public/owner-access.php
+          php -l php-runtime/owner-public/owner-cabinet.php
+          php -l php-runtime/src/OwnerCabinetHttp.php
           php php-runtime/tests/owner_enrollment_integration.php
