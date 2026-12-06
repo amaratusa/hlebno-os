@@ -46,7 +46,7 @@ final class RegBrowserQa
             throw new RuntimeException();
         $transport=new RegQaMailer($m[1]);
         $api=new BuyerHttp($db,new EmailAuth($db,$transport,$key,self::POLICY),'https://'.self::BUYER,
-            'https://'.self::BUYER.'/qa-privacy',self::POLICY,$point,false);
+            'https://'.self::BUYER.'/qa-privacy',self::POLICY,$point,false,true);
         $body=file_get_contents('php://input',false,null,0,8193);
         if (!is_string($body)) $body='';
         // Reject every other recipient before creating a database challenge or attempting SMTP.
