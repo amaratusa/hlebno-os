@@ -6,6 +6,10 @@ import * as stock from "../services/ops/stock";
 import * as saleConsumption from "../services/sale-consumption";
 import * as writeoffs from "../services/ops/writeoffs";
 import * as purch from "../services/ops/purchasing";
+import { notifyNewPurchaseApprovers } from "../telegram/service";
+import { telegramConfig } from "../telegram/config";
+import { importRecipes } from "../services/ops/recipe-import";
+import { RECIPE_IMPORT_BYTES } from "../services/ops/recipe-xlsx";
 import * as rec from "../services/ops/recipes";
 import * as prod from "../services/ops/production";
 import * as cat from "../services/ops/catalog";
@@ -110,7 +114,23 @@ export const opsRoutes: RouteDef[] = [
   // ── Закупки ──
   r({ method: "GET", path: "/purchase-orders", tag: "Purchasing", summary: "Заявки поставщикам", handler: ({ ctx }) => purch.listPurchaseOrders(ctx) }),
   r({ method: "GET", path: "/purchase-orders/recommendations", tag: "Purchasing", summary: "Рекомендации к закупке (days)", handler: ({ ctx, query }) => purch.purchaseRecommendations(ctx, Math.min(60, Math.max(1, Number(query.get("days") ?? 7) || 7))) }),
-  r({ method: "POST", path: "/purchase-orders", tag: "Purchasing", summary: "Создать заявку (черновик)", created: true, body: O.purchaseOrderSchema, handler: ({ ctx, body }) => purch.createPurchaseOrder(ctx, body) }),
+  r({
+    method: "POST", path: "/purchase-orders", tag: "Purchasing", summary: "Создать заявку (черновик) и уведомить согласующих", created: true, body: O.purchaseOrderSchema,
+    handler: async ({ ctx, body, afterResponse }) => {
+      const order = await purch.createPurchaseOrder(ctx, body);
+      if (telegramConfig()) {
+        const notify = () => notifyNewPurchaseApprovers(ctx, order.id).catch(() => {
+          // Статус создания не зависит от Telegram; не выводим исключение, которое может содержать секреты.
+          console.warn("[telegram] Не удалось обработать уведомления о новой закупке");
+        });
+        if (afterResponse) {
+          try { afterResponse(notify); }
+          catch { await notify(); } // Если среда не поддерживает фоновые задачи, не теряем уведомление.
+        } else await notify(); // Тестовый диспетчер без жизненного цикла Next.
+      }
+      return order;
+    },
+  }),
   r({ method: "GET", path: "/purchase-orders/:id", tag: "Purchasing", summary: "Заявка", handler: ({ ctx, params }) => purch.getPurchaseOrder(ctx, params.id) }),
   r({ method: "PATCH", path: "/purchase-orders/:id", tag: "Purchasing", summary: "Изменить черновик заявки", body: O.purchaseOrderSchema, handler: ({ ctx, params, body }) => purch.updatePurchaseOrder(ctx, params.id, body) }),
   r({ method: "DELETE", path: "/purchase-orders/:id", tag: "Purchasing", summary: "Удалить черновик заявки", handler: ({ ctx, params }) => purch.deletePurchaseOrder(ctx, params.id) }),
@@ -118,6 +138,7 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "POST", path: "/purchase-orders/:id/:action", tag: "Purchasing", summary: "approve | send | cancel | reopen", handler: ({ ctx, params }) => purch.transitionPurchaseOrder(ctx, params.id, params.action) }),
 
   // ── Технологические карты ──
+  r({ method: "POST", path: "/recipes/import", tag: "Recipes", summary: "Предпросмотр и импорт техкарт из Excel в черновики", multipart: true, maxBodyBytes: RECIPE_IMPORT_BYTES + 65536, handler: ({ ctx, req }) => importRecipes(ctx, req) }),
   r({ method: "GET", path: "/recipes", tag: "Recipes", summary: "Техкарты с расчётом себестоимости", handler: ({ ctx }) => rec.listRecipes(ctx) }),
   r({ method: "GET", path: "/recipe-options", tag: "Recipes", summary: "Список техкарт для планирования (без себестоимости)", handler: ({ ctx }) => rec.listRecipeOptions(ctx) }),
   r({ method: "POST", path: "/recipes", tag: "Recipes", summary: "Создать техкарту", created: true, body: O.recipeSchema, handler: ({ ctx, body }) => rec.createRecipe(ctx, body) }),

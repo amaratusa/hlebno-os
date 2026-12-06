@@ -75,6 +75,10 @@ function scalar(input: z.infer<typeof recipeSchema>) {
   };
 }
 
+export function draftRecipeData(ctx: AuthCtx, input: z.infer<typeof recipeSchema>, familyId: string) {
+  return { ...scalar(input), status: "DRAFT" as const, familyId, version: 1, createdById: ctx.user.id, ingredients: { create: ingredientData(input) } };
+}
+
 export async function createRecipe(ctx: AuthCtx, input: z.infer<typeof recipeSchema>) {
   assertPerm(ctx, "recipes.edit");
   const r = await db.recipe.create({

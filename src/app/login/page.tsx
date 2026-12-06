@@ -6,16 +6,19 @@ import { getServerCtx } from "@/server/auth/server-ctx";
 import { readTerminal } from "@/server/services/terminal";
 import { TERMINAL_COOKIE } from "@/lib/pos/terminal";
 import { demoLoginHint } from "@/server/demo";
+import { loginDestination } from "@/lib/login-destination";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Вход" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await getServerCtx();
-  const managerLogin = (await searchParams).manager === "1";
+  const query = await searchParams;
+  const managerLogin = query.manager === "1";
+  const next = loginDestination(query.next);
   const terminal = await readTerminal((await cookies()).get(TERMINAL_COOKIE)?.value);
   // Кассир по PIN на кассе видит форму входа только как «Вход для руководителя» (руководитель входит поверх кассира).
-  if (ctx && !ctx.twoFactorPending && !(ctx.viaPin && terminal && managerLogin)) redirect(ctx.viaPin ? "/pos" : "/");
+  if (ctx && !ctx.twoFactorPending && !(ctx.viaPin && terminal && managerLogin)) redirect(ctx.viaPin ? "/pos" : next);
   // На кассе точки обычная форма входа — только для руководителя; кассиры входят с экрана «Добро пожаловать».
   if (terminal && !managerLogin && !ctx?.twoFactorPending) redirect("/terminal");
   const demo = demoLoginHint();
@@ -45,7 +48,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             </div>
           </div>
         )}
-        <LoginForm initialStep={ctx?.twoFactorSetupRequired ? "setup" : ctx?.twoFactorPending ? "2fa" : "password"} next={terminal ? "/pos" : "/"} />
+        <LoginForm initialStep={ctx?.twoFactorSetupRequired ? "setup" : ctx?.twoFactorPending ? "2fa" : "password"} next={terminal ? "/pos" : next} />
         <p className="mt-8 text-xs text-muted-foreground">Доступ только для сотрудников. Учётные записи создаёт администратор.</p>
       </div>
     </div>
