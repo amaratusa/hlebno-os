@@ -17,7 +17,7 @@ final class StaffHttp
     public function handle(string $method,string $action,string $host,string $origin,string $site,
         string $type,array $body,string $peer,string $cookie,?int $timeForTest=null): array
     {
-        if ($host!==parse_url($this->origin,PHP_URL_HOST)||!in_array($action,['login','orders','logout'],true))
+        if ($host!==parse_url($this->origin,PHP_URL_HOST)||!in_array($action,['login','orders','logout','status'],true))
             return $this->plain(404,'Страница не найдена');
         if ($method==='GET') {
             if ($action==='login') return $this->loginForm();
@@ -36,6 +36,22 @@ final class StaffHttp
             return $this->plain(403,'Запрос не из кабинета');
         if (strtolower(trim(explode(';',$type,2)[0]))!=='application/x-www-form-urlencoded')
             return $this->plain(415,'Неизвестный формат запроса');
+        if ($action==='status') {
+            $number=$body['number']??null;$expected=$body['expected']??null;$next=$body['next']??null;
+            if (!is_string($number)||!is_string($expected)||!is_string($next)) {
+                return $this->plain(400,'Не удалось прочитать данные заказа.');
+            }
+            try {
+                $this->orders->changeStatus($cookie,$number,$expected,$next);
+                return ['status'=>303,'location'=>'?action=orders','html'=>''];
+            } catch (DomainException $e) {
+                return match($e->getMessage()) {
+                    'stale_transition'=>$this->plain(409,'Статус уже изменился. Вернитесь к заказам и обновите список.'),
+                    'bad_transition'=>$this->plain(400,'Такой переход недоступен.'),
+                    default=>$this->plain(404,'Этот заказ недоступен.'),
+                };
+            }
+        }
         if ($action==='logout') {
             $this->auth->logout($cookie);
             return $this->redirect('login',['token'=>'','maxAge'=>0]);
