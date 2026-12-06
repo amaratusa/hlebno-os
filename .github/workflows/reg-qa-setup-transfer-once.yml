@@ -1,0 +1,31 @@
+name: One-time REG QA outlet setup transfer
+on:
+  push:
+    branches: ['test/php-mysql-host0']
+    paths: ['.github/workflows/reg-qa-setup-transfer-once.yml']
+permissions:
+  contents: read
+jobs:
+  qa-setup-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e1ad7a15bad1a9801811f86585bf82f57f0a522d
+          persist-credentials: false
+      - name: Send exactly the pinned QA update
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/qa"
+          mkdir -p "$work/setup-update/src" "$work/setup-update/migrations" "$work/setup-update/reg-qa"
+          cp php-runtime/src/{StaffOrders,StaffHttp,OutletSetup}.php "$work/setup-update/src/"
+          cp php-runtime/migrations/006_outlet_setup.sql "$work/setup-update/migrations/"
+          cp php-runtime/reg-qa/RegBrowserQa.php "$work/setup-update/reg-qa/"
+          cd "$work"
+          find setup-update -name '*.php' -type f -print0 | xargs -0 -n1 php -l
+          LC_ALL=C find setup-update -type f -print | LC_ALL=C sort | tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 -T - -cf setup.tar
+          echo '456f0e53279feb4a7c3dafbce0bd9a02d09fc481c84d31631568d5611aa5f681  setup.tar' | sha256sum --check --strict
+          response=$(curl --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 30 --fail-with-body --silent --show-error -H 'Content-Type: application/octet-stream' --data-binary @setup.tar 'https://qa-office.xlebno.ru/reg-qa-in-9232fdf9b2fe09899b2fbd11a87bc717.php')
+          test "$response" = QA_PRIVATE_ARCHIVE_RECEIVED
