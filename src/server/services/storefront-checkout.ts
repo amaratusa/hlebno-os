@@ -18,6 +18,10 @@ export type PickupOrder = {
   items:{id:string; qty:number; priceKop:number}[];
 };
 export async function placeStorefrontOrder(buyer:Buyer, form:PickupOrder) {
+  const externalId="web:"+tokenHash(buyer.id+":"+form.key);
+  const orderSelect={number:true, status:true, totalKop:true, isDelivery:true} as const;
+  const existing=await db.order.findFirst({where:{externalId,customerId:buyer.customerId,source:"SITE"},select:orderSelect});
+  if(existing) return {...existing,totalKop:Number(existing.totalKop)};
   const {outlet,delivery,products}=await storefrontCatalog();
   const isDelivery=form.method==="delivery";
   if(isDelivery&&(!delivery||!form.address)) throw badRequest("Доставка ещё не подключена или адрес не указан");
@@ -29,8 +33,6 @@ export async function placeStorefrontOrder(buyer:Buyer, form:PickupOrder) {
     return {productId:p.id,name:p.name,priceKop:BigInt(p.priceKop),qtyMilli:i.qty*1000,amountKop:BigInt(p.priceKop*i.qty)};
   });
   const totalKop=lines.reduce((n,l)=>n+l.amountKop,BigInt(0));
-  const externalId="web:"+tokenHash(buyer.id+":"+form.key);
-  const orderSelect={number:true, status:true, totalKop:true, isDelivery:true} as const;
   const result=await db.$transaction(async tx=>{
     const previous=await tx.order.findFirst({where:{externalId,customerId:buyer.customerId},select:orderSelect});
     if(previous)return previous;

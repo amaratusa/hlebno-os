@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { db } from "@/server/db";
 import { AppError, badRequest, conflict, forbidden, unauthorized } from "@/server/errors";
+import { permitsSyntheticStorefront } from "./storefront-collection-hold";
 
 export type Channel = "email" | "phone";
 export const SESSION_TTL = 7 * 86400;
@@ -14,7 +15,14 @@ export function pilotSettings() {
     throw new AppError(503, "Витрина ещё не настроена");
   }
   // Only one explicitly configured first-party storefront origin.
-  if (new URL(origin).origin !== origin || (!fixture() && !origin.startsWith("https://"))) throw new AppError(503, "Витрина ещё не настроена");
+  try {
+    const site = new URL(origin), policy = new URL(privacy);
+    if (site.origin !== origin || (!fixture() && site.protocol !== "https:") ||
+        policy.origin !== site.origin || policy.username || policy.password) throw new Error("bad config");
+  } catch {
+    throw new AppError(503, "Витрина ещё не настроена");
+  }
+  if (!permitsSyntheticStorefront(origin)) throw new AppError(503, "Регистрация на витрине пока недоступна");
   return {secret, origin, privacy, version};
 }
 export function normalizePhone(value: string) {
