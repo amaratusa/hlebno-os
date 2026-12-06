@@ -1,0 +1,29 @@
+name: Transfer original mobile drawer once
+on:
+  push:
+    branches: [test/php-mysql-host0]
+    paths: [".github/workflows/reg-drawer-restore-once.yml"]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify and transfer the exact menu overlay
+        run: |
+          git init -q /tmp/hlebno-drawer
+          git -C /tmp/hlebno-drawer fetch --no-tags --depth=1 https://github.com/amaratusa/hlebno-site.git 01098d6eedf8e57fefb53be6de02f8280deffa0f
+          git -C /tmp/hlebno-drawer checkout --detach -q FETCH_HEAD
+          cd /tmp/hlebno-drawer
+          python3 scripts/build-public-preview.py /tmp/hlebno-drawer-static
+          test ! -e /tmp/hlebno-drawer-static/buyer.html
+          ! grep -q 'drawer-account' /tmp/hlebno-drawer-static/index.html
+          HLEBNO_BUYER_REG_BUILD=1 python3 scripts/build-public-preview.py /tmp/hlebno-drawer-prod
+          cd /tmp/hlebno-drawer-prod
+          node --check js/buyer.js
+          printf '%s\n' 404.html about.html buyer.html catalog.html contacts.html css/site.css delivery.html home.html index.html js/buyer.js product.html >/tmp/hlebno-drawer-list
+          tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 -cf /tmp/hlebno-drawer.tar -T /tmp/hlebno-drawer-list
+          test "$(wc -c </tmp/hlebno-drawer.tar)" -eq 122880
+          echo '31e9a234fb030b3b418506055c2c07dc32bb92b720595319cbcf838d7271a6d1  /tmp/hlebno-drawer.tar' | sha256sum -c
+          curl -X POST --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 35 --data-binary @/tmp/hlebno-drawer.tar 'https://qa-office.xlebno.ru/drawerfix-6e3a0521295835ecc828e5aa2de29dff.php'
