@@ -17,7 +17,7 @@ final class BuyerHttp
 
     public function __construct(private readonly PDO $db, private readonly EmailAuth $auth,
         private readonly string $origin, private readonly string $privacyUrl,
-        private readonly string $policy, private readonly string $point)
+        private readonly string $policy, private readonly string $point, private readonly bool $synthetic = true)
     {
         if (!preg_match('~^https://[a-z0-9]+(?:[.-][a-z0-9]+)+$~D',$origin)
             || !str_starts_with($privacyUrl, $origin . '/') || preg_match('/[\r\n]/', $privacyUrl)
@@ -60,7 +60,11 @@ final class BuyerHttp
             if ($action === 'start') {
                 if (($payload['channel']??null)!=='email' || ($payload['mode']??null)!=='login')
                     return self::error(400,'Доступен вход по email');
-                return self::ok($this->auth->start(self::field($payload,'contact'),$peer,
+                $email=self::field($payload,'contact');
+                if ($this->synthetic && !preg_match('/^[A-Za-z0-9._+-]+@example\.test$/iD',$email)) {
+                    return self::error(400,'Для теста нужен адрес example.test');
+                }
+                return self::ok($this->auth->start($email,$peer,
                     ($payload['consent']??null)===true,self::field($payload,'policyVersion')));
             }
             if ($action === 'verify') {
