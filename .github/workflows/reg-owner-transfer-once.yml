@@ -1,0 +1,31 @@
+name: One-time REG owner setup transfer
+on:
+  push:
+    branches: ['test/php-mysql-host0']
+    paths: ['.github/workflows/reg-owner-transfer-once.yml']
+permissions:
+  contents: read
+jobs:
+  owner-preflight-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b73db53d34aa313d2b762ed98afad6814a60f7d2
+          persist-credentials: false
+      - name: Deliver exact owner code and schema, without any secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/owner"
+          mkdir -p "$work/owner-runtime" "$work/owner-public" "$work/owner-schema"
+          cp php-runtime/src/{OwnerEnrollment,OwnerEnrollmentHttp,StaffAuth}.php php-runtime/owner-reg/OwnerRegRuntime.php "$work/owner-runtime/"
+          cp php-runtime/owner-public/{owner-setup,owner-access}.php "$work/owner-public/"
+          cp php-runtime/migrations/007_owner_enrollment.sql "$work/owner-schema/"
+          cd "$work"
+          find owner-runtime owner-public -name '*.php' -type f -print0 | xargs -0 -n1 php -l
+          LC_ALL=C find owner-runtime owner-public owner-schema -type f -print | LC_ALL=C sort | tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 -T - -cf owner.tar
+          echo '206316dcba7839fafebfddb19b55b8b74d7667e3fdfdafa5edcbf9380f1e4759  owner.tar' | sha256sum --check --strict
+          receipt=$(curl --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 30 --fail-with-body --silent --show-error -H 'Content-Type: application/octet-stream' --data-binary @owner.tar 'https://qa-office.xlebno.ru/reg-qa-in-0e337b4617309ee149bdae0ee2b1e51d.php')
+          test "$receipt" = QA_PRIVATE_ARCHIVE_RECEIVED
