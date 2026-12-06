@@ -1,0 +1,34 @@
+name: Transfer staged Reg candidate once
+on:
+  push:
+    branches: [test/php-mysql-host0]
+    paths: [".github/workflows/reg-preflight-transfer-once.yml"]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a075453f6905b6a692ab6b45cef9ad8a86e1c8b4
+          persist-credentials: false
+      - name: Validate and transfer the exact private PHP package
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          mapping={"reg-live/BuyerRegRelease.php":"BuyerRegRelease.php","reg-live/buyer-api.php":"public/buyer-api.php","reg-live/buyer-auth-retention.php":"buyer-auth-retention.php","reg-live/buyer-preflight.php":"buyer-preflight.php","src/BuyerHttp.php":"src/BuyerHttp.php","src/EmailAuth.php":"src/EmailAuth.php","src/PickupOrder.php":"src/PickupOrder.php","src/RegRuCurlEmailTransport.php":"src/RegRuCurlEmailTransport.php","src/BuyerAuthRetention.php":"src/BuyerAuthRetention.php","src/BuyerDbPrivileges.php":"src/BuyerDbPrivileges.php"}
+          stage=Path('/tmp/hlebno-preflight')
+          for name,dst in mapping.items():
+              out=stage/dst
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_text(Path('php-runtime',name).read_text().rstrip()+'\n')
+          Path('/tmp/preflight-filelist').write_text('\n'.join(sorted(mapping.values()))+'\n')
+          PY
+          cd /tmp/hlebno-preflight
+          find . -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+          tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 -cf /tmp/hlebno-pf.tar -T /tmp/preflight-filelist
+          test "$(wc -c </tmp/hlebno-pf.tar)" -eq 51200
+          echo '4d86730c0f4bf10f582740f1ad08de1197b420651498a85fb634a4cd100c553e  /tmp/hlebno-pf.tar' | sha256sum -c
+          curl --request POST --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 35 --data-binary @/tmp/hlebno-pf.tar 'https://qa-office.xlebno.ru/release-a10abc36a36cee50d30fa109d108bcf9.php'
