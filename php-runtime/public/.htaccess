@@ -1,2 +1,2 @@
 RewriteEngine On
-RewriteRule ^api/storefront-account/(session|catalog|orders|start|verify|logout|order)$ buyer-api.php?action=$1 [L,END]
+RewriteRule ^api/storefront-account/(session|catalog|orders|start|verify|logout|order)$ buyer-api.php?action=$1 [END]
