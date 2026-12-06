@@ -17,10 +17,12 @@ final class BuyerHttp
 
     public function __construct(private readonly PDO $db, private readonly EmailAuth $auth,
         private readonly string $origin, private readonly string $privacyUrl,
-        private readonly string $policy, private readonly string $point, private readonly bool $synthetic = true, private readonly bool $hasPickupProfile = false)
+        private readonly string $policy, private readonly string $point, private readonly bool $synthetic = true, private readonly bool $hasPickupProfile = false,
+        private readonly ?string $consentUrl = null)
     {
         if (!preg_match('~^https://[a-z0-9]+(?:[.-][a-z0-9]+)+$~D',$origin)
             || !str_starts_with($privacyUrl, $origin . '/') || preg_match('/[\r\n]/', $privacyUrl)
+            || ($consentUrl !== null && $consentUrl !== $origin.'/consent-'.$policy.'.html')
             || !preg_match('/^[a-f0-9]{32}$/D', $point)) {
             throw new LogicException('Bad storefront settings');
         }
@@ -54,7 +56,7 @@ final class BuyerHttp
         try {
             if ($action === 'session') return self::ok([
                 'account'=>$buyer === null ? null : $this->profile($buyer),
-                'privacy'=>$this->privacyUrl,'privacyVersion'=>$this->policy,
+                'privacy'=>$this->privacyUrl,'privacyVersion'=>$this->policy,'consentUrl'=>$this->consentUrl,
                 'methods'=>['email'=>true,'phone'=>false],
             ]);
             if ($action === 'start') {
