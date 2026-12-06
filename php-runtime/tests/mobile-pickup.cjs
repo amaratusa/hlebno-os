@@ -63,6 +63,30 @@ const server=http.createServer(async(req,res)=>{
    assert.equal(orderPayload.method,'pickup');assert.match(orderPayload.key,/^[a-f0-9-]{36}$/);assert.equal(orderPayload.items[0].qty,2);
    await noOverflow('receipt');
    assert.deepEqual(errors,[]);
+   const live=await ctx.newPage();live.setDefaultTimeout(8500);
+   let consentUrl='https://xlebno.ru/consent-v1.html';
+   await live.route('**/*',async r=>{
+     const u=new URL(r.request().url());
+     if(u.origin!=='https://xlebno.ru')return r.abort();
+     if(u.pathname==='/api/storefront-account/session')return r.fulfill({json:{
+       privacy:'https://xlebno.ru/privacy-v1.html',privacyVersion:'v1', consentUrl,
+       methods:{email:true,phone:false},account:null
+     }});
+     return r.fulfill({response:await r.fetch({url:origin+u.pathname+u.search})});
+   });
+   await live.goto('https://xlebno.ru/buyer.html');
+   const checkbox=live.getByRole('checkbox');
+   await checkbox.waitFor();
+   assert.equal(await checkbox.isChecked(),false);
+   assert.match(await checkbox.locator('..').getByRole('link').getAttribute('href'),/\/consent-v1\.html$/);
+   const privacy=live.getByRole('link',{name:'Политика обработки персональных данных',exact:true});
+   assert.match(await privacy.getAttribute('href'),/\/privacy-v1\.html$/);
+   assert.equal(await checkbox.locator('..').getByRole('link',{name:'Политика обработки персональных данных',exact:true}).count(),0);
+   consentUrl=undefined;
+   await live.reload();
+   await live.getByText('Вход пока недоступен',{exact:true}).waitFor();
+   assert.equal(await live.getByRole('checkbox').count(),0);
+   console.log('LIVE_CONSENT_UI_PASS simulated domain; distinct links, unchecked consent, missing consent blocks login');
    console.log('MOBILE_UI_PASS simulated iPhone 13 chromium; fixture API; email UI, card, cart, pickup, history; no horizontal overflow');
   }finally{if(browser)await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
