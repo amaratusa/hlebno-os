@@ -42,7 +42,7 @@ $denied=static function(string $sql)use($db,$check):void{
     catch(PDOException $e){$check(in_array((int)$e->errorInfo[1],[1044,1142,1143],true));return;}
     throw new RuntimeException('unexpected SQL permission');
 };
-$denied('SELECT id FROM hc_staff_user LIMIT 0');
+$denied('SELECT * FROM hc_staff_credential LIMIT 0');
 $denied("UPDATE hc_order SET status='COMPLETED' WHERE 1=0");
 $denied('DELETE FROM hc_buyer WHERE 1=0');
 $denied('CREATE TABLE unauthorized_fixture (id INT)');
