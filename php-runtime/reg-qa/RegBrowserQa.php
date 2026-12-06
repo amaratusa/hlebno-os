@@ -45,6 +45,12 @@ final class RegBrowserQa
         if ($key===false||strlen($key)!==32||!preg_match('/^user = "(qa-auth@xlebno\.ru:[A-Za-z0-9!-]{24,80})"$/D',$mail,$m))
             throw new RuntimeException();
         $transport=new RegQaMailer($m[1]);
+        $until=(int)@file_get_contents($private.'/auth-sender.qa-until',false,null,0,25);
+        if ($until>time() && $until<=time()+600) {
+            require_once __DIR__.'/src/RegRuCurlEmailTransport.php';
+            $secret=self::file(dirname($private).'/hlebno-production-private','auth-mail-pass');
+            $transport=new RegQaScopedSender(new RegRuCurlEmailTransport($secret));
+        }
         $api=new BuyerHttp($db,new EmailAuth($db,$transport,$key,self::POLICY),'https://'.self::BUYER,
             'https://'.self::BUYER.'/qa-privacy',self::POLICY,$point,false,true);
         $body=file_get_contents('php://input',false,null,0,8193);
@@ -129,5 +135,16 @@ final class RegQaMailer implements BuyerCodeTransport
                 CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>12]);
             if (curl_exec($h)===false||curl_getinfo($h,CURLINFO_RESPONSE_CODE)!==250) throw new RuntimeException();
         } finally {fclose($f);}
+    }
+}
+
+/** The temporary production-sender test cannot address customers. */
+final class RegQaScopedSender implements BuyerCodeTransport
+{
+    public function __construct(private readonly BuyerCodeTransport $delegate) {}
+    public function sendCode(string $email,string $code): void
+    {
+        if ($email!==RegBrowserQa::MAILBOX) throw new RuntimeException('QA recipient blocked');
+        $this->delegate->sendCode($email,$code);
     }
 }
