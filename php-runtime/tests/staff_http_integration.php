@@ -60,6 +60,37 @@ same(3,count($history),'missing or duplicate audit event');
 same(['staff_id'=>$actingId,'from_state'=>'NEW','to_state'=>'ACCEPTED'],$history[0],'first actor or transition not recorded');
 echo "Staff status, outlet isolation, audit trail and buyer history passed\n";
 
+
+$sql=file_get_contents(__DIR__.'/../migrations/006_outlet_setup.sql');
+foreach(array_filter(array_map('trim',explode(';',$sql))) as $part) $db->exec($part);
+same(200,$req('GET','setup',token:$staffCookie)['status'],'owner cannot view pickup setup');
+same(404,$req('GET','setup',token:$acting)['status'],'manager can see owner-only setup');
+$fixtureProfile=['mode'=>'create_outlet','name'=>'New fixture outlet','address'=>'Test address 23','hours'=>'09:00–18:00'];
+same(404,$req('POST','setup-save',$fixtureProfile,$acting)['status'],'manager created an outlet');
+same(403,$req('POST','setup-save',$fixtureProfile,$staffCookie,'https://buyer.example.test')['status'],'foreign origin saved outlet');
+same(303,$req('POST','setup-save',$fixtureProfile,$staffCookie)['status'],'owner could not create outlet');
+$new=$db->query("SELECT o.id,o.accepts_pickup,p.address,p.hours_label FROM hc_outlet o JOIN hc_outlet_pickup_profile p ON p.outlet_id=o.id WHERE o.name='New fixture outlet'")->fetch(PDO::FETCH_ASSOC);
+same(0,(int)$new['accepts_pickup'],'new outlet opened prematurely');
+same('Test address 23',$new['address'],'outlet address not saved');
+same('09:00–18:00',$new['hours_label'],'outlet hours not saved');
+$openEmpty=array_replace($fixtureProfile,['mode'=>'save_outlet','outlet'=>$new['id'],'accepts'=>'1']);
+same(400,$req('POST','setup-save',$openEmpty,$staffCookie)['status'],'empty outlet started accepting orders');
+$hidden=['mode'=>'save_offer','outlet'=>$point,'product'=>'','name'=>'Fixture rye new','price'=>'175,50'];
+same(400,$req('POST','setup-save',array_replace($hidden,['price'=>'0']),$staffCookie)['status'],'invalid price saved');
+same(303,$req('POST','setup-save',$hidden,$staffCookie)['status'],'draft offer not saved');
+$draft=$db->query("SELECT product_id,price_kop FROM hc_offer WHERE name='Fixture rye new'")->fetch(PDO::FETCH_ASSOC);
+same(17550,(int)$draft['price_kop'],'kopecks were not preserved');
+$publicList=static fn()=>array_column($call('catalog',token:$buyerAgain)['body']['products'],'priceKop','id');
+same(false,isset($publicList()[$draft['product_id']]),'unpublished offer shown to buyer');
+$publish=array_replace($hidden,['product'=>$draft['product_id'],'published'=>'1']);
+same(400,$req('POST','setup-save',array_replace($publish,['outlet'=>$new['id']]),$staffCookie)['status'],'cross-point offer changed');
+same(303,$req('POST','setup-save',$publish,$staffCookie)['status'],'owner could not publish');
+same(17550,$publicList()[$draft['product_id']],'buyer catalog did not see the published price');
+same(303,$req('POST','setup-save',array_replace($publish,['price'=>'179.90']),$staffCookie)['status'],'owner could not update price');
+same(17990,$publicList()[$draft['product_id']],'buyer catalog kept stale price');
+same(70000,$call('orders',token:$buyerAgain)['body']['orders'][0]['totalKop'],'setting a price recomputed a past receipt');
+echo "Owner-only outlet setup, pickup switch, hidden/published offers and exact catalog price passed\n";
+
 same(0,$req('POST','logout',token:$staffCookie)['cookie']['maxAge'],'logout cookie not expired');
 same(303,$req('GET','orders',token:$staffCookie)['status'],'logged-out staff still authorized');
 echo "Closed staff HTTP login, buyer order rendering and logout passed\n";
