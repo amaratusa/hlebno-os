@@ -45,6 +45,7 @@ final class BuyerRegRelease
             ||basename(dirname($web))!=='www') throw new RuntimeException();
         [$point,$version,$policy,$consent]=self::settings($root,$web);
         require_once __DIR__.'/src/BuyerHttp.php';
+        require_once __DIR__.'/src/BuyerDbPrivileges.php';
         require_once __DIR__.'/src/RegRuCurlEmailTransport.php';
         $key=self::secret($root.'/buyer-hmac.key',32);
         if (strlen($key)!==32) throw new RuntimeException();
@@ -53,7 +54,7 @@ final class BuyerRegRelease
             self::APP_USER,trim(self::secret($root.'/buyer-app-pass',128)),[
                 PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,
             ]);
-        if ($db->query('SELECT DATABASE()')->fetchColumn()!==self::DATABASE) throw new RuntimeException();
+        BuyerDbPrivileges::assertFor($db,self::DATABASE);
         $db->exec("SET time_zone='+00:00'");
         return new BuyerHttp($db,new EmailAuth($db,$mail,$key,$version),self::ORIGIN,$policy,$version,$point,false,true,$consent);
     }
