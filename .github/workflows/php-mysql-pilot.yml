@@ -48,6 +48,11 @@ jobs:
           php -l php-runtime/src/StaffHttp.php
           php -l php-runtime/staff-public/index.php
           php php-runtime/tests/staff_http_integration.php
+          {
+            echo "CREATE USER 'buyer_fixture'@'%' IDENTIFIED BY 'fixture-buyer-only';"
+            php -r 'require "php-runtime/src/BuyerDbPrivileges.php";foreach (\Hlebno\PhpRuntime\BuyerDbPrivileges::statements("hlebno_php_test","buyer_fixture","%") as $s) echo $s,";\n";'
+          } | docker exec -i "${{ job.services.mysql.id }}" mysql -uroot -prunner-fixture-only
+          php php-runtime/tests/buyer_db_privileges.php
           php php-runtime/staff-public/index.php | grep -q 'Служебный пилот не подключён'
           php php-runtime/public/buyer-api.php | grep -q 'Кабинет пока не подключён'
       - name: Assemble matching storefront with local PHP only
