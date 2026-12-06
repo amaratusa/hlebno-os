@@ -7,10 +7,16 @@ use DomainException;
 use PDO;
 
 require_once __DIR__.'/StaffOrderStatus.php';
+require_once __DIR__.'/OutletSetup.php';
 
 final class StaffOrders
 {
     public function __construct(private readonly PDO $db) {}
+
+    public function setup(): OutletSetup
+    {
+        return new OutletSetup($this->db);
+    }
 
     public function changeStatus(string $token,string $number,string $expected,string $next): void
     {
