@@ -23,7 +23,8 @@
     "db:demo-sale-consumption": "tsx prisma/demo-sale-consumption.ts",
     "db:demo-modifiers": "tsx prisma/demo-modifiers.ts",
     "db:demo-payments": "tsx prisma/demo-payments.ts",
-    "db:backfill-sku": "tsx prisma/backfill-sku.ts"
+    "db:backfill-sku": "tsx prisma/backfill-sku.ts",
+    "build:storefront-sandbox": "node scripts/prepare-storefront-sandbox.mjs && node --import tsx scripts/seed-storefront-sandbox.ts && next build"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

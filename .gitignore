@@ -51,3 +51,5 @@ next-env.d.ts
 /apps/desktop/node_modules/
 /apps/desktop/dist/
 /apps/desktop/release/
+
+/public/site-test/
