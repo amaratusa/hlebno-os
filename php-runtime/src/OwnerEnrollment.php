@@ -22,12 +22,12 @@ final class OwnerEnrollment
     }
 
     /** CLI-only caller. A live invite never gets silently replaced. No password is generated here. */
-    public function arm(string $email,string $invite,int $now): void
+    public function arm(string $email,string $inviteDigest,int $now): void
     {
         if (PHP_SAPI!=='cli') throw new RuntimeException('CLI required');
         if (strlen($email)>254||$email!==strtolower($email)||!filter_var($email,FILTER_VALIDATE_EMAIL)
-            ||!preg_match('/^[a-f0-9]{64}$/D',$invite)) throw new DomainException('bad_setup');
-        $this->tx(function()use($email,$invite,$now): void{
+            ||!preg_match('/^[a-f0-9]{64}$/D',$inviteDigest)) throw new DomainException('bad_setup');
+        $this->tx(function()use($email,$inviteDigest,$now): void{
             $row=$this->row(true);
             $this->requireNoOwner();
             if ($row&&($row['completed_at']!==null||(int)$row['expires_unix']>$now))
@@ -36,7 +36,7 @@ final class OwnerEnrollment
                 VALUES (1,?,?,?) AS next_invite ON DUPLICATE KEY UPDATE owner_email=next_invite.owner_email,
                 invite_hash=next_invite.invite_hash,expires_unix=next_invite.expires_unix,
                 session_hash=NULL,seed_cipher=NULL,attempts=0,email_binding_at=UTC_TIMESTAMP(6)');
-            $q->execute([$email,hash('sha256',$invite),$now+self::INVITE_SECONDS]);
+            $q->execute([$email,$inviteDigest,$now+self::INVITE_SECONDS]);
         });
     }
 
