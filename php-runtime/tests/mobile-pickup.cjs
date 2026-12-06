@@ -14,7 +14,7 @@ const server=http.createServer(async(req,res)=>{
     if (action==='session') response={privacy:'https://qa-shop.xlebno.ru/qa-privacy',privacyVersion:'qa-v1',methods:{email:true,phone:false},account:current};
     if (action==='start') {startPayload=body; response={id:'fixture-challenge',expiresIn:600};}
     if (action==='verify') {assert.equal(body.code,'284710');current=account;response={account};}
-    if (action==='catalog') response={outlet:'Тестовая точка',delivery:false,products:[item]};
+    if (action==='catalog') response={outlet:'Тестовая точка',pickupAddress:'Тестовая улица, 1',pickupHours:'09:00–18:00',delivery:false,products:[item]};
     if (action==='order') {orderPayload=body;placed={number:'12345',totalKop:30000,status:'NEW',isDelivery:false,createdAt:'2026-12-06T13:00:00Z'};response=placed;}
     if (action==='orders') response={orders:placed?[placed]:[]};
     if (action==='logout'){current=null;response={ok:true};}
@@ -51,6 +51,8 @@ const server=http.createServer(async(req,res)=>{
    await page.getByText('QA-001001',{exact:false}).first().waitFor();
    await noOverflow('card');
    await page.getByRole('button',{name:'Новый заказ'}).click();
+   await page.getByText('Адрес: Тестовая улица, 1',{exact:true}).waitFor();
+   await page.getByText('Часы выдачи: 09:00–18:00',{exact:true}).waitFor();
    const add=page.getByRole('button',{name:'Добавить: Тестовый ржаной хлеб'});
    await add.click();await add.click();
    await page.getByRole('textbox',{name:'Имя получателя'}).fill('Тестовый покупатель');
