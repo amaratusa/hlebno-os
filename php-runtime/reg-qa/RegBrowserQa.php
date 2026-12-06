@@ -86,7 +86,7 @@ final class RegBrowserQa
         header('Cache-Control: private, no-store');
         header('X-Content-Type-Options: nosniff');
         header('X-Robots-Tag: noindex, nofollow');
-        header('Referrer-Policy: no-referrer');
+        header('Referrer-Policy: '.($expected===self::STAFF?'same-origin':'no-referrer'));
         header('X-Frame-Options: DENY');
     }
     private static function emit(array $r,string $key): void
