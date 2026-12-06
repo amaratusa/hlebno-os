@@ -52,7 +52,38 @@ want(1,(int)$db->query("SELECT COUNT(*) FROM hc_staff WHERE role='OWNER' AND act
 want(1,(int)$db->query('SELECT COUNT(*) FROM hc_owner_enrollment WHERE completed_at IS NOT NULL AND seed_cipher IS NULL AND session_hash IS NULL')->fetchColumn(),'enrollment secrets not cleared');
 $staff=new StaffAuth($db,$key);
 $next=($step+2)*30;
-want(64,strlen($staff->login('owner@example.test',$pw,StaffAuth::codeAtStep($seed,$step+2),'192.0.2.45',$next)),'fresh owner login failed');
+$ownerToken=$staff->login('owner@example.test',$pw,StaffAuth::codeAtStep($seed,$step+2),'192.0.2.45',$next);
+want(64,strlen($ownerToken),'fresh owner login failed');
+require_once __DIR__.'/../src/OwnerCabinetHttp.php';
+require_once __DIR__.'/../src/PickupOrder.php';
+$staffHttp=new \Hlebno\PhpRuntime\StaffHttp($staff,new \Hlebno\PhpRuntime\StaffOrders($db),'https://owner.example.test');
+$cabinet=new \Hlebno\PhpRuntime\OwnerCabinetHttp($db,$staffHttp,'https://owner.example.test');
+$callCab=static fn($method,$action,$form=[],$token='',$origin='https://owner.example.test') =>
+    $cabinet->handle($method,$action,'owner.example.test',$origin,'same-origin','application/x-www-form-urlencoded',$form,'192.0.2.45',$token);
+$outlet=str_repeat('b',32);$buyer=str_repeat('a',32);$prod=str_repeat('c',32);
+$db->prepare('INSERT INTO hc_outlet(id,name,accepts_pickup) VALUES (?,?,1)')->execute([$outlet,'Synthetic point']);
+$db->prepare('INSERT INTO hc_buyer(id,card_number) VALUES (?,?)')->execute([$buyer,str_repeat('e',32)]);
+$db->prepare('INSERT INTO hc_offer(outlet_id,product_id,name,price_kop,is_published) VALUES (?,?,?,?,1)')->execute([$outlet,$prod,'Synthetic loaf',12500]);
+$order=\Hlebno\PhpRuntime\PickupOrder::place($db,$buyer,$outlet,'01234567-89ab-4def-8abc-0123456789ab',
+    'Only owner can see me','+12025550199',[['id'=>$prod,'qty'=>1,'priceKop'=>12500]]);
+$mask=$callCab('GET','orders');
+want('/owner-access.php',$mask['location'],'anonymous visitor did not return to login');
+want('', $mask['html'],'anonymous request contained personal details');
+$managerId=str_repeat('d',32);$managerToken=bin2hex(random_bytes(32));
+$db->prepare("INSERT INTO hc_staff(id,role,outlet_id,active) VALUES (?,'MANAGER',?,1)")->execute([$managerId,$outlet]);
+$db->prepare('INSERT INTO hc_staff_session(token_hash,staff_id,expires_at) VALUES (?,?,UTC_TIMESTAMP(6)+INTERVAL 10 MINUTE)')
+    ->execute([hash('sha256',$managerToken),$managerId]);
+want('/owner-access.php',$callCab('GET','orders',token:$managerToken)['location'],'manager entered the owner cabinet');
+want(404,$callCab('GET','login',token:$ownerToken)['status'],'unexpected internal staff login surface');
+want(200,$callCab('GET','orders',token:$ownerToken)['status'],'the enrolled owner cannot view orders');
+want(true,str_contains($callCab('GET','orders',token:$ownerToken)['html'],'Only owner can see me'),'status page missing the fixture order');
+want(200,$callCab('GET','setup',token:$ownerToken)['status'],'owner could not open outlet setup');
+want(403,$callCab('POST','status',['number'=>(string)$order['number'],'expected'=>'NEW','next'=>'ACCEPTED'],$ownerToken,'https://other.example.test')['status'],'wrong origin could change status');
+want(303,$callCab('POST','status',['number'=>(string)$order['number'],'expected'=>'NEW','next'=>'ACCEPTED'],$ownerToken)['status'],'owner could not accept order');
+want('/owner-access.php',$callCab('POST','logout',token:$ownerToken)['location'],'logout did not return to owner login');
+want('/owner-access.php',$callCab('GET','orders',token:$ownerToken)['location'],'revoked session still worked');
+echo "OWNER_CABINET_QA_PASS anonymous and manager blocked; enrolled owner orders and setup; origin check and logout\n";
+
 try {$svc->arm('second@example.test',str_repeat('b',64),$now+3600);throw new RuntimeException('second owner could enroll');}
 catch (DomainException $e) {want('setup_unavailable',$e->getMessage(),'wrong second owner rejection');}
 echo "FIRST_OWNER_QA_PASS one-use invite, MFA, CSRF, setup expiration, protected owner login\n";
