@@ -25,12 +25,12 @@ if ($config===false || $docRoot===false || !str_starts_with($config, str_replace
 try {
     require_once dirname(__DIR__).'/src/BuyerHttp.php';
     $c=require $config;
+    if (!is_array($c)) $unavailable();
     $origin=$c['origin']??'';
     $dsn=$c['dsn']??'';
-    if (!is_array($c) || !is_string($origin) || !is_string($dsn)
+    if (!is_string($origin) || !is_string($dsn)
         || !preg_match('~^https://[a-z0-9-]+\.example\.test$~D',$origin)
-        || !preg_match('~^mysql:host=(?:127\.0\.0\.1|localhost);port=[0-9]{2,5};dbname=hlebno_php_test;charset=utf8mb4$~D',$dsn)
-        || !($c['transport']??null) instanceof BuyerCodeTransport) $unavailable();
+        || !preg_match('~^mysql:host=(?:127\.0\.0\.1|localhost);port=[0-9]{2,5};dbname=hlebno_php_test;charset=utf8mb4$~D',$dsn)) $unavailable();
     $db=new PDO($dsn,$c['user'],$c['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $db->exec("SET time_zone='+00:00'");
     // No ability for the synthetic web entry point to send mail: always use an in-process discard transport.
