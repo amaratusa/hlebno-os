@@ -71,12 +71,15 @@ jobs:
           php "$RUNNER_TEMP/hlebno-staff-bundle/public/index.php" | grep -q 'Служебный пилот не подключён'
       - name: Validate disabled Reg.ru release package
         run: |
+          php -l php-runtime/reg-live/buyer-auth-retention.php
           php -l php-runtime/reg-live/BuyerRegRelease.php
           php -l php-runtime/reg-live/buyer-api.php
           php php-runtime/tests/reg_live_gate.php
           B="$RUNNER_TEMP/hlebno-reg-release"
           python3 php-runtime/scripts/stage_buyer_release.py "$RUNNER_TEMP/hlebno-site" "$B"
           test -f "$B/BuyerRegRelease.php"
+          test -f "$B/buyer-auth-retention.php"
+          test ! -e "$B/public/buyer-auth-retention.php"
           test -f "$B/src/RegRuCurlEmailTransport.php"
           test ! -e "$B/public/api/storefront-gateway.php"
           test ! -e "$B/public/BuyerRegRelease.php"
