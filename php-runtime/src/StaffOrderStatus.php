@@ -18,6 +18,11 @@ final class StaffOrderStatus
 
     public function __construct(private readonly PDO $db) {}
 
+    public static function allowed(string $status): array
+    {
+        return self::TRANSITIONS[$status]??[];
+    }
+
     /** The current session, active employee and order scope are checked inside the same transaction. */
     public function change(string $token,string $number,string $expected,string $next): void
     {
