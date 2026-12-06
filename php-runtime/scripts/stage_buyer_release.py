@@ -16,4 +16,5 @@ shutil.copyfile(runtime / "reg-live/BuyerRegRelease.php", dest / "BuyerRegReleas
 shutil.copyfile(runtime / "src/RegRuCurlEmailTransport.php", dest / "src/RegRuCurlEmailTransport.php")
 shutil.copyfile(runtime / "reg-live/buyer-auth-retention.php", dest / "buyer-auth-retention.php")
 shutil.copyfile(runtime / "src/BuyerAuthRetention.php", dest / "src/BuyerAuthRetention.php")
+shutil.copyfile(runtime / "src/BuyerDbPrivileges.php", dest / "src/BuyerDbPrivileges.php")
 print("Copy only public/ into the storefront document root. Keep runtime and src outside www.")
