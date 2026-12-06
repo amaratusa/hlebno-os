@@ -14,8 +14,10 @@ $public=$root.'/public';
 mkdir($private,0700,true); mkdir($public,0700);
 $config=$private.'/buyer-release.json';
 $policy=$public.'/privacy-v1.html';
+$consent=$public.'/consent-v1.html';
+$consentBody='Synthetic consent text; not valid for launch';
 $body='Synthetic privacy document; not valid for a real launch';
-$data=['enabled'=>true,'policyVersion'=>'v1','policySha256'=>hash('sha256',$body),'outletId'=>str_repeat('a',32)];
+$data=['enabled'=>true,'policyVersion'=>'v1','policySha256'=>hash('sha256',$body),'consentSha256'=>hash('sha256',$consentBody),'outletId'=>str_repeat('a',32)];
 $save=static function (array $data) use($config): void {
     file_put_contents($config,json_encode($data,JSON_THROW_ON_ERROR)); chmod($config,0600); clearstatcache();
 };
@@ -25,7 +27,10 @@ try {
     $save($data); blocked($private,$public);
     file_put_contents($policy,$body.'changed'); blocked($private,$public);
     file_put_contents($policy,$body);
-    check(BuyerRegRelease::settings($private,$public)===[$data['outletId'],'v1','https://xlebno.ru/privacy-v1.html']);
+    blocked($private,$public);
+    file_put_contents($consent,$consentBody.'changed'); blocked($private,$public);
+    file_put_contents($consent,$consentBody);
+    check(BuyerRegRelease::settings($private,$public)===[$data['outletId'],'v1','https://xlebno.ru/privacy-v1.html','https://xlebno.ru/consent-v1.html']);
     chmod($config,0644); clearstatcache(); blocked($private,$public);
     $save(['enabled'=>'true']+$data); blocked($private,$public);
     $save(['policyVersion'=>'qa-v1']+$data); blocked($private,$public);
@@ -35,5 +40,6 @@ try {
 } finally {
     if (is_file($config)) unlink($config);
     if (is_file($policy)||is_link($policy)) unlink($policy);
+    if (is_file($consent)) unlink($consent);
     rmdir($private); rmdir($public); rmdir($root);
 }
