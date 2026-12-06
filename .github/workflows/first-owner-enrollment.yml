@@ -1,0 +1,41 @@
+name: First owner enrollment acceptance
+on:
+  push:
+    branches: ['test/php-mysql-host0']
+    paths: ['php-runtime/src/OwnerEnrollment*.php','php-runtime/src/OwnerCabinetHttp.php','php-runtime/owner-public/**','php-runtime/owner-reg/**','php-runtime/tests/owner_enrollment_integration.php','php-runtime/migrations/007_owner_enrollment.sql','.github/workflows/first-owner-enrollment.yml']
+permissions:
+  contents: read
+jobs:
+  isolated-owner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: runner-fixture-only
+          MYSQL_DATABASE: hlebno_php_test
+          MYSQL_USER: fixture_user
+          MYSQL_PASSWORD: runner-fixture-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=3s --health-timeout=4s --health-retries=20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify setup only against empty fixture MySQL
+        env:
+          HLEBNO_TEST_MYSQL_DSN: "mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=hlebno_php_test;charset=utf8mb4"
+          HLEBNO_TEST_MYSQL_USER: fixture_user
+          HLEBNO_TEST_MYSQL_PASSWORD: runner-fixture-only
+        run: |
+          php -l php-runtime/src/OwnerEnrollment.php
+          php -l php-runtime/src/OwnerEnrollmentHttp.php
+          php -l php-runtime/tests/owner_enrollment_integration.php
+          php -l php-runtime/owner-reg/OwnerRegRuntime.php
+          php -l php-runtime/owner-public/owner-setup.php
+          php -l php-runtime/owner-public/owner-access.php
+          php -l php-runtime/owner-public/owner-cabinet.php
+          php -l php-runtime/src/OwnerCabinetHttp.php
+          php php-runtime/tests/owner_enrollment_integration.php

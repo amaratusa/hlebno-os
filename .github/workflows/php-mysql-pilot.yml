@@ -1,0 +1,95 @@
+name: PHP MySQL isolated pilot
+on:
+  push:
+    branches: [test/php-mysql-host0]
+    paths: ["php-runtime/**", ".github/workflows/php-mysql-pilot.yml"]
+permissions:
+  contents: read
+jobs:
+  isolated-checkout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: runner-fixture-only
+          MYSQL_DATABASE: hlebno_php_test
+          MYSQL_USER: fixture_user
+          MYSQL_PASSWORD: runner-fixture-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=3s --health-timeout=4s --health-retries=20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: PHP and disposable MySQL test
+        env:
+          HLEBNO_TEST_MYSQL_DSN: "mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=hlebno_php_test;charset=utf8mb4"
+          HLEBNO_TEST_MYSQL_USER: fixture_user
+          HLEBNO_TEST_MYSQL_PASSWORD: runner-fixture-only
+        run: |
+          php -r 'exit(extension_loaded("pdo_mysql") ? 0 : 1);'
+          php -l php-runtime/src/PickupOrder.php
+          php -l php-runtime/tests/pickup_integration.php
+          php -l php-runtime/src/EmailAuth.php
+          php -l php-runtime/src/RegRuEmailTransport.php
+          php -l php-runtime/src/RegRuCurlEmailTransport.php
+          php -l php-runtime/reg-qa/RegBrowserQa.php
+          php -l php-runtime/tests/email_integration.php
+          php -l php-runtime/public/buyer-api.php
+          php -l php-runtime/src/BuyerHttp.php
+          php -l php-runtime/tests/buyer_http_integration.php
+          php -l php-runtime/src/StaffOrders.php
+          php -l php-runtime/tests/staff_order_inbox.php
+          php -l php-runtime/src/StaffAuth.php
+          php -l php-runtime/src/StaffInboxView.php
+          php -l php-runtime/src/StaffHttp.php
+          php -l php-runtime/staff-public/index.php
+          php php-runtime/tests/staff_http_integration.php
+          {
+            echo "CREATE USER 'buyer_fixture'@'%' IDENTIFIED BY 'fixture-buyer-only';"
+            php -r 'require "php-runtime/src/BuyerDbPrivileges.php";foreach (\Hlebno\PhpRuntime\BuyerDbPrivileges::statements("hlebno_php_test","buyer_fixture","%") as $s) echo $s,";\n";'
+          } | docker exec -i "${{ job.services.mysql.id }}" mysql -uroot -prunner-fixture-only
+          php php-runtime/tests/buyer_db_privileges.php
+          php php-runtime/staff-public/index.php | grep -q 'Служебный пилот не подключён'
+          php php-runtime/public/buyer-api.php | grep -q 'Кабинет пока не подключён'
+      - name: Assemble matching storefront with local PHP only
+        run: |
+          git init "$RUNNER_TEMP/hlebno-site"
+          git -C "$RUNNER_TEMP/hlebno-site" remote add origin https://github.com/amaratusa/hlebno-site.git
+          git -C "$RUNNER_TEMP/hlebno-site" fetch --depth=1 origin 885e31ae3a94cccf8e4b5ed7b45067bc9a430707
+          git -C "$RUNNER_TEMP/hlebno-site" checkout --detach FETCH_HEAD
+          python3 php-runtime/scripts/stage_buyer_pilot.py "$RUNNER_TEMP/hlebno-site" "$RUNNER_TEMP/hlebno-php-bundle"
+          test ! -e "$RUNNER_TEMP/hlebno-php-bundle/public/api/storefront-gateway.php"
+          grep -Fq 'buyer-api.php?action=$1' "$RUNNER_TEMP/hlebno-php-bundle/public/.htaccess"
+          node --check "$RUNNER_TEMP/hlebno-php-bundle/public/js/buyer.js"
+          php "$RUNNER_TEMP/hlebno-php-bundle/public/buyer-api.php" | grep -q 'Кабинет пока не подключён'
+      - name: Assemble distinct closed staff bundle
+        run: |
+          python3 php-runtime/scripts/stage_staff_pilot.py "$RUNNER_TEMP/hlebno-staff-bundle"
+          test ! -e "$RUNNER_TEMP/hlebno-php-bundle/public/index.php"
+          test ! -e "$RUNNER_TEMP/hlebno-php-bundle/src/StaffHttp.php"
+          test ! -e "$RUNNER_TEMP/hlebno-staff-bundle/src/BuyerHttp.php"
+          test ! -e "$RUNNER_TEMP/hlebno-staff-bundle/public/buyer-api.php"
+          php "$RUNNER_TEMP/hlebno-staff-bundle/public/index.php" | grep -q 'Служебный пилот не подключён'
+      - name: Validate disabled Reg.ru release package
+        run: |
+          php -l php-runtime/reg-live/buyer-auth-retention.php
+          php -l php-runtime/reg-live/BuyerRegRelease.php
+          php -l php-runtime/reg-live/buyer-api.php
+          php php-runtime/tests/reg_live_gate.php
+          B="$RUNNER_TEMP/hlebno-reg-release"
+          python3 php-runtime/scripts/stage_buyer_release.py "$RUNNER_TEMP/hlebno-site" "$B"
+          test -f "$B/BuyerRegRelease.php"
+          test -f "$B/buyer-auth-retention.php"
+          test ! -e "$B/public/buyer-auth-retention.php"
+          test -f "$B/src/RegRuCurlEmailTransport.php"
+          test ! -e "$B/public/api/storefront-gateway.php"
+          test ! -e "$B/public/BuyerRegRelease.php"
+          test ! -e "$B/public/src"
+          test ! -e "$B/public/owner-access.php"
+          test ! -e "$B/buyer-release.json"
+          php -r '$_GET["action"]="session"; $_SERVER=["HTTP_HOST"=>"xlebno.ru","HTTPS"=>"on","REQUEST_METHOD"=>"GET"]; require $argv[1];' "$B/public/buyer-api.php" | grep -q 'Кабинет пока не подключён'
+          php -r '$_GET["action"]="session"; $_SERVER=["HTTP_HOST"=>"xlebno.online","HTTPS"=>"on","REQUEST_METHOD"=>"GET"]; require $argv[1];' "$B/public/buyer-api.php" | grep -q 'Не найдено'

@@ -1,0 +1,32 @@
+name: Hlebno mobile storefront acceptance
+on:
+  push:
+    branches: ['test/php-mysql-host0']
+    paths: ['php-runtime/tests/mobile-pickup.cjs', '.github/workflows/hlebno-mobile-storefront.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mobile-storefront:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the same storefront revision as closed Reg.ru QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/hlebno-site"
+          git init "$site"
+          git -C "$site" fetch --no-tags --depth=1 https://github.com/amaratusa/hlebno-site.git 4a309f5235bc8b1186ea10918b33c6c7aaf761c6
+          git -C "$site" checkout --detach FETCH_HEAD
+          test "$(git -C "$site" rev-parse HEAD)" = 4a309f5235bc8b1186ea10918b33c6c7aaf761c6
+          HLEBNO_BUYER_REG_BUILD=1 python3 "$site/scripts/build-public-preview.py" "$RUNNER_TEMP/hlebno-mobile-dist"
+      - name: Check phone-sized UI without app credentials or production data
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --ignore-scripts --no-fund --no-audit --prefix "$RUNNER_TEMP/mobile-test-tools" playwright-core@1.55.0
+          CHROME_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/mobile-test-tools/node_modules" node php-runtime/tests/mobile-pickup.cjs "$RUNNER_TEMP/hlebno-mobile-dist"
