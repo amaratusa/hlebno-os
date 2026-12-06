@@ -89,6 +89,13 @@ same(17550,$publicList()[$draft['product_id']],'buyer catalog did not see the pu
 same(303,$req('POST','setup-save',array_replace($publish,['price'=>'179.90']),$staffCookie)['status'],'owner could not update price');
 same(17990,$publicList()[$draft['product_id']],'buyer catalog kept stale price');
 same(70000,$call('orders',token:$buyerAgain)['body']['orders'][0]['totalKop'],'setting a price recomputed a past receipt');
+$existing=['mode'=>'save_outlet','outlet'=>$point,'name'=>'Configured fixture outlet',
+    'address'=>'Current test address 52','hours'=>'Weekdays 09:00–18:00','accepts'=>'1'];
+same(303,$req('POST','setup-save',$existing,$staffCookie)['status'],'owner could not save existing pickup details');
+$withPickup=new \\Hlebno\\PhpRuntime\\BuyerHttp($db,$auth,$origin,$origin.'/privacy.html','test-policy-v1',$point,true,true);
+$publicInfo=$withPickup->handle('catalog','GET',$host,'','','',$buyerAgain,'192.0.2.9')['body'];
+same('Current test address 52',$publicInfo['pickupAddress'],'buyer did not see pickup address');
+same('Weekdays 09:00–18:00',$publicInfo['pickupHours'],'buyer did not see pickup hours');
 echo "Owner-only outlet setup, pickup switch, hidden/published offers and exact catalog price passed\n";
 
 same(0,$req('POST','logout',token:$staffCookie)['cookie']['maxAge'],'logout cookie not expired');
