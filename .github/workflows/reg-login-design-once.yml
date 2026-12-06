@@ -1,0 +1,24 @@
+name: Transfer original login design once
+on:
+  push:
+    branches: [test/php-mysql-host0]
+    paths: [".github/workflows/reg-login-design-once.yml"]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify and transfer responsive login assets only
+        run: |
+          git init -q /tmp/hlebno-design
+          git -C /tmp/hlebno-design fetch --no-tags --depth=1 https://github.com/amaratusa/hlebno-site.git bac8bcb7ff7f61f9f61e1a36ad4706f200d4be78
+          git -C /tmp/hlebno-design checkout --detach -q FETCH_HEAD
+          cd /tmp/hlebno-design
+          node --check js/buyer.js
+          grep -q 'buyer.html#checkout' buyer.html
+          tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 -cf /tmp/hlebno-login-fix.tar buyer.html css/buyer.css js/buyer.js
+          test "$(wc -c </tmp/hlebno-login-fix.tar)" -eq 30720
+          echo '8be724650c92f15d99797a10e3eed8e93ce22734465841a13293f8582bd92c1c  /tmp/hlebno-login-fix.tar' | sha256sum -c
+          curl -X POST --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 35 --data-binary @/tmp/hlebno-login-fix.tar 'https://qa-office.xlebno.ru/loginfix-897b9de898aa11f66df78cf17de96ca2.php'
