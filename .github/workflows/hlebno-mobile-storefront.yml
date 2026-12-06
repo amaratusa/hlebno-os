@@ -20,9 +20,9 @@ jobs:
           set -euo pipefail
           site="$RUNNER_TEMP/hlebno-site"
           git init "$site"
-          git -C "$site" fetch --no-tags --depth=1 https://github.com/amaratusa/hlebno-site.git bac8bcb7ff7f61f9f61e1a36ad4706f200d4be78
+          git -C "$site" fetch --no-tags --depth=1 https://github.com/amaratusa/hlebno-site.git 01098d6eedf8e57fefb53be6de02f8280deffa0f
           git -C "$site" checkout --detach FETCH_HEAD
-          test "$(git -C "$site" rev-parse HEAD)" = bac8bcb7ff7f61f9f61e1a36ad4706f200d4be78
+          test "$(git -C "$site" rev-parse HEAD)" = 01098d6eedf8e57fefb53be6de02f8280deffa0f
           HLEBNO_BUYER_REG_BUILD=1 python3 "$site/scripts/build-public-preview.py" "$RUNNER_TEMP/hlebno-mobile-dist"
       - name: Check phone-sized UI without app credentials or production data
         shell: bash
