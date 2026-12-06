@@ -59,3 +59,11 @@ jobs:
           grep -Fq 'buyer-api.php?action=$1' "$RUNNER_TEMP/hlebno-php-bundle/public/.htaccess"
           node --check "$RUNNER_TEMP/hlebno-php-bundle/public/js/buyer.js"
           php "$RUNNER_TEMP/hlebno-php-bundle/public/buyer-api.php" | grep -q 'Кабинет пока не подключён'
+      - name: Assemble distinct closed staff bundle
+        run: |
+          python3 php-runtime/scripts/stage_staff_pilot.py "$RUNNER_TEMP/hlebno-staff-bundle"
+          test ! -e "$RUNNER_TEMP/hlebno-php-bundle/public/index.php"
+          test ! -e "$RUNNER_TEMP/hlebno-php-bundle/src/StaffHttp.php"
+          test ! -e "$RUNNER_TEMP/hlebno-staff-bundle/src/BuyerHttp.php"
+          test ! -e "$RUNNER_TEMP/hlebno-staff-bundle/public/buyer-api.php"
+          php "$RUNNER_TEMP/hlebno-staff-bundle/public/index.php" | grep -q 'Служебный пилот не подключён'
