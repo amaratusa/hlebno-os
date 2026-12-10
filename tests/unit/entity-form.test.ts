@@ -31,4 +31,14 @@ describe("formToPayload", () => {
     expect(ok.errors).toEqual({});
     expect(ok.payload).toMatchObject({ tipKop: 15_000, confirmed: true });
   });
+
+  it("не шлёт null в необязательном posSort и сохраняет введённое число", () => {
+    const fields: Field[] = [{ name: "posSort", label: "Порядок на кассе", type: "integer", omitIfEmpty: true }];
+    const empty = formToPayload(fields, { posSort: "" });
+    expect(empty.errors).toEqual({});
+    expect(empty.payload).not.toHaveProperty("posSort");
+    expect(formToPayload(fields, { posSort: "4" }).payload.posSort).toBe(4);
+    const weight: Field[] = [{ name: "weightGrams", label: "Вес", type: "integer" }];
+    expect(formToPayload(weight, { weightGrams: "" }).payload.weightGrams).toBeNull();
+  });
 });

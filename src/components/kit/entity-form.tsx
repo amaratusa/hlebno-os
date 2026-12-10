@@ -39,6 +39,8 @@ export interface Field {
   hidden?: boolean;
   /** Текст, если обязательный флажок не отмечен. */
   requiredMessage?: string;
+  /** Пустое число не включать в запрос: схема подставит свой default. Иначе уходит null. */
+  omitIfEmpty?: boolean;
 }
 
 type Values = Record<string, unknown>;
@@ -104,14 +106,20 @@ export function formToPayload(fields: Field[], values: Values): { payload: Value
         break;
       }
       case "number": {
-        if (str === "") { payload[f.name] = null; break; }
+        if (str === "" || str === undefined || str === null) {
+          if (!f.omitIfEmpty) payload[f.name] = null;
+          break;
+        }
         const n = Number(String(str).replace(",", "."));
         if (!Number.isFinite(n)) errors[f.name] = "Введите число";
         else payload[f.name] = n;
         break;
       }
       case "integer": {
-        if (str === "") { payload[f.name] = null; break; }
+        if (str === "" || str === undefined || str === null) {
+          if (!f.omitIfEmpty) payload[f.name] = null;
+          break;
+        }
         const n = Number(String(str).replace(",", "."));
         if (!Number.isInteger(n)) errors[f.name] = "Введите целое число";
         else payload[f.name] = n;
