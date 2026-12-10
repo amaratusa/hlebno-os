@@ -91,6 +91,9 @@ export type ApiErrorLike = { message?: string; code?: string; details?: unknown 
 
 type CodeMessage = (details: Record<string, unknown>) => string;
 
+/** Подписи кнопок кабинета курьера для статусов, в которые можно перейти. */
+const COURIER_ACTION_RU: Record<string, string> = { PICKED_UP: "Забрал", IN_TRANSIT: "В пути", DELIVERED: "Доставил", FAILED: "Не доставлено", PROBLEM: "Проблема" };
+
 function kop(details: Record<string, unknown>, key: string): number | null {
   const v = details[key];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -99,6 +102,11 @@ function kop(details: Record<string, unknown>, key: string): number | null {
 /** Понятные тексты на коды ошибок API: что случилось и что сделать. Сырой текст сервера не показываем. */
 export const API_CODE_MESSAGES_RU: Record<string, CodeMessage> = {
   delivery_status_changed: () => "Статус доставки уже изменился — список обновлён. Проверьте карточку заказа и повторите действие.",
+  delivery_invalid_transition: (d) => {
+    const allowed = Array.isArray(d.allowed) ? d.allowed.map((s) => COURIER_ACTION_RU[String(s)]).filter(Boolean) : [];
+    const next = allowed.length ? ` Сейчас можно: ${allowed.map((a) => `«${a}»`).join(", ")}.` : "";
+    return `Это действие сейчас недоступно: статусы идут по порядку «Забрал» → «В пути» → «Доставил». Список обновлён.${next}`;
+  },
   // Наложенный платёж (QA11-BUG-6): «Доставил» только после подтверждения всей суммы.
   cash_not_collected: (d) => {
     const due = kop(d, "cashToCollectKop");

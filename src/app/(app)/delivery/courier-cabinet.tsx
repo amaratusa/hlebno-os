@@ -28,6 +28,8 @@ type OrderInfo = {
 type DeliveryRow = {
   id: string; status: keyof typeof DELIVERY_STATUS_LABELS; cashToCollectKop?: number; cashCollectedKop?: number | null; tipKop?: number; distanceMeters?: number | null;
   lastLat?: number | null; lastLng?: number | null;
+  /** Что курьер может нажать сейчас (GET /courier/cabinet): строго по порядку, «Проблема» — с любого активного шага. */
+  allowedStatuses?: DeliveryRow["status"][];
   order: OrderInfo;
 };
 
@@ -67,7 +69,7 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
     catch (e) {
       toast.error(humanizeApiError(e, "Ошибка"));
       // Доставку уже изменили (другой тап, руководитель): показываем актуальный список, а не старую карточку.
-      if (e instanceof ApiError && e.code === "delivery_status_changed") { await load().catch(() => undefined); router.refresh(); }
+      if (e instanceof ApiError && (e.code === "delivery_status_changed" || e.code === "delivery_invalid_transition")) { await load().catch(() => undefined); router.refresh(); }
     }
     finally { setBusy(false); }
   };
@@ -169,6 +171,9 @@ function ActiveDelivery({ d, busy, act, tipsEnabled }: { d: DeliveryRow; busy: b
     return p;
   }, [origin, dest, outlet, d.order.address, d.lastLat, d.lastLng]);
 
+  // Кнопки — строго по allowedStatuses с сервера. Без поля (старый ответ) — прежняя логика.
+  const allowed = d.allowedStatuses;
+  const can = (st: DeliveryRow["status"]) => (allowed ? allowed.includes(st) : st === "PICKED_UP" ? d.status === "ASSIGNED" : st === "IN_TRANSIT" ? d.status !== "IN_TRANSIT" && d.status !== "DELIVERED" : st === "FAILED" ? false : true);
   const setStatus = (status: DeliveryRow["status"], ok: string, extra?: Record<string, unknown>) =>
     act(() => api("PATCH", `/deliveries/${d.id}`, { status, expectedStatus: d.status, ...extra }), ok);
 
@@ -196,9 +201,10 @@ function ActiveDelivery({ d, busy, act, tipsEnabled }: { d: DeliveryRow; busy: b
         </div>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        {d.status === "ASSIGNED" && <Button size="sm" disabled={busy} onClick={() => setStatus("PICKED_UP", "Заказ забран")}>Забрал</Button>}
-        {d.status !== "IN_TRANSIT" && d.status !== "DELIVERED" && <Button size="sm" variant="outline" disabled={busy} onClick={() => setStatus("IN_TRANSIT", "В пути")}>В пути</Button>}
-        <Button size="sm" disabled={busy} onClick={() => setStatus("DELIVERED", "Доставлено")}>Доставил</Button>
+        {can("PICKED_UP") && <Button size="sm" disabled={busy} onClick={() => setStatus("PICKED_UP", "Заказ забран")}>{d.status === "PROBLEM" ? "Продолжить: забрал" : "Забрал"}</Button>}
+        {can("IN_TRANSIT") && <Button size="sm" disabled={busy} onClick={() => setStatus("IN_TRANSIT", "В пути")}>{d.status === "PROBLEM" ? "Продолжить: в пути" : "В пути"}</Button>}
+        {can("DELIVERED") && <Button size="sm" disabled={busy} onClick={() => setStatus("DELIVERED", "Доставлено")}>Доставил</Button>}
+        {can("FAILED") && <Button size="sm" variant="outline" disabled={busy} onClick={() => setStatus("FAILED", "Отмечено: не доставлено")}>Не доставлено</Button>}
       </div>
       {Number(d.cashToCollectKop ?? 0) > 0 && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -220,10 +226,12 @@ function ActiveDelivery({ d, busy, act, tipsEnabled }: { d: DeliveryRow; busy: b
         </label>
         <Camera className="mb-2 size-4 text-muted-foreground" />
       </div>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <Input className="w-56" placeholder="Что случилось" value={problem} onChange={(e) => setProblem(e.target.value)} />
-        <Button size="sm" variant="ghost" disabled={busy || !problem.trim()} onClick={() => setStatus("PROBLEM", "Отмечена проблема", { problemReason: problem.trim() })}>Проблема</Button>
-      </div>
+      {can("PROBLEM") && (
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <Input className="w-56" placeholder="Что случилось" value={problem} onChange={(e) => setProblem(e.target.value)} />
+          <Button size="sm" variant="ghost" disabled={busy || !problem.trim()} onClick={() => setStatus("PROBLEM", "Отмечена проблема", { problemReason: problem.trim() })}>Проблема</Button>
+        </div>
+      )}
     </Section>
   );
 }

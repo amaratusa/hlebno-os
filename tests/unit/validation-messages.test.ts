@@ -33,4 +33,10 @@ describe("humanize validation", () => {
     expect(short).toContain("«Проблема»");
     expect(humanizeApiError({ code: "cash_short", details: {} }).startsWith("Принято меньше суммы наложенного платежа.")).toBe(true);
   });
+
+  it("нарушение порядка статусов курьера — что можно сделать сейчас", () => {
+    const m = humanizeApiError({ message: "Нельзя перевести доставку из «ASSIGNED» в «IN_TRANSIT»: действия идут по порядку", code: "delivery_invalid_transition", details: { from: "ASSIGNED", to: "IN_TRANSIT", allowed: ["PICKED_UP", "PROBLEM"] } });
+    expect(m).toBe("Это действие сейчас недоступно: статусы идут по порядку «Забрал» → «В пути» → «Доставил». Список обновлён. Сейчас можно: «Забрал», «Проблема».");
+    expect(m).not.toContain("ASSIGNED");
+  });
 });
