@@ -67,14 +67,23 @@ export async function ensurePosDisplay(ctx: AuthCtx, outletId: string, terminalK
   if (!keyRe.test(terminalKey)) throw badRequest("Некорректный ключ терминала");
   const outlet = await outletFor(ctx, outletId);
   const now = new Date();
-  const existing = await db.posDisplay.findUnique({ where: { terminalKey }, include: { outlet: true } });
+  let existing = await db.posDisplay.findUnique({ where: { terminalKey }, include: { outlet: true } });
   if (!existing) {
     const pair = await issuePair();
-    const row = await db.posDisplay.create({
-      data: { legalEntityId: outlet.legalEntityId, outletId, terminalKey, ...pair, state: idleMsg(outlet.name) as unknown as Prisma.InputJsonValue, createdById: ctx.user.id },
-      include: { outlet: true },
-    });
-    return dto(row, { includePair: true });
+    try {
+      const row = await db.posDisplay.create({
+        data: { legalEntityId: outlet.legalEntityId, outletId, terminalKey, ...pair, state: idleMsg(outlet.name) as unknown as Prisma.InputJsonValue, createdById: ctx.user.id },
+        include: { outlet: true },
+      });
+      return dto(row, { includePair: true });
+    } catch (e) {
+      // Касса при открытии параллельно запрашивает сессию и публикует состояние: оба запроса создавали строку
+      // с одним terminalKey, второй падал на уникальности (409, QA11-BUG-4). Проигравший берёт уже созданную
+      // сессию и проходит ту же проверку точки, что и для существующей.
+      if ((e as { code?: string })?.code !== "P2002") throw e;
+      existing = await db.posDisplay.findUnique({ where: { terminalKey }, include: { outlet: true } });
+      if (!existing) throw e;
+    }
   }
   await assertOutlet(ctx, existing.outletId, existing.legalEntityId);
   const needNew = rotate || existing.pairExpiresAt <= now;
