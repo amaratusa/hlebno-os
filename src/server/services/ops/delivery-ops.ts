@@ -212,8 +212,12 @@ export function assertExpectedDeliveryStatus(d: { id: string; status: string }, 
   }
 }
 
-/** Наложенный платёж: «Доставлено» только после подтверждения приёма полной суммы (QA11-BUG-6). */
-function assertCashCollected(d: { cashToCollectKop: bigint; cashCollectedKop: bigint | null; cashCollectedAt: Date | null }) {
+/**
+ * Наложенный платёж: «Доставлено» только после подтверждения приёма полной суммы (QA11-BUG-6).
+ * Действует на все пути в DELIVERED (курьер, руководитель, смена статуса заказа) для доставки своим курьером:
+ * по заказу агрегатора наличные принимает агрегатор.
+ */
+export function assertCashCollected(d: { cashToCollectKop: bigint; cashCollectedKop: bigint | null; cashCollectedAt: Date | null }) {
   const due = Number(d.cashToCollectKop);
   if (due <= 0) return;
   const collected = d.cashCollectedAt && d.cashCollectedKop != null ? Number(d.cashCollectedKop) : null;
@@ -231,7 +235,7 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
   const allowed = DELIVERY_FLOW[d.status] ?? [];
   if (role === "own" && !allowed.includes(input.status)) throw conflict(`Нельзя перевести доставку из «${d.status}» в «${input.status}»`);
   if (input.status === "PROBLEM" && !input.problemReason && !d.order.problemReason) throw badRequest("Укажите, что случилось");
-  if (input.status === "DELIVERED" && role === "own" && d.carrier === "OWN") assertCashCollected(d);
+  if (input.status === "DELIVERED" && d.carrier === "OWN") assertCashCollected(d);
   const data: Record<string, unknown> = { status: input.status, comment: input.comment ?? d.comment };
   if (input.status === "PICKED_UP") data.pickedUpAt = d.pickedUpAt ?? new Date();
   if (input.status === "DELIVERED") data.deliveredAt = new Date();
@@ -279,7 +283,12 @@ export async function collectCash(ctx: AuthCtx, id: string, collectedKop: number
     where: { id },
     data: { cashCollectedKop: BigInt(Math.round(collectedKop)), cashCollectedAt: new Date() },
   });
-  await audit(ctx, "delivery.cash", "delivery", id, { summary: `Наложенный платёж по заказу №${d.order.number}` });
+  // В журнале видно, кто подтвердил приём: курьер или руководитель (он принимает деньги у курьера).
+  const byCourier = d.courierId === ctx.user.id;
+  await audit(ctx, "delivery.cash", "delivery", id, {
+    summary: `Наложенный платёж по заказу №${d.order.number}: принято ${collectedKop / 100} ₽ из ${Number(d.cashToCollectKop) / 100} ₽, подтвердил ${ctx.user.name}${byCourier ? " (курьер)" : ""}`,
+    after: { collectedKop: Math.round(collectedKop), toCollectKop: Number(d.cashToCollectKop), confirmedById: ctx.user.id, confirmedByName: ctx.user.name, confirmedByRole: ctx.user.role, byCourier },
+  });
   return serialize(upd);
 }
 

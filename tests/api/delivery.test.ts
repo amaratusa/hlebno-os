@@ -282,3 +282,61 @@ describe("QA11: кабинет курьера", () => {
     expect(mgr.data.error.code).toBe("delivery_status_changed");
   });
 });
+
+describe("QA11: подтверждение наличных обязательно для всех путей в «Доставлено»", () => {
+  it("руководитель и собственник не закрывают наложенный платёж без приёма суммы; приём записывается с именем того, кто его подтвердил", async () => {
+    const { c: manager, user: mgr } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId });
+    // 1) ручка менеджера (PATCH) — и для управляющего, и для собственника
+    const a = await readyDelivery({ cashToCollectKop: 87000 });
+    for (const who of [manager, owner]) {
+      const denied = await who.call("PATCH", `/deliveries/${a.delivery.id}`, { status: "DELIVERED" });
+      expect(denied.status).toBe(409);
+      expect(denied.data.error.code).toBe("cash_not_collected");
+      expect(denied.data.error.details).toMatchObject({ cashToCollectKop: 87000, cashCollectedKop: null });
+    }
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: a.delivery.id } })).status).not.toBe("DELIVERED");
+    expect((await db.order.findUniqueOrThrow({ where: { id: a.id } })).status).not.toBe("DONE");
+
+    // 2) смена статуса заказа на «Выполнен» тоже двигает доставку в DELIVERED
+    const viaOrder = await owner.call("POST", `/orders/${a.id}/status`, { status: "DONE" });
+    expect(viaOrder.status).toBe(409);
+    expect(viaOrder.data.error.code).toBe("cash_not_collected");
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: a.delivery.id } })).status).not.toBe("DELIVERED");
+
+    // 3) приём меньшей суммы не открывает путь
+    expect((await manager.call("POST", `/deliveries/${a.delivery.id}/cash`, { collectedKop: 50000 })).status).toBe(200);
+    const short = await manager.call("PATCH", `/deliveries/${a.delivery.id}`, { status: "DELIVERED" });
+    expect(short.status).toBe(409);
+    expect(short.data.error.code).toBe("cash_short");
+
+    // 4) руководитель подтверждает полную сумму: в журнале видно, кто принял и сколько
+    expect((await manager.call("POST", `/deliveries/${a.delivery.id}/cash`, { collectedKop: 87000 })).status).toBe(200);
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "delivery.cash", entityId: a.delivery.id }, orderBy: { createdAt: "desc" } });
+    expect(log.userId).toBe(mgr.id);
+    expect(log.after).toMatchObject({ collectedKop: 87000, confirmedById: mgr.id, confirmedByRole: "OUTLET_MANAGER", byCourier: false });
+    expect((await manager.call("PATCH", `/deliveries/${a.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("DONE");
+
+    // 5) заказ → «Выполнен» после приёма наличных проходит
+    const b = await readyDelivery({ cashToCollectKop: 87000 });
+    expect((await owner.call("POST", `/deliveries/${b.delivery.id}/cash`, { collectedKop: 87000 })).status).toBe(200);
+    expect((await owner.call("POST", `/orders/${b.id}/status`, { status: "DONE" })).status).toBe(200);
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: b.delivery.id } })).status).toBe("DELIVERED");
+
+    // 6) доставка без наложенного платежа закрывается как раньше
+    const c0 = await readyDelivery();
+    expect((await owner.call("PATCH", `/deliveries/${c0.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
+  });
+
+  it("курьер, принявший наличные, отмечается в журнале как курьер; заказ агрегатора проверку не проходит (деньги у агрегатора)", async () => {
+    const o = await readyDelivery({ cashToCollectKop: 87000 });
+    const { c: courier, user } = await userClient("COURIER", { entities: [entityId] });
+    expect((await courier.call("POST", "/courier/shift/open", { outletId })).status).toBe(201);
+    expect((await courier.call("POST", `/deliveries/${o.delivery.id}/claim`)).status).toBe(200);
+    expect((await courier.call("POST", `/deliveries/${o.delivery.id}/cash`, { collectedKop: 87000 })).status).toBe(200);
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "delivery.cash", entityId: o.delivery.id }, orderBy: { createdAt: "desc" } });
+    expect(log.after).toMatchObject({ collectedKop: 87000, confirmedById: user.id, byCourier: true });
+    const agg = await readyDelivery({ cashToCollectKop: 87000, carrier: "AGGREGATOR" });
+    expect((await owner.call("PATCH", `/deliveries/${agg.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
+  });
+});
