@@ -6,10 +6,13 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Bike, MapPin, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, PageHeader, Pill, Section, type Tone } from "@/components/kit/page";
 import { DataTable } from "@/components/kit/data-table";
 import { EntityFormDialog } from "@/components/kit/entity-form";
-import { api } from "@/lib/api-client";
+import { ApiError, api } from "@/lib/api-client";
+import { humanizeApiError } from "@/lib/validation-messages";
+import { CashConfirm, cashPending } from "@/components/delivery/cash-confirm";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, options, ORDER_PAYMENT_LABELS } from "@/lib/labels";
@@ -21,6 +24,7 @@ interface Row {
   id: string; status: St; scheduledAt: string | null; deliveredAt: string | null; comment: string | null; courierId: string | null; courier: { name: string } | null;
   carrier?: "OWN" | "AGGREGATOR";
   tipConfirmedAt?: string | null;
+  cashToCollectKop?: number | null; cashCollectedKop?: number | null; cashCollectedAt?: string | null;
   order: { id: string; number: number; address: string | null; dueAt: string | null; totalKop: number; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; comment: string | null; source?: string; zone: { name: string } | null; customer: { name: string; phone: string | null } | null };
 }
 const TONE: Record<St, Tone> = { PLANNED: "warning", ASSIGNED: "info", PICKED_UP: "info", IN_TRANSIT: "info", DELIVERED: "olive", FAILED: "danger", PROBLEM: "danger", CANCELLED: "neutral" };
@@ -30,12 +34,17 @@ export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; cou
   const router = useRouter();
   const [edit, setEdit] = useState<Row | null>(null);
   const [tipRow, setTipRow] = useState<Row | null>(null);
+  const [cashRow, setCashRow] = useState<Row | null>(null);
   const quick = async (r: Row, status: St) => {
     try {
-      await api("PATCH", `/deliveries/${r.id}`, { status, courierId: r.courierId, scheduledAt: r.scheduledAt, comment: r.comment });
+      await api("PATCH", `/deliveries/${r.id}`, { status, expectedStatus: r.status, courierId: r.courierId, scheduledAt: r.scheduledAt, comment: r.comment });
       toast.success(DELIVERY_STATUS_LABELS[status]);
       router.refresh();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+    } catch (e) {
+      const cash = e instanceof ApiError && (e.code === "cash_not_collected" || e.code === "cash_short");
+      toast.error(humanizeApiError(e, "Ошибка"), cash ? { action: { label: "Принять наличные", onClick: () => setCashRow(r) } } : undefined);
+      if (e instanceof ApiError && e.code === "delivery_status_changed") router.refresh();
+    }
   };
 
   if (own) {
@@ -84,6 +93,7 @@ export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; cou
             { label: "Назначить / изменить", onSelect: (r) => setEdit(r) },
             { label: "В пути", hidden: (r) => r.status === "IN_TRANSIT" || !ACTIVE.includes(r.status), onSelect: (r) => quick(r, "IN_TRANSIT") },
             { label: "Доставлено", hidden: (r) => !ACTIVE.includes(r.status), onSelect: (r) => quick(r, "DELIVERED") },
+            { label: "Принять наличные", hidden: (r) => !cashPending(r), onSelect: (r) => setCashRow(r) },
             { label: "Подтвердить чаевые", hidden: (r) => r.status !== "DELIVERED" || r.carrier === "AGGREGATOR" || !r.courierId || !!r.tipConfirmedAt, onSelect: (r) => setTipRow(r) },
           ] : undefined}
           empty={<EmptyState icon={<Bike />} title="Доставок нет" description="Создайте заказ с доставкой в разделе «Заказы»." action={<Button size="sm" variant="outline" asChild><Link href="/orders">Заказы</Link></Button>} />}
@@ -93,10 +103,19 @@ export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; cou
             { key: "addr", header: "Адрес", cell: (r) => <div className="min-w-0 max-w-[320px]"><div className="truncate">{r.order.address ?? "—"}</div><div className="truncate text-xs text-muted-foreground">{[r.order.zone?.name, r.order.customer?.name, r.order.customer?.phone].filter(Boolean).join(" · ")}</div></div> },
             { key: "src", header: "Канал", hideSm: true, cell: (r) => <div className="flex flex-wrap gap-1">{r.order.source && <SourceBadge source={r.order.source} />}<CarrierBadge carrier={r.carrier} /></div> },
             { key: "c", header: "Курьер", hideSm: true, cell: (r) => r.carrier === "AGGREGATOR" ? <span className="text-muted-foreground">курьер агрегатора</span> : (r.courier?.name ?? <span className="text-muted-foreground">не назначен</span>) },
-            { key: "st", header: "Статус", cell: (r) => <Pill tone={TONE[r.status]}>{DELIVERY_STATUS_LABELS[r.status]}</Pill> },
+            { key: "st", header: "Статус", cell: (r) => <div className="flex flex-wrap gap-1"><Pill tone={TONE[r.status]}>{DELIVERY_STATUS_LABELS[r.status]}</Pill>{cashPending(r) && <Pill tone="warning">Наличные {formatRub(Number(r.cashToCollectKop ?? 0))}</Pill>}</div> },
           ]}
         />
       </Section>
+      <Dialog open={cashRow !== null} onOpenChange={(o) => !o && setCashRow(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{cashRow ? `Наличные по заказу №${cashRow.order.number}` : ""}</DialogTitle>
+            <DialogDescription>Подтвердите сумму, которую курьер передал на точку.</DialogDescription>
+          </DialogHeader>
+          {cashRow && <CashConfirm compact deliveryId={cashRow.id} dueKop={Number(cashRow.cashToCollectKop ?? 0)} collectedKop={cashRow.cashCollectedAt ? cashRow.cashCollectedKop ?? null : null} onDone={() => { setCashRow(null); router.refresh(); }} />}
+        </DialogContent>
+      </Dialog>
       <EntityFormDialog
         open={tipRow !== null}
         onOpenChange={(open) => !open && setTipRow(null)}
