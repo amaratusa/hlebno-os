@@ -51,7 +51,8 @@ export const productSchema = z.object({
   showOnSite: z.boolean().default(false),
   outletIds: z.array(z.string().max(40)).max(200).default([]),
   posColor: z.enum(["wheat", "rye", "olive", "berry", "sky", "plum", "mint", "cocoa"]).nullish().or(z.literal("")).transform((v) => (v ? v : null)),
-  posSort: z.number().int().min(0).max(9999).default(0),
+  /** Пусто — в конец своей категории на кассе (при правке пустое значение оставляет прежний порядок). */
+  posSort: z.number().int().min(0).max(9999).nullish().transform((v) => (v == null ? null : v)),
   writeOffMode: z.enum(["FINISHED_STOCK", "TECH_CARD"]).default("FINISHED_STOCK"),
 });
 

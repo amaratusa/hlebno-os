@@ -478,3 +478,22 @@ describe("интеграции и AI: честные статусы", () => {
     expect(r.data.total).toBeGreaterThan(0);
   });
 });
+
+describe("QA11-BUG-3: «Порядок на кассе» необязателен", () => {
+  it("пустой posSort ставит товар в конец своей категории; при правке пустое значение не сбрасывает порядок", async () => {
+    const { c: tech } = await userClient("TECHNOLOGIST");
+    const cat = await owner.call("POST", "/product-categories", { name: `QA11-3 ${RUN}` });
+    expect(cat.status).toBe(201);
+    const first = await tech.call("POST", "/products", { name: `Первый ${RUN}`, categoryId: cat.data.id, priceKop: 10_000, posSort: 30 });
+    expect(first.status).toBe(201);
+    const empty = await tech.call("POST", "/products", { name: `Пшеничный ${RUN}`, categoryId: cat.data.id, priceKop: 12_000, posSort: null });
+    expect(empty.status).toBe(201);
+    expect(empty.data.posSort).toBe(40);
+    const omitted = await tech.call("POST", "/products", { name: `Без поля ${RUN}`, categoryId: cat.data.id, priceKop: 12_000 });
+    expect(omitted.status).toBe(201);
+    expect(omitted.data.posSort).toBe(50);
+    const edited = await tech.call("PATCH", `/products/${empty.data.id}`, { posSort: null, priceKop: 13_000 });
+    expect(edited.status).toBe(200);
+    expect(edited.data.posSort).toBe(40);
+  });
+});
