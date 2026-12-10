@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApiError } from "@/lib/api-client";
+import { humanizeApiMessage, humanizeFieldError } from "@/lib/validation-messages";
 import { kopToInput, parseRubles } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
@@ -36,9 +37,25 @@ export interface Field {
   suffix?: string;
   /** Поле участвует в payload, но не показывается (скрытое значение, например единственное юрлицо). */
   hidden?: boolean;
+  /** Текст, если обязательный флажок не отмечен. */
+  requiredMessage?: string;
 }
 
 type Values = Record<string, unknown>;
+
+/** Ошибка, которую форма уже показала у полей: общий тост «Не удалось сохранить» не нужен. */
+export class ClientValidationError extends Error {
+  constructor() {
+    super("Проверьте поля формы");
+    this.name = "ClientValidationError";
+  }
+}
+
+function focusField(fields: Field[], errors: Record<string, string>) {
+  const first = fields.find((f) => errors[f.name]);
+  if (!first || typeof document === "undefined") return;
+  queueMicrotask(() => document.getElementById(`f-${first.name}`)?.focus());
+}
 
 /** ISO-строка → значение для <input type="datetime-local"> во времени браузера. */
 function isoToLocalInput(iso: string): string {
@@ -115,7 +132,12 @@ export function formToPayload(fields: Field[], values: Values): { payload: Value
         break;
       }
       case "multiselect": payload[f.name] = Array.isArray(raw) ? raw : []; break;
-      case "checkbox": payload[f.name] = !!raw; break;
+      case "checkbox": {
+        const on = raw === true;
+        if (f.required && !on) errors[f.name] = f.requiredMessage ?? "Отметьте поле";
+        else payload[f.name] = on;
+        break;
+      }
       case "select": payload[f.name] = str === "" || str === "__none" ? null : str; break;
       default: payload[f.name] = str === "" ? null : str;
     }
@@ -166,18 +188,24 @@ export function EntityFormDialog({
     e.preventDefault();
     const { payload, errors: errs } = formToPayload(fields, values);
     setErrors(errs);
-    if (Object.keys(errs).length) return;
+    if (Object.keys(errs).length) {
+      focusField(fields, errs);
+      return;
+    }
     setBusy(true);
     try {
       await onSubmit(payload);
       onOpenChange(false);
     } catch (err) {
+      if (err instanceof ClientValidationError) return;
       if (err instanceof ApiError) {
         const fe = err.details?.fieldErrors ?? {};
+        const labels = Object.fromEntries(fields.map((f) => [f.name, f.label]));
         const mapped: Record<string, string> = {};
-        for (const [k, v] of Object.entries(fe)) if (v?.[0]) mapped[k] = v[0];
+        for (const [k, v] of Object.entries(fe)) if (v?.[0]) mapped[k] = humanizeFieldError(k, v[0], labels[k]);
         setErrors(mapped);
-        toast.error(err.message);
+        focusField(fields, mapped);
+        toast.error(humanizeApiMessage(err.message));
       } else toast.error("Не удалось сохранить");
     } finally {
       setBusy(false);
@@ -216,10 +244,10 @@ function FieldInput({ field: f, value, error, onChange }: { field: Field; value:
   if (f.type === "checkbox") {
     return (
       <div className={cn("flex items-start gap-2 pt-1", wide && "sm:col-span-2")}>
-        <Checkbox id={id} checked={!!value} onCheckedChange={(c) => onChange(c === true)} />
+        <Checkbox id={id} checked={!!value} aria-invalid={!!error || undefined} aria-describedby={error ? `${id}-err` : undefined} onCheckedChange={(c) => onChange(c === true)} className={cn(error && "border-destructive")} />
         <div className="grid gap-0.5">
-          <Label htmlFor={id} className="font-normal">{f.label}</Label>
-          {f.hint && <p className="text-xs text-muted-foreground">{f.hint}</p>}
+          <Label htmlFor={id} className={cn("font-normal", error && "text-destructive")}>{f.label}</Label>
+          {error ? <p id={`${id}-err`} className="text-xs text-destructive">{error}</p> : f.hint ? <p className="text-xs text-muted-foreground">{f.hint}</p> : null}
         </div>
       </div>
     );

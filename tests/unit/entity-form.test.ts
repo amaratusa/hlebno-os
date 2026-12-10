@@ -18,4 +18,17 @@ describe("formToPayload", () => {
     expect(errors).toEqual({});
     expect(payload).toMatchObject({ categoryId: "c1", plannedKop: 1_000_000, legalEntityId: "e1", outletId: "o1" });
   });
+
+  it("не отправляет чаевые без отметки и пишет текст у поля", () => {
+    const fields: Field[] = [
+      { name: "tipKop", label: "Уже полученная сумма", type: "money", required: true },
+      { name: "confirmed", label: "Подтверждение", type: "checkbox", required: true, requiredMessage: "Отметьте, что чаевые получены" },
+    ];
+    const bad = formToPayload(fields, { tipKop: "150", confirmed: false });
+    expect(bad.errors.confirmed).toBe("Отметьте, что чаевые получены");
+    expect(bad.payload).not.toHaveProperty("confirmed");
+    const ok = formToPayload(fields, { tipKop: "150", confirmed: true });
+    expect(ok.errors).toEqual({});
+    expect(ok.payload).toMatchObject({ tipKop: 15_000, confirmed: true });
+  });
 });

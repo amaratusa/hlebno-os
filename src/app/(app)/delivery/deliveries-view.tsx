@@ -103,7 +103,7 @@ export function DeliveriesView({ rows, couriers, full, own }: { rows: Row[]; cou
         title={tipRow ? `Чаевые по заказу №${tipRow.order.number}` : ""}
         fields={[
           { name: "tipKop", label: "Уже полученная сумма", type: "money", required: true },
-          { name: "confirmed", label: "Сверил факт получения. Эта запись не проводит оплату.", type: "checkbox" },
+          { name: "confirmed", label: "Сверил факт получения. Эта запись не проводит оплату.", type: "checkbox", required: true, requiredMessage: "Отметьте, что чаевые получены" },
         ]}
         onSubmit={async (payload) => {
           await api("POST", `/deliveries/${tipRow!.id}/tip`, payload);
