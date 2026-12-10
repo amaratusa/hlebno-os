@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatRub } from "@/lib/money";
 import { humanizeApiError, humanizeApiMessage, humanizeFieldError, zodKind } from "@/lib/validation-messages";
 
 describe("humanize validation", () => {
@@ -22,5 +23,14 @@ describe("humanize validation", () => {
     expect(humanizeApiError(e)).toBe("Статус доставки уже изменился — список обновлён. Проверьте карточку заказа и повторите действие.");
     expect(humanizeApiError(Object.assign(new Error("Нет доступа"), { code: "forbidden" }))).toBe("Нет доступа");
     expect(humanizeApiError(null, "Ошибка")).toBe("Ошибка");
+  });
+
+  it("наложенный платёж: что не так и что сделать, с суммами из details", () => {
+    const notCollected = humanizeApiError({ message: "Сначала подтвердите приём наложенного платежа", code: "cash_not_collected", details: { cashToCollectKop: 150000, cashCollectedKop: null } });
+    expect(notCollected).toBe(`Сначала подтвердите наложенный платёж: введите полученную сумму (${formatRub(150000)}) и нажмите «Принял наличные», затем «Доставил».`);
+    const short = humanizeApiError({ message: "Принято меньше суммы наложенного платежа — отметьте проблему", code: "cash_short", details: { cashToCollectKop: 150000, cashCollectedKop: 100000 } });
+    expect(short.startsWith(`Принято ${formatRub(100000)} из ${formatRub(150000)}.`)).toBe(true);
+    expect(short).toContain("«Проблема»");
+    expect(humanizeApiError({ code: "cash_short", details: {} }).startsWith("Принято меньше суммы наложенного платежа.")).toBe(true);
   });
 });

@@ -1,3 +1,5 @@
+import { formatRub } from "@/lib/money";
+
 /**
  * Русские подписи к сырым сообщениям Zod («Invalid input…», «Too small…»).
  * Сначала поле, затем код ошибки, иначе «Проверьте поле «…»».
@@ -89,9 +91,25 @@ export type ApiErrorLike = { message?: string; code?: string; details?: unknown 
 
 type CodeMessage = (details: Record<string, unknown>) => string;
 
+function kop(details: Record<string, unknown>, key: string): number | null {
+  const v = details[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
 /** Понятные тексты на коды ошибок API: что случилось и что сделать. Сырой текст сервера не показываем. */
 export const API_CODE_MESSAGES_RU: Record<string, CodeMessage> = {
   delivery_status_changed: () => "Статус доставки уже изменился — список обновлён. Проверьте карточку заказа и повторите действие.",
+  // Наложенный платёж (QA11-BUG-6): «Доставил» только после подтверждения всей суммы.
+  cash_not_collected: (d) => {
+    const due = kop(d, "cashToCollectKop");
+    return `Сначала подтвердите наложенный платёж: введите полученную сумму${due != null ? ` (${formatRub(due)})` : ""} и нажмите «Принял наличные», затем «Доставил».`;
+  },
+  cash_short: (d) => {
+    const due = kop(d, "cashToCollectKop");
+    const got = kop(d, "cashCollectedKop");
+    const head = due != null && got != null ? `Принято ${formatRub(got)} из ${formatRub(due)}.` : "Принято меньше суммы наложенного платежа.";
+    return `${head} Если получили всю сумму — исправьте её и снова нажмите «Принял наличные». Если клиент заплатил меньше — опишите ситуацию и нажмите «Проблема».`;
+  },
 };
 
 /** Сообщение для тоста по ошибке API: сначала по коду, затем русский текст сервера, иначе fallback. */
