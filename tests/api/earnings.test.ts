@@ -233,3 +233,21 @@ describe("цели коуча: без дубликатов и смена чер�
     expect((await t.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 75_000 })).status).toBe(200);
   });
 });
+
+describe("QA11-BUG-9: оплата доставок и подтверждённые чаевые входят в «Заработано»", () => {
+  it("курьер видит чаевые и оплату доставок в earnedKop и прогнозе", async () => {
+    const k = await userClient("COURIER", { entities: [entityId] });
+    const before = await k.c.call("GET", "/earnings/me");
+    expect(before.status).toBe(200);
+    const today = todayMsk();
+    const base = { legalEntityId: entityId, userId: k.user.id, month: monthOf(today), date: new Date(`${today}T00:00:00Z`), status: "CONFIRMED" as const };
+    await db.earningEntry.create({ data: { ...base, key: `qa11-tip:${randomUUID()}`, kind: "TIP", amountKop: BigInt(15_000), title: "Чаевые за заказ (тест)", sourceType: "TIP", sourceId: randomUUID() } });
+    await db.earningEntry.create({ data: { ...base, key: `qa11-order:${randomUUID()}`, kind: "DELIVERY_ORDER", amountKop: BigInt(5_000), title: "За доставку (тест)", sourceType: "DELIVERY_ORDER", sourceId: randomUUID() } });
+    await db.earningEntry.create({ data: { ...base, key: `qa11-rej:${randomUUID()}`, kind: "TIP", amountKop: BigInt(99_000), title: "Отклонено (тест)", status: "REJECTED", sourceType: "TIP", sourceId: randomUUID() } });
+    const me = await k.c.call("GET", "/earnings/me");
+    expect(me.data.breakdown.tipsKop).toBe(15_000);
+    expect(me.data.breakdown.deliveryKop).toBe(5_000);
+    expect(me.data.earnedKop - before.data.earnedKop).toBe(20_000);
+    expect(me.data.forecastKop - before.data.forecastKop).toBe(20_000);
+  });
+});

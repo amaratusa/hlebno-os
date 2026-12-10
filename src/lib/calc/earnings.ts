@@ -299,6 +299,8 @@ export interface ForecastInput {
   goalHitRate: number;
   /** Остаток бюджета бонусов на сотрудника. */
   budgetLeftKop: number | null;
+  /** Уже начисленное вне бюджета бонусов: оплата доставок курьеру и подтверждённые чаевые. В темп бонусов не входит. */
+  extraEarnedKop?: number;
 }
 
 export interface Forecast { earnedKop: number; baseKop: number; forecastKop: number; possibleKop: number; shiftsLeft: number }
@@ -312,7 +314,8 @@ export function forecastMonth(i: ForecastInput): Forecast {
   const shiftsLeft = i.shiftsPlannedLeft ?? (i.plannedShiftsMonth != null && i.plannedShiftsMonth > i.shiftsWorked ? i.plannedShiftsMonth - i.shiftsWorked : pace);
   const baseNow = baseEarned(i.base, { shiftsWorked: i.shiftsWorked, dayOfMonth: i.dayOfMonth, daysInMonth: i.daysInMonth });
   const baseEnd = i.base.payMode === "SHIFT" ? i.base.baseKop * (i.shiftsWorked + shiftsLeft) : i.base.baseKop;
-  const earned = baseNow + i.bonusesKop;
+  const extra = Math.max(0, i.extraEarnedKop ?? 0);
+  const earned = baseNow + i.bonusesKop + extra;
   const bonusPace = i.shiftsWorked > 0 ? (i.bonusesKop / i.shiftsWorked) * shiftsLeft : 0;
   let extraBonus = Math.max(0, Math.round(bonusPace));
   let possibleExtra = Math.round(i.goalPotentialPerShiftKop * shiftsLeft * Math.max(0, 1 - clamp(i.goalHitRate, 0, 1)));
@@ -320,7 +323,7 @@ export function forecastMonth(i: ForecastInput): Forecast {
     extraBonus = Math.min(extraBonus, i.budgetLeftKop);
     possibleExtra = Math.min(possibleExtra, Math.max(0, i.budgetLeftKop - extraBonus));
   }
-  const forecast = baseEnd + i.bonusesKop + extraBonus;
+  const forecast = baseEnd + i.bonusesKop + extra + extraBonus;
   return { earnedKop: earned, baseKop: baseNow, forecastKop: forecast, possibleKop: forecast + possibleExtra, shiftsLeft };
 }
 

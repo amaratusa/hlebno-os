@@ -895,6 +895,8 @@ function summarize(d: EntityData, userId: string, month: string, live: { revenue
   const breakdown = {
     normKop: sum(["NORM", "NORM_TIER"]), goalsKop: sum(["GOAL"]), tasksKop: sum(["TASK"]), metricsKop: sum(["METRIC"]),
     penaltiesKop: -sum(["PENALTY"]), adjustKop: sum(["ADJUST"]), pendingKop: sum(["TASK", "METRIC"], ["PENDING"]),
+    // Оплата доставок и подтверждённые чаевые — не бонусы (бюджет мотивации не тратят), но входят в «Заработано» (QA11-BUG-9).
+    deliveryKop: sum(["DELIVERY_SHIFT", "DELIVERY_ORDER", "DELIVERY_KM"]), tipsKop: sum(["TIP"]),
   };
   const bonuses = breakdown.normKop + breakdown.goalsKop + breakdown.tasksKop + breakdown.metricsKop + breakdown.adjustKop + breakdown.penaltiesKop;
   const myGoals = d.goals30.filter((g) => g.userId === userId && g.status !== "DISABLED" && g.status !== "PROPOSED");
@@ -909,6 +911,7 @@ function summarize(d: EntityData, userId: string, month: string, live: { revenue
     base: { payMode: prof.payMode, baseKop: Number(prof.baseKop) }, shiftsWorked, shiftsPlannedLeft: planned || null, plannedShiftsMonth: prof.plannedShifts,
     dayOfMonth: Math.max(dayOfMonth, 1), daysInMonth: dim, bonusesKop: bonuses, goalPotentialPerShiftKop: current ? Math.round(potential) : 0,
     goalHitRate: settled ? achieved / settled : 0, budgetLeftKop: current ? Math.round(budgetLeft / activeProfiles) : 0,
+    extraEarnedKop: breakdown.deliveryKop + breakdown.tipsKop,
   });
   return { profile: prof, breakdown, bonusesKop: bonuses, shiftsWorked, forecast: fc, entries: mine };
 }
