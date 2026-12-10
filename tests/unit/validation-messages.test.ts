@@ -27,10 +27,10 @@ describe("humanize validation", () => {
 
   it("наложенный платёж: что не так и что сделать, с суммами из details", () => {
     const notCollected = humanizeApiError({ message: "Сначала подтвердите приём наложенного платежа", code: "cash_not_collected", details: { cashToCollectKop: 150000, cashCollectedKop: null } });
-    expect(notCollected).toBe(`Сначала подтвердите наложенный платёж: введите полученную сумму (${formatRub(150000)}) и нажмите «Принял наличные», затем «Доставил».`);
+    expect(notCollected).toBe(`Сначала подтвердите наложенный платёж: введите полученную сумму (${formatRub(150000)}) и нажмите «Принял наличные», потом снова отметьте доставку.`);
     const short = humanizeApiError({ message: "Принято меньше суммы наложенного платежа — отметьте проблему", code: "cash_short", details: { cashToCollectKop: 150000, cashCollectedKop: 100000 } });
     expect(short.startsWith(`Принято ${formatRub(100000)} из ${formatRub(150000)}.`)).toBe(true);
-    expect(short).toContain("«Проблема»");
+    expect(short).toContain("отметьте проблему");
     expect(humanizeApiError({ code: "cash_short", details: {} }).startsWith("Принято меньше суммы наложенного платежа.")).toBe(true);
   });
 
