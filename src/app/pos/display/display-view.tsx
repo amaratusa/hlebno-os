@@ -32,12 +32,13 @@ async function fetchState(opts: { token?: string | null; outletId?: string | nul
   return state ? { state, updatedAt: (data as { updatedAt?: string }).updatedAt } : null;
 }
 
-/** Экран покупателя: сразу читает последнее состояние (сервер + кэш), дальше опрос и BroadcastChannel. */
+/**
+ * Экран покупателя: первый рендер всегда «Добро пожаловать».
+ * Кэш localStorage нельзя читать в useState: на сервере его нет, в браузере он другой —
+ * из-за этого React 19 даёт hydration mismatch (#418, HTML). Кэш применяется в эффекте, после гидратации.
+ */
 export function DisplayView({ token }: { token?: string | null }) {
-  const [msg, setMsg] = useState<DisplayMsg>(() => {
-    if (token || typeof window === "undefined") return { type: "idle", outlet: null };
-    return readCachedDisplay() ?? { type: "idle", outlet: null };
-  });
+  const [msg, setMsg] = useState<DisplayMsg>({ type: "idle", outlet: null });
   const [qr, setQr] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [content, setContent] = useState<DisplayContent | null>(null);
@@ -79,6 +80,11 @@ export function DisplayView({ token }: { token?: string | null }) {
   }, [token, apply]);
 
   useEffect(() => {
+    let cachedTimer = 0;
+    if (!token) {
+      const cached = readCachedDisplay();
+      if (cached) cachedTimer = window.setTimeout(() => apply(cached), 0);
+    }
     const first = window.setTimeout(() => void pull(), 0);
     const poll = window.setInterval(() => void pull(), POLL_MS);
     const ch = displayChannel();
@@ -88,6 +94,7 @@ export function DisplayView({ token }: { token?: string | null }) {
     window.addEventListener("pageshow", onShow);
     window.addEventListener("focus", onShow);
     return () => {
+      window.clearTimeout(cachedTimer);
       window.clearTimeout(first);
       window.clearInterval(poll);
       ch?.close();
@@ -95,7 +102,7 @@ export function DisplayView({ token }: { token?: string | null }) {
       window.removeEventListener("pageshow", onShow);
       window.removeEventListener("focus", onShow);
     };
-  }, [pull, apply]);
+  }, [pull, apply, token]);
 
   // Контент (слайды, QR, настройки подсказок и оценки): по ссылке или по ключу терминала этого браузера, обновляется раз в 5 минут.
   useEffect(() => {

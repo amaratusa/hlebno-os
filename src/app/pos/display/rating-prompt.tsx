@@ -9,11 +9,16 @@ const RATED_KEY = (receiptId: string) => `hos_rated:${receiptId}`;
 
 /** После оплаты: «Как вам покупка?» со смайликами. Сам исчезает через ratingSeconds, тап сохраняет оценку на чек. */
 export function RatingPrompt({ receiptId, scale, seconds, auth, onDone }: { receiptId: string; scale: 3 | 5; seconds: number; auth: DisplayAuth; onDone?: () => void }) {
-  const [phase, setPhase] = useState<"ask" | "thanks" | "gone">(() => (typeof window !== "undefined" && window.sessionStorage.getItem(RATED_KEY(receiptId)) ? "gone" : "ask"));
+  const [phase, setPhase] = useState<"ask" | "thanks" | "gone">("ask");
   const [picked, setPicked] = useState<number | null>(null);
   const [left, setLeft] = useState(seconds);
   const done = useRef(onDone);
   useEffect(() => { done.current = onDone; }, [onDone]);
+  useEffect(() => {
+    if (!window.sessionStorage.getItem(RATED_KEY(receiptId))) return;
+    const t = window.setTimeout(() => setPhase("gone"), 0);
+    return () => window.clearTimeout(t);
+  }, [receiptId]);
 
   useEffect(() => {
     if (phase !== "ask") return;
