@@ -3,7 +3,7 @@ import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
 import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
-import { badRequest, conflict, forbidden, notFound } from "../../errors";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import { safeFileName, MAX_UPLOAD_BYTES } from "../attachments";
 import { readStoredFile, writeStoredFile } from "../media-storage";
@@ -203,6 +203,16 @@ function deliveryDistance(order: { addressLat: number | null; addressLng: number
   return Math.round(distanceMeters({ lat, lng }, { lat: addressLat, lng: addressLng }));
 }
 
+/** Наложенный платёж: «Доставлено» только после подтверждения приёма полной суммы (QA11-BUG-6). */
+function assertCashCollected(d: { cashToCollectKop: bigint; cashCollectedKop: bigint | null; cashCollectedAt: Date | null }) {
+  const due = Number(d.cashToCollectKop);
+  if (due <= 0) return;
+  const collected = d.cashCollectedAt && d.cashCollectedKop != null ? Number(d.cashCollectedKop) : null;
+  const details = { cashToCollectKop: due, cashCollectedKop: collected };
+  if (collected == null) throw new AppError(409, "Сначала подтвердите приём наложенного платежа", "cash_not_collected", details);
+  if (collected < due) throw new AppError(409, "Принято меньше суммы наложенного платежа — отметьте проблему", "cash_short", details);
+}
+
 export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null }) {
   const d = await loadDelivery(id);
   const role = await assertCourierOrEditor(ctx, d);
@@ -211,6 +221,7 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
   const allowed = DELIVERY_FLOW[d.status] ?? [];
   if (role === "own" && !allowed.includes(input.status)) throw conflict(`Нельзя перевести доставку из «${d.status}» в «${input.status}»`);
   if (input.status === "PROBLEM" && !input.problemReason && !d.order.problemReason) throw badRequest("Укажите, что случилось");
+  if (input.status === "DELIVERED" && role === "own" && d.carrier === "OWN") assertCashCollected(d);
   const data: Record<string, unknown> = { status: input.status, comment: input.comment ?? d.comment };
   if (input.status === "PICKED_UP") data.pickedUpAt = d.pickedUpAt ?? new Date();
   if (input.status === "DELIVERED") data.deliveredAt = new Date();

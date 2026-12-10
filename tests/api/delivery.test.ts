@@ -215,3 +215,45 @@ describe("доставка: кухня, кабинет, эмулятор, тре
     expect((await owner.call("GET", `/orders/${o.data.id}`)).data.cancelReason).toBe("Гость передумал");
   });
 });
+
+async function readyDelivery(extra: Record<string, unknown> = {}) {
+  const o = await owner.call("POST", "/orders", {
+    legalEntityId: entityId, outletId, isDelivery: true, address: "Литейный, 5", addressLat: 59.93, addressLng: 30.32,
+    lines: [{ name: `QA11 ${RUN}`, qtyMilli: 1000, priceKop: 87000 }], ...extra,
+  });
+  expect(o.status).toBe(201);
+  for (const status of ["CONFIRMED", "IN_PRODUCTION", "READY"]) {
+    expect((await owner.call("POST", `/orders/${o.data.id}/status`, { status })).status).toBe(200);
+  }
+  return o.data as { id: string; delivery: { id: string } };
+}
+
+describe("QA11: кабинет курьера", () => {
+  it("BUG-6: «Доставлено» по наложенному платежу — только после подтверждения приёма полной суммы", async () => {
+    const o = await readyDelivery({ cashToCollectKop: 87000 });
+    const { c: courier } = await userClient("COURIER", { entities: [entityId] });
+    expect((await courier.call("POST", "/courier/shift/open", { outletId })).status).toBe(201);
+    expect((await courier.call("POST", `/deliveries/${o.delivery.id}/claim`)).status).toBe(200);
+    expect((await courier.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "PICKED_UP" })).status).toBe(200);
+    expect((await courier.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "IN_TRANSIT" })).status).toBe(200);
+
+    const noCash = await courier.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "DELIVERED" });
+    expect(noCash.status).toBe(409);
+    expect(noCash.data.error.code).toBe("cash_not_collected");
+    expect(noCash.data.error.details).toMatchObject({ cashToCollectKop: 87000, cashCollectedKop: null });
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: o.delivery.id } })).status).toBe("IN_TRANSIT");
+    expect((await db.order.findUniqueOrThrow({ where: { id: o.id } })).status).not.toBe("DONE");
+    expect(await db.earningEntry.count({ where: { sourceId: o.delivery.id } })).toBe(0);
+
+    expect((await courier.call("POST", `/deliveries/${o.delivery.id}/cash`, { collectedKop: 50000 })).status).toBe(200);
+    const short = await courier.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "DELIVERED" });
+    expect(short.status).toBe(409);
+    expect(short.data.error.code).toBe("cash_short");
+    expect(short.data.error.details).toMatchObject({ cashToCollectKop: 87000, cashCollectedKop: 50000 });
+
+    expect((await courier.call("POST", `/deliveries/${o.delivery.id}/cash`, { collectedKop: 87000 })).status).toBe(200);
+    expect((await courier.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("DONE");
+  });
+
+});
