@@ -33,7 +33,9 @@ export function TransactionsView(props: {
   expenseCats: Opt;
   outlets: Opt;
   suppliers: Opt;
-  perms: { view: boolean; edit: boolean; approve: boolean; export: boolean; request: boolean };
+  perms: { view: boolean; edit: boolean; approve: boolean; export: boolean; request: boolean; approveOwn?: boolean };
+  /** Текущий пользователь: свою заявку на расход согласует другой человек (кроме собственника и гендиректора). */
+  me?: string;
 }) {
   const { txs, perms } = props;
   const router = useRouter();
@@ -44,8 +46,14 @@ export function TransactionsView(props: {
   const today = todayMsk();
 
   async function run(fn: () => Promise<unknown>, msg: string) {
-    try { await fn(); toast.success(msg); refresh(); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Ошибка"); }
+    try { await fn(); toast.success(msg); refresh(); } catch (e) {
+      if (e instanceof ApiError && e.status === 403) { toast.error(e.message || "Недостаточно прав для этого действия"); return; }
+      toast.error(e instanceof ApiError ? e.message : "Ошибка");
+    }
   }
+  /** Согласовать или отклонить можно чужую заявку; свою — только собственнику и гендиректору (иначе сервер ответит 403). */
+  const canDecide = (t: Tx) => perms.approve && t.status === "PENDING_APPROVAL" && (perms.approveOwn || !props.me || t.createdById !== props.me);
+  const ownPending = (t: Tx) => perms.approve && !perms.approveOwn && t.status === "PENDING_APPROVAL" && !!props.me && t.createdById === props.me;
 
   const completed = txs.filter((t) => t.status === "COMPLETED" && t.date >= props.period.from && t.date <= props.period.to);
   const income = completed.filter((t) => t.kind === "INCOME").reduce((a, t) => a + t.amountKop, 0);
@@ -122,15 +130,15 @@ export function TransactionsView(props: {
               ),
             },
             { key: "account", header: "Счёт", hideSm: true, cell: (t) => <span className="text-xs">{t.account.name}{t.toAccount ? ` → ${t.toAccount.name}` : ""}</span> },
-            { key: "status", header: "Статус", sort: (t) => t.status, cell: (t) => <Pill tone={TX_STATUS_TONE[t.status]}>{TX_STATUS_LABELS[t.status]}</Pill> },
+            { key: "status", header: "Статус", sort: (t) => t.status, cell: (t) => <div><Pill tone={TX_STATUS_TONE[t.status]}>{TX_STATUS_LABELS[t.status]}</Pill>{ownPending(t) && <div className="mt-0.5 text-xs text-muted-foreground">Ваша заявка — согласует другой человек</div>}</div> },
             {
               key: "amount", header: "Сумма", align: "right", sort: (t) => (t.kind === "EXPENSE" ? -t.amountKop : t.amountKop),
               cell: (t) => <span className={cn("font-medium", t.kind === "INCOME" && "text-olive", t.status === "CANCELLED" && "text-muted-foreground line-through")}>{t.kind === "EXPENSE" ? formatRub(-t.amountKop) : t.kind === "INCOME" ? formatRub(t.amountKop, { sign: true }) : formatRub(t.amountKop)}</span>,
             },
           ]}
           actions={[
-            { label: "Согласовать", hidden: (t) => !perms.approve || t.status !== "PENDING_APPROVAL", onSelect: (t) => run(() => api("POST", `/transactions/${t.id}/approve`, { decision: "approve" }), "Расход согласован") },
-            { label: "Отклонить", hidden: (t) => !perms.approve || t.status !== "PENDING_APPROVAL", onSelect: (t) => run(() => api("POST", `/transactions/${t.id}/approve`, { decision: "reject" }), "Расход отклонён") },
+            { label: "Согласовать", hidden: (t) => !canDecide(t), onSelect: (t) => run(() => api("POST", `/transactions/${t.id}/approve`, { decision: "approve" }), "Расход согласован") },
+            { label: "Отклонить", hidden: (t) => !canDecide(t), onSelect: (t) => run(() => api("POST", `/transactions/${t.id}/approve`, { decision: "reject" }), "Расход отклонён") },
             { label: "Отметить проведённой", hidden: (t) => !perms.edit || t.status !== "PLANNED" || t.recurrence !== "NONE", onSelect: (t) => run(() => api("PATCH", `/transactions/${t.id}`, { status: "COMPLETED" }), "Операция проведена") },
             { label: "Изменить", hidden: () => !perms.edit, onSelect: (t) => setForm({ open: true, tx: t }) },
             { label: "Отменить", hidden: (t) => !perms.edit || t.status === "CANCELLED", onSelect: (t) => run(() => api("PATCH", `/transactions/${t.id}`, { status: "CANCELLED" }), "Операция отменена") },
