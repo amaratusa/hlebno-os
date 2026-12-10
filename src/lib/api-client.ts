@@ -1,5 +1,7 @@
 "use client";
 
+import { humanizeApiMessage } from "@/lib/validation-messages";
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details?: { fieldErrors?: Record<string, string[]> }, public code?: string) {
     super(message);
@@ -22,7 +24,7 @@ export async function api<T = unknown>(method: "GET" | "POST" | "PATCH" | "DELET
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- полная перезагрузка сбрасывает клиентское состояние после смены сессии
       window.location.href = "/login";
     }
-    throw new ApiError(res.status, data?.error?.message ?? `Ошибка ${res.status}`, data?.error?.details, data?.error?.code);
+    throw new ApiError(res.status, humanizeApiMessage(data?.error?.message ?? `Ошибка ${res.status}`), data?.error?.details, data?.error?.code);
   }
   return data as T;
 }

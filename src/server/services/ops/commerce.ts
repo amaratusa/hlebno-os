@@ -231,6 +231,7 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
   const pay = payOf(o);
   if (status === "CANCELLED" && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — отмените его на кассе («Заказы» → заказ → «Отменить с возвратом»), чтобы вернуть деньги чеком");
   if ((status === "DONE") && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — выдайте его окончательным расчётом на кассе («Заказы» → заказ → «Выдать и рассчитать»)");
+  if (status === "DONE" && o.delivery && o.delivery.status !== "DELIVERED" && o.delivery.status !== "CANCELLED" && o.delivery.carrier === "OWN") deliv.assertCashCollected(o.delivery);
   await db.$transaction(async tx => {
     const u = await tx.order.updateMany({ where: { id, status: o.status }, data: { status: status as never, ...(status === "CANCELLED" ? { cancelReason: reason ?? o.cancelReason } : {}) } });
     if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
@@ -308,8 +309,10 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
-    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason });
+    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason, expectedStatus: input.expectedStatus });
   }
+  deliv.assertExpectedDeliveryStatus(d, input.expectedStatus);
+  if (input.status === "DELIVERED" && d.status !== "DELIVERED" && d.carrier === "OWN") deliv.assertCashCollected(d);
   if (full && input.courierId) {
     if (!d.order.outletId) throw badRequest("Сначала выберите точку заказа");
     const u = await db.user.findFirst({

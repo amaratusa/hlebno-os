@@ -189,7 +189,7 @@ export async function createTransaction(ctx: AuthCtx, input: z.infer<typeof tran
   if (!can(ctx, "finance.edit")) {
     if (input.kind !== "EXPENSE") throw forbidden("Можно создавать только заявки на расход");
     status = "PENDING_APPROVAL";
-  } else if (input.kind === "EXPENSE" && !can(ctx, "finance.approve") && status !== "CANCELLED") {
+  } else if (input.kind === "EXPENSE" && !canSelfApprove(ctx) && status !== "CANCELLED") {
     status = "PENDING_APPROVAL";
   }
   if (input.kind === "EXPENSE" && status !== "PENDING_APPROVAL" && status !== "CANCELLED") assertFreshFactor(ctx);
@@ -241,11 +241,17 @@ export async function updateTransaction(ctx: AuthCtx, id: string, patch: Record<
   return serialize(after);
 }
 
+/** Расход без согласования другого человека: только у собственника и гендиректора. Финменеджер согласует чужие заявки, но не свои. */
+function canSelfApprove(ctx: AuthCtx) {
+  return can(ctx, "finance.approve") && (ctx.user.role === "OWNER" || ctx.user.role === "CEO");
+}
+
 export async function approveTransaction(ctx: AuthCtx, id: string, decision: "approve" | "reject") {
   assertPerm(ctx, "finance.approve");
   assertFreshFactor(ctx);
   const before = await db.transaction.findUnique({ where: { id } });
   if (!before) throw notFound("Операция не найдена");
+  if (before.createdById === ctx.user.id && !canSelfApprove(ctx)) throw forbidden("Свою заявку на расход согласует другой человек");
   await assertOutlet(ctx, before.outletId, before.legalEntityId);
   if (before.status !== "PENDING_APPROVAL") throw badRequest("Операция не ожидает согласования");
   const after = await db.transaction.update({

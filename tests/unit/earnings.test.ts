@@ -254,3 +254,14 @@ describe("факты для модели — суммы в рублях", () => 
     expect(line).toMatch(/не выполнена/);
   });
 });
+
+describe("QA11-BUG-9: начисления вне бюджета бонусов", () => {
+  it("оплата доставок и чаевые прибавляются к заработанному и прогнозу, но не к темпу бонусов", () => {
+    const input = { base: { payMode: "SHIFT" as const, baseKop: 0 }, shiftsWorked: 2, shiftsPlannedLeft: null, plannedShiftsMonth: null, dayOfMonth: 10, daysInMonth: 30, bonusesKop: 10_000, goalPotentialPerShiftKop: 0, goalHitRate: 0, budgetLeftKop: null };
+    const plain = forecastMonth(input);
+    const withExtra = forecastMonth({ ...input, extraEarnedKop: 15_000 });
+    expect(withExtra.earnedKop).toBe(plain.earnedKop + 15_000);
+    expect(withExtra.forecastKop).toBe(plain.forecastKop + 15_000);
+    expect(withExtra.possibleKop).toBe(plain.possibleKop + 15_000);
+  });
+});

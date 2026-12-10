@@ -18,6 +18,7 @@ import { api, ApiError } from "@/lib/api-client";
 import { formatRub } from "@/lib/money";
 import { formatDate, formatDateTime, todayMsk } from "@/lib/dates";
 import { formatQty, PURCHASE_STATUS_LABELS } from "@/lib/labels";
+import { isPartialPurchaseReceipt, receivedOfLabel } from "@/lib/purchasing-receipt";
 import { PO_TONE } from "../labels";
 import { PurchaseOrderForm } from "../order-form";
 import type { LineOption } from "@/components/kit/lines-editor";
@@ -44,13 +45,19 @@ export function PurchaseOrderView({ po, attachments, opts, perms }: {
     catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
   };
   const s = po.status;
+  const partial = isPartialPurchaseReceipt(po.lines, s);
 
   return (
     <>
       <Link href="/purchasing" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Закупки</Link>
       <PageHeader
         title={`Заявка №${po.number}`}
-        eyebrow={<Pill tone={PO_TONE[s]}>{PURCHASE_STATUS_LABELS[s]}</Pill>}
+        eyebrow={
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <Pill tone={PO_TONE[s]}>{PURCHASE_STATUS_LABELS[s]}</Pill>
+            {partial && <Pill tone="warning">Частично принята</Pill>}
+          </span>
+        }
         description={`${po.supplier.name} · ${po.warehouse.name} · от ${formatDate(po.date)}${po.expectedDate ? ` · поставка ${formatDate(po.expectedDate)}` : ""}`}
         actions={
           <>
@@ -86,7 +93,12 @@ export function PurchaseOrderView({ po, attachments, opts, perms }: {
                 <tbody>
                   {po.lines.map((l) => (
                     <tr key={l.id} className="border-b last:border-0">
-                      <td className="px-3 py-2">{l.item.name}</td>
+                      <td className="px-3 py-2">
+                        <div>{l.item.name}</div>
+                        {l.receivedMilli > 0 && (
+                          <div className="mt-0.5 text-xs text-muted-foreground sm:hidden">{receivedOfLabel(l.receivedMilli, l.qtyMilli, l.item.unit)}</div>
+                        )}
+                      </td>
                       <td className="num px-3 py-2 text-right">{formatQty(l.qtyMilli, l.item.unit)}</td>
                       <td className="num hidden px-3 py-2 text-right sm:table-cell">{formatRub(l.priceKop)}</td>
                       <td className="num px-3 py-2 text-right">{formatRub(Math.round((l.qtyMilli * l.priceKop) / 1000))}</td>

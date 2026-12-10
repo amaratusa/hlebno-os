@@ -3,7 +3,7 @@ import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
 import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
-import { badRequest, conflict, forbidden, notFound } from "../../errors";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../../errors";
 import { serialize } from "../common";
 import { safeFileName, MAX_UPLOAD_BYTES } from "../attachments";
 import { readStoredFile, writeStoredFile } from "../media-storage";
@@ -13,7 +13,7 @@ import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { trackingPrivacy } from "@/lib/delivery/tracking-privacy";
 import { distanceMeters, pickZoneForPoint } from "@/lib/delivery/geo";
 import { EMPTY_PAY_SETTINGS, orderPayout, shiftPayout, type DeliveryPaySettingsInput } from "@/lib/delivery/pay";
-import { AGGREGATOR_FLOW, COURIER_STATUSES, DELIVERY_FLOW, fromAggregatorStatus, toAggregatorStatus, type AggregatorStatus } from "@/lib/delivery/status";
+import { AGGREGATOR_FLOW, COURIER_STATUSES, courierAllowedStatuses, fromAggregatorStatus, toAggregatorStatus, type AggregatorStatus } from "@/lib/delivery/status";
 import { orderPayInclude, orderView } from "../order-pay";
 
 const PHOTO_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic"]);
@@ -106,14 +106,16 @@ export async function getCabinet(ctx: AuthCtx) {
       courier: { select: { id: true, name: true } },
       order: { select: { id: true, number: true, address: true, addressLat: true, addressLng: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, trackingToken: true, customer: { select: { name: true, phone: true } }, outlet: { select: { id: true, name: true, lat: true, lng: true, address: true } }, lines: { select: { name: true, qtyMilli: true, amountKop: true } } } },
     },
-    orderBy: { scheduledAt: "asc" },
+    // Стабильный порядок: при равном (или пустом) времени Postgres отдаёт строки в произвольном порядке,
+    // и после смены статуса карточки в кабинете курьера менялись местами (QA11-BUG-7).
+    orderBy: [{ scheduledAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
   });
   const available = shift && own ? await listAvailable(ctx, shift.outletId) : [];
   return {
     shift: shift ? serialize(shift) : null,
     pay,
     available,
-    active: serialize(active),
+    active: serialize(own ? active.map((x) => ({ ...x, allowedStatuses: courierAllowedStatuses(x.status, !!x.pickedUpAt) })) : active),
     isCourierView: own,
   };
 }
@@ -203,14 +205,41 @@ function deliveryDistance(order: { addressLat: number | null; addressLng: number
   return Math.round(distanceMeters({ lat, lng }, { lat: addressLat, lng: addressLng }));
 }
 
-export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null }) {
+/** Клиент передаёт статус, который видел на карточке; если доставка уже в другом статусе — 409, ничего не меняем. */
+export function assertExpectedDeliveryStatus(d: { id: string; status: string }, expected?: string | null) {
+  if (expected && d.status !== expected) {
+    throw new AppError(409, "Статус доставки уже изменился — обновите кабинет", "delivery_status_changed", { deliveryId: d.id, currentStatus: d.status, expectedStatus: expected });
+  }
+}
+
+/**
+ * Наложенный платёж: «Доставлено» только после подтверждения приёма полной суммы (QA11-BUG-6).
+ * Действует на все пути в DELIVERED (курьер, руководитель, смена статуса заказа) для доставки своим курьером:
+ * по заказу агрегатора наличные принимает агрегатор.
+ */
+export function assertCashCollected(d: { cashToCollectKop: bigint; cashCollectedKop: bigint | null; cashCollectedAt: Date | null }) {
+  const due = Number(d.cashToCollectKop);
+  if (due <= 0) return;
+  const collected = d.cashCollectedAt && d.cashCollectedKop != null ? Number(d.cashCollectedKop) : null;
+  const details = { cashToCollectKop: due, cashCollectedKop: collected };
+  if (collected == null) throw new AppError(409, "Сначала подтвердите приём наложенного платежа", "cash_not_collected", details);
+  if (collected < due) throw new AppError(409, "Принято меньше суммы наложенного платежа — отметьте проблему", "cash_short", details);
+}
+
+export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null; expectedStatus?: string | null }) {
   const d = await loadDelivery(id);
   const role = await assertCourierOrEditor(ctx, d);
+  assertExpectedDeliveryStatus(d, input.expectedStatus);
   if (d.carrier === "AGGREGATOR" && role === "own") throw forbidden("Заказ везёт курьер агрегатора");
   if (role === "own" && !COURIER_STATUSES.includes(input.status as never)) throw forbidden("Курьер может отметить только забор, путь, доставку, проблему или неудачу");
-  const allowed = DELIVERY_FLOW[d.status] ?? [];
-  if (role === "own" && !allowed.includes(input.status)) throw conflict(`Нельзя перевести доставку из «${d.status}» в «${input.status}»`);
+  if (role === "own") {
+    const allowed = courierAllowedStatuses(d.status, !!d.pickedUpAt);
+    if (!allowed.includes(input.status)) {
+      throw new AppError(409, `Нельзя перевести доставку из «${d.status}» в «${input.status}»: действия идут по порядку`, "delivery_invalid_transition", { deliveryId: id, from: d.status, to: input.status, allowed });
+    }
+  }
   if (input.status === "PROBLEM" && !input.problemReason && !d.order.problemReason) throw badRequest("Укажите, что случилось");
+  if (input.status === "DELIVERED" && d.carrier === "OWN") assertCashCollected(d);
   const data: Record<string, unknown> = { status: input.status, comment: input.comment ?? d.comment };
   if (input.status === "PICKED_UP") data.pickedUpAt = d.pickedUpAt ?? new Date();
   if (input.status === "DELIVERED") data.deliveredAt = new Date();
@@ -218,7 +247,13 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
     await db.order.update({ where: { id: d.orderId }, data: { problemReason: input.problemReason ?? d.order.problemReason } });
   }
   if (input.status === "IN_TRANSIT" || input.status === "DELIVERED") data.distanceMeters = deliveryDistance(d.order);
-  const upd = await db.delivery.update({ where: { id }, data });
+  // Меняем только если статус всё ещё тот, что мы проверили: два быстрых тапа не проскочат мимо проверок.
+  const claimed = await db.delivery.updateMany({ where: { id, status: d.status }, data });
+  if (!claimed.count) {
+    const now = await db.delivery.findUnique({ where: { id }, select: { status: true } });
+    throw new AppError(409, "Статус доставки уже изменился — обновите кабинет", "delivery_status_changed", { deliveryId: id, currentStatus: now?.status ?? null, expectedStatus: d.status });
+  }
+  const upd = await db.delivery.findUniqueOrThrow({ where: { id } });
   if (input.status === "PICKED_UP" || input.status === "IN_TRANSIT") {
     if (["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status)) await db.order.update({ where: { id: d.orderId }, data: { status: "DELIVERING" } });
   }
@@ -252,7 +287,12 @@ export async function collectCash(ctx: AuthCtx, id: string, collectedKop: number
     where: { id },
     data: { cashCollectedKop: BigInt(Math.round(collectedKop)), cashCollectedAt: new Date() },
   });
-  await audit(ctx, "delivery.cash", "delivery", id, { summary: `Наложенный платёж по заказу №${d.order.number}` });
+  // В журнале видно, кто подтвердил приём: курьер или руководитель (он принимает деньги у курьера).
+  const byCourier = d.courierId === ctx.user.id;
+  await audit(ctx, "delivery.cash", "delivery", id, {
+    summary: `Наложенный платёж по заказу №${d.order.number}: принято ${collectedKop / 100} ₽ из ${Number(d.cashToCollectKop) / 100} ₽, подтвердил ${ctx.user.name}${byCourier ? " (курьер)" : ""}`,
+    after: { collectedKop: Math.round(collectedKop), toCollectKop: Number(d.cashToCollectKop), confirmedById: ctx.user.id, confirmedByName: ctx.user.name, confirmedByRole: ctx.user.role, byCourier },
+  });
   return serialize(upd);
 }
 

@@ -7,8 +7,9 @@ import { ClipboardMinus, Plus, Store } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader, Pill, Section } from "@/components/kit/page";
 import { DataTable } from "@/components/kit/data-table";
-import { EntityFormDialog } from "@/components/kit/entity-form";
-import { LinesEditor, newLine, parseQty, type EditLine, type LineOption } from "@/components/kit/lines-editor";
+import { ClientValidationError, EntityFormDialog } from "@/components/kit/entity-form";
+import { LinesEditor, newLine, parseQty, type EditLine, type LineFieldErrors, type LineOption } from "@/components/kit/lines-editor";
+import { writeOffLineIssues } from "@/lib/writeoff-lines";
 import { api } from "@/lib/api-client";
 import { formatDate, todayMsk } from "@/lib/dates";
 import { formatRub, parseRubles } from "@/lib/money";
@@ -27,6 +28,8 @@ export function WriteOffsView({ rows, warehouses, items, canCreate }: { rows: Ro
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<EditLine[]>([newLine()]);
+  const [lineErrors, setLineErrors] = useState<Record<string, LineFieldErrors>>({});
+  const [linesError, setLinesError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function fromShowcase() {
@@ -45,7 +48,7 @@ export function WriteOffsView({ rows, warehouses, items, canCreate }: { rows: Ro
   const add = canCreate && warehouses.length > 0 && (
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void fromShowcase()}><Store /> Остаток витрины</Button>
-      <Button size="sm" onClick={() => { setLines([newLine()]); setOpen(true); }}><Plus /> Новый акт</Button>
+      <Button size="sm" onClick={() => { setLines([newLine()]); setLineErrors({}); setLinesError(null); setOpen(true); }}><Plus /> Новый акт</Button>
     </div>
   );
 
@@ -85,13 +88,19 @@ export function WriteOffsView({ rows, warehouses, items, canCreate }: { rows: Ro
         ]}
         initial={{ warehouseId: warehouses[0]?.value, date: todayMsk(), reason: "SPOILAGE" }}
         onSubmit={async (p) => {
+          const check = writeOffLineIssues(lines);
+          setLineErrors(check.errors);
+          setLinesError(check.formError);
+          if (!check.ok) {
+            const id = check.focusId;
+            queueMicrotask(() => { if (id) document.getElementById(id)?.focus(); });
+            throw new ClientValidationError();
+          }
           const parsed = [];
           for (const l of lines) {
             const qty = parseQty(l.qty);
             const price = parseRubles(l.price || "0");
-            if (!l.ref) throw new Error("Выберите позицию в каждой строке");
-            if (!qty) throw new Error("Укажите количество больше нуля");
-            if (price === null) throw new Error("Укажите себестоимость");
+            if (!l.ref || !qty || price === null) throw new ClientValidationError();
             parsed.push({ itemId: l.ref, qtyMilli: qty, unitCostKop: price, comment: null });
           }
           const act = await api<{ id: string; warnings?: { name: string; needLabel: string; haveLabel: string }[] }>("POST", "/write-off-acts", { ...p, lines: parsed });
@@ -100,7 +109,15 @@ export function WriteOffsView({ rows, warehouses, items, canCreate }: { rows: Ro
           router.push(`/warehouse/write-offs/${act.id}`);
         }}
       >
-        <LinesEditor lines={lines} onChange={setLines} options={items} priceLabel="Себест. за ед." />
+        <LinesEditor
+          lines={lines}
+          onChange={(next) => { setLines(next); setLineErrors({}); setLinesError(null); }}
+          options={items}
+          priceLabel="Себест. за ед."
+          errors={lineErrors}
+          formError={linesError}
+          addButtonId="writeoff-add-line"
+        />
       </EntityFormDialog>
     </>
   );

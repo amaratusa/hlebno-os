@@ -452,3 +452,36 @@ describe("касса: доступ, PIN и режим ККТ на кассово
     }
   });
 });
+
+describe("QA11-BUG-2: касса в кабинете на новой точке не упирается в тупик «Кто за кассой?»", () => {
+  it("bootstrap объясняет, почему закрыто, и что может текущий пользователь; после своего PIN он входит на кассу", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `Новая-${tag}`, city: "Москва", status: "OPEN" } });
+    const m = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: outlet.id });
+    const boot0 = await m.c.call("GET", `/pos/bootstrap?outletId=${outlet.id}`);
+    expect(boot0.status).toBe(200);
+    expect(boot0.data.cashierAuthenticated).toBe(false);
+    expect(boot0.data.cashiers).toEqual([]);
+    expect(boot0.data.gate).toEqual({ code: "no_cashiers_with_pin", selfCanCashier: true, selfHasPin: false, canSetOwnPin: true, canAssignPins: false });
+
+    expect((await m.c.call("POST", "/pos/pin", { pin: "529614" })).status).toBe(200);
+    const boot1 = await m.c.call("GET", `/pos/bootstrap?outletId=${outlet.id}`);
+    expect(boot1.data.gate).toMatchObject({ code: "pick_cashier", selfHasPin: true });
+    expect(boot1.data.cashiers.map((c: { id: string }) => c.id)).toEqual([m.user.id]);
+
+    expect((await m.c.call("POST", "/pos/cashier", { outletId: outlet.id, userId: m.user.id, pin: "529614" })).status).toBe(200);
+    const boot2 = await m.c.call("GET", `/pos/bootstrap?outletId=${outlet.id}`);
+    expect(boot2.data.cashierAuthenticated).toBe(true);
+    expect(boot2.data.gate).toBeNull();
+  });
+
+  it("собственнику в подсказке доступны свой PIN и назначение PIN сотрудникам", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const a = await db.outlet.create({ data: { legalEntityId: entityId, name: `А-${tag}`, city: "Москва", status: "OPEN" } });
+    const owner2 = await ownerClient();
+    const boot = await owner2.call("GET", `/pos/bootstrap?outletId=${a.id}`);
+    expect(boot.status).toBe(200);
+    expect(boot.data.gate.canAssignPins).toBe(true);
+    expect(boot.data.gate.canSetOwnPin).toBe(true);
+  });
+});

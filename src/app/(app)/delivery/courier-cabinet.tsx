@@ -8,7 +8,8 @@ import { Banknote, Bike, Camera, MapPin, MessageCircle, Navigation, Phone, Walle
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, PageHeader, Pill, Section } from "@/components/kit/page";
-import { api } from "@/lib/api-client";
+import { ApiError, api } from "@/lib/api-client";
+import { humanizeApiError } from "@/lib/validation-messages";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, ORDER_PAYMENT_LABELS } from "@/lib/labels";
@@ -27,19 +28,25 @@ type OrderInfo = {
 type DeliveryRow = {
   id: string; status: keyof typeof DELIVERY_STATUS_LABELS; cashToCollectKop?: number; cashCollectedKop?: number | null; tipKop?: number; distanceMeters?: number | null;
   lastLat?: number | null; lastLng?: number | null;
+  /** Что курьер может нажать сейчас (GET /courier/cabinet): строго по порядку, «Проблема» — с любого активного шага. */
+  allowedStatuses?: DeliveryRow["status"][];
   order: OrderInfo;
 };
 
 type Cabinet = { shift: { id: string; outletId: string; startedAt: string; outlet: { id: string; name: string; lat: number | null; lng: number | null; address: string | null } } | null; pay: Pay; available: DeliveryRow[]; active: DeliveryRow[] };
+
+type Act = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
+
+/** Активная доставка, на которой курьер сейчас «в пути», иначе первая — для отправки геопозиции. */
+function trackedDelivery(active: DeliveryRow[]): DeliveryRow | null {
+  return active.find((d) => d.status === "IN_TRANSIT") ?? active.find((d) => d.status === "PICKED_UP") ?? active[0] ?? null;
+}
 
 export function CourierCabinet({ outlets, initial }: { outlets: { value: string; label: string }[]; initial: Cabinet }) {
   const router = useRouter();
   const [data, setData] = useState<Cabinet>(initial);
   const [busy, setBusy] = useState(false);
   const [outletId, setOutletId] = useState(outlets[0]?.value ?? "");
-  const [cash, setCash] = useState("");
-  const [problem, setProblem] = useState("");
-  const [route, setRoute] = useState<{ key: string; points: { lat: number; lng: number }[] } | null>(null);
 
   const load = useCallback(async () => {
     const c = await api<Cabinet>("GET", "/courier/cabinet");
@@ -47,29 +54,8 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
     return c;
   }, []);
 
-  const active = data.active[0] ?? null;
-  const dest = useMemo(
-    () => (active && active.order.addressLat != null && active.order.addressLng != null
-      ? { lat: active.order.addressLat, lng: active.order.addressLng } : null),
-    [active],
-  );
-  const origin = useMemo(
-    () => (active?.order.outlet && active.order.outlet.lat != null && active.order.outlet.lng != null
-      ? { lat: active.order.outlet.lat, lng: active.order.outlet.lng } : null),
-    [active],
-  );
-  const routeKey = dest && origin ? `${origin.lat},${origin.lng}-${dest.lat},${dest.lng}` : "";
-
-  useEffect(() => {
-    if (!dest || !origin) return;
-    const key = `${origin.lat},${origin.lng}-${dest.lat},${dest.lng}`;
-    let ok = true;
-    void demoRoute(origin, dest).then((r) => { if (ok) setRoute({ key, points: r }); });
-    return () => { ok = false; };
-  }, [dest, origin]);
-
   // Геолокация только пока кабинет открыт на экране.
-  const activeId = active?.id;
+  const activeId = trackedDelivery(data.active)?.id;
   useEffect(() => {
     if (!activeId || !navigator.geolocation) return;
     const send = (lat: number, lng: number) => { void api("POST", "/courier/location", { lat, lng, deliveryId: activeId }).catch(() => undefined); };
@@ -77,20 +63,16 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
     return () => { navigator.geolocation.clearWatch(watch); };
   }, [activeId]);
 
-  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+  const act: Act = async (fn, ok) => {
     setBusy(true);
     try { await fn(); if (ok) toast.success(ok); await load(); router.refresh(); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+    catch (e) {
+      toast.error(humanizeApiError(e, "Ошибка"));
+      // Доставку уже изменили (другой тап, руководитель): показываем актуальный список, а не старую карточку.
+      if (e instanceof ApiError && (e.code === "delivery_status_changed" || e.code === "delivery_invalid_transition")) { await load().catch(() => undefined); router.refresh(); }
+    }
     finally { setBusy(false); }
   };
-
-  const points: MapPoint[] = useMemo(() => {
-    const p: MapPoint[] = [];
-    if (origin) p.push({ ...origin, label: active?.order.outlet?.name ?? "Точка", kind: "outlet" });
-    if (dest) p.push({ ...dest, label: active?.order.address ?? "Адрес", kind: "guest" });
-    if (active?.lastLat != null && active.lastLng != null) p.push({ lat: active.lastLat, lng: active.lastLng, label: "Курьер", kind: "courier" });
-    return p;
-  }, [origin, dest, active]);
 
   return (
     <>
@@ -124,59 +106,11 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
         </div>
       </Section>
 
-      {active ? (
-        <Section padded title={`Заказ №${active.order.number}`} actions={<Pill tone="info">{DELIVERY_STATUS_LABELS[active.status]}</Pill>} className="mb-3">
-          <div className="space-y-1.5 text-sm">
-            <div className="flex gap-2"><MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />{active.order.address ?? "—"}</div>
-            {active.order.customer && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Phone className="size-4 text-muted-foreground" />
-                <span>{active.order.customer.name}</span>
-                {active.order.customer.phone && <a className="text-olive" href={`tel:${active.order.customer.phone}`}>{active.order.customer.phone}</a>}
-              </div>
-            )}
-            <div className="text-muted-foreground">{active.order.dueAt ? `К ${formatDateTime(active.order.dueAt)} · ` : ""}{formatRub(active.order.totalKop)} · {ORDER_PAYMENT_LABELS[active.order.paymentStatus]}</div>
-            {active.order.comment && <div className="text-muted-foreground">{active.order.comment}</div>}
-            {!!active.order.lines?.length && <div className="text-muted-foreground">{active.order.lines.map((l) => l.name).join(", ")}</div>}
-          </div>
-          {points.length > 0 && <DemoMap className="relative mt-3 h-56 overflow-hidden rounded-xl border" points={points} route={route?.key === routeKey ? route.points : null} />}
-          <MapCaption />
-          {dest && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" asChild><a href={yandexNavigatorUrl(dest)}><Navigation className="size-4" /> Яндекс Навигатор</a></Button>
-              <Button size="sm" variant="outline" asChild><a href={yandexMapsRouteUrl(dest)} target="_blank" rel="noreferrer">Маршрут на сайте Яндекс Карт</a></Button>
-            </div>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {active.status === "ASSIGNED" && <Button size="sm" disabled={busy} onClick={() => act(() => api("PATCH", `/deliveries/${active.id}`, { status: "PICKED_UP" }), "Заказ забран")}>Забрал</Button>}
-            {active.status !== "IN_TRANSIT" && active.status !== "DELIVERED" && <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => api("PATCH", `/deliveries/${active.id}`, { status: "IN_TRANSIT" }), "В пути")}>В пути</Button>}
-            <Button size="sm" disabled={busy} onClick={() => act(() => api("PATCH", `/deliveries/${active.id}`, { status: "DELIVERED" }), "Доставлено")}>Доставил</Button>
-          </div>
-          {Number(active.cashToCollectKop ?? 0) > 0 && (
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <label className="text-sm">Наложенный платёж (к получению {formatRub(active.cashToCollectKop ?? 0)})
-                <Input className="mt-1 w-40" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="Сумма, ₽" />
-              </label>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => api("POST", `/deliveries/${active.id}/cash`, { collectedKop: Math.round(Number(cash.replace(",", ".")) * 100) }), "Наличные приняты")}><Banknote className="size-4" /> Принял наличные</Button>
-              {active.cashCollectedKop != null && <span className="text-xs text-olive">Принято {formatRub(active.cashCollectedKop)}</span>}
-            </div>
-          )}
-          {data.pay.tipsEnabled && <p className="text-sm text-muted-foreground">После доставки руководитель подтверждает уже полученные чаевые.</p>}
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <label className="text-sm">Фотоотчёт
-              <Input className="mt-1 w-56" type="file" accept="image/*" onChange={(e) => {
-                const f = e.target.files?.[0]; if (!f) return;
-                const body = new FormData(); body.append("file", f);
-                void act(async () => { await api("POST", `/deliveries/${active.id}/photos`, body); }, "Фото добавлено");
-              }} />
-            </label>
-            <Camera className="mb-2 size-4 text-muted-foreground" />
-          </div>
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <Input className="w-56" placeholder="Что случилось" value={problem} onChange={(e) => setProblem(e.target.value)} />
-            <Button size="sm" variant="ghost" disabled={busy || !problem.trim()} onClick={() => act(() => api("PATCH", `/deliveries/${active.id}`, { status: "PROBLEM", problemReason: problem.trim() }), "Отмечена проблема")}>Проблема</Button>
-          </div>
-        </Section>
+      {data.active.length > 0 ? (
+        <>
+          {data.active.length > 1 && <p className="mb-2 text-sm font-medium text-muted-foreground">Мои доставки: {data.active.length}</p>}
+          {data.active.map((d) => <ActiveDelivery key={d.id} d={d} busy={busy} act={act} tipsEnabled={data.pay.tipsEnabled} />)}
+        </>
       ) : (
         <Section padded className="mb-3"><EmptyState icon={<Bike />} title="Активного заказа нет" description="Возьмите готовый заказ из списка ниже." /></Section>
       )}
@@ -198,5 +132,106 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
           )}
       </Section>
     </>
+  );
+}
+
+/**
+ * Карточка одной активной доставки. Смена статуса передаёт expectedStatus — статус, который курьер видит на карточке:
+ * если доставку уже перевели, сервер отвечает 409 delivery_status_changed и ничего не меняет (QA11-BUG-7).
+ */
+function ActiveDelivery({ d, busy, act, tipsEnabled }: { d: DeliveryRow; busy: boolean; act: Act; tipsEnabled: boolean }) {
+  const [cash, setCash] = useState("");
+  const [problem, setProblem] = useState("");
+  const [route, setRoute] = useState<{ key: string; points: { lat: number; lng: number }[] } | null>(null);
+
+  const dest = useMemo(
+    () => (d.order.addressLat != null && d.order.addressLng != null ? { lat: d.order.addressLat, lng: d.order.addressLng } : null),
+    [d.order.addressLat, d.order.addressLng],
+  );
+  const outlet = d.order.outlet;
+  const origin = useMemo(
+    () => (outlet && outlet.lat != null && outlet.lng != null ? { lat: outlet.lat, lng: outlet.lng } : null),
+    [outlet],
+  );
+  const routeKey = dest && origin ? `${origin.lat},${origin.lng}-${dest.lat},${dest.lng}` : "";
+
+  useEffect(() => {
+    if (!dest || !origin) return;
+    const key = `${origin.lat},${origin.lng}-${dest.lat},${dest.lng}`;
+    let ok = true;
+    void demoRoute(origin, dest).then((r) => { if (ok) setRoute({ key, points: r }); });
+    return () => { ok = false; };
+  }, [dest, origin]);
+
+  const points: MapPoint[] = useMemo(() => {
+    const p: MapPoint[] = [];
+    if (origin) p.push({ ...origin, label: outlet?.name ?? "Точка", kind: "outlet" });
+    if (dest) p.push({ ...dest, label: d.order.address ?? "Адрес", kind: "guest" });
+    if (d.lastLat != null && d.lastLng != null) p.push({ lat: d.lastLat, lng: d.lastLng, label: "Курьер", kind: "courier" });
+    return p;
+  }, [origin, dest, outlet, d.order.address, d.lastLat, d.lastLng]);
+
+  // Кнопки — строго по allowedStatuses с сервера. Без поля (старый ответ) — прежняя логика.
+  const allowed = d.allowedStatuses;
+  const can = (st: DeliveryRow["status"]) => (allowed ? allowed.includes(st) : st === "PICKED_UP" ? d.status === "ASSIGNED" : st === "IN_TRANSIT" ? d.status !== "IN_TRANSIT" && d.status !== "DELIVERED" : st === "FAILED" ? false : true);
+  const setStatus = (status: DeliveryRow["status"], ok: string, extra?: Record<string, unknown>) =>
+    act(() => api("PATCH", `/deliveries/${d.id}`, { status, expectedStatus: d.status, ...extra }), ok);
+
+  return (
+    <Section padded title={`Заказ №${d.order.number}`} actions={<Pill tone="info">{DELIVERY_STATUS_LABELS[d.status]}</Pill>} className="mb-3">
+      <div className="space-y-1.5 text-sm">
+        <div className="flex gap-2"><MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />{d.order.address ?? "—"}</div>
+        {d.order.customer && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Phone className="size-4 text-muted-foreground" />
+            <span>{d.order.customer.name}</span>
+            {d.order.customer.phone && <a className="text-olive" href={`tel:${d.order.customer.phone}`}>{d.order.customer.phone}</a>}
+          </div>
+        )}
+        <div className="text-muted-foreground">{d.order.dueAt ? `К ${formatDateTime(d.order.dueAt)} · ` : ""}{formatRub(d.order.totalKop)} · {ORDER_PAYMENT_LABELS[d.order.paymentStatus]}</div>
+        {d.order.comment && <div className="text-muted-foreground">{d.order.comment}</div>}
+        {!!d.order.lines?.length && <div className="text-muted-foreground">{d.order.lines.map((l) => l.name).join(", ")}</div>}
+      </div>
+      {points.length > 0 && <DemoMap className="relative mt-3 h-56 overflow-hidden rounded-xl border" points={points} route={route?.key === routeKey ? route.points : null} />}
+      <MapCaption />
+      {dest && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" asChild><a href={yandexNavigatorUrl(dest)}><Navigation className="size-4" /> Яндекс Навигатор</a></Button>
+          <Button size="sm" variant="outline" asChild><a href={yandexMapsRouteUrl(dest)} target="_blank" rel="noreferrer">Маршрут на сайте Яндекс Карт</a></Button>
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {can("PICKED_UP") && <Button size="sm" disabled={busy} onClick={() => setStatus("PICKED_UP", "Заказ забран")}>{d.status === "PROBLEM" ? "Продолжить: забрал" : "Забрал"}</Button>}
+        {can("IN_TRANSIT") && <Button size="sm" disabled={busy} onClick={() => setStatus("IN_TRANSIT", "В пути")}>{d.status === "PROBLEM" ? "Продолжить: в пути" : "В пути"}</Button>}
+        {can("DELIVERED") && <Button size="sm" disabled={busy} onClick={() => setStatus("DELIVERED", "Доставлено")}>Доставил</Button>}
+        {can("FAILED") && <Button size="sm" variant="outline" disabled={busy} onClick={() => setStatus("FAILED", "Отмечено: не доставлено")}>Не доставлено</Button>}
+      </div>
+      {Number(d.cashToCollectKop ?? 0) > 0 && (
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <label className="text-sm">Наложенный платёж (к получению {formatRub(d.cashToCollectKop ?? 0)})
+            <Input className="mt-1 w-40" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="Сумма, ₽" />
+          </label>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => api("POST", `/deliveries/${d.id}/cash`, { collectedKop: Math.round(Number(cash.replace(",", ".")) * 100) }), "Наличные приняты")}><Banknote className="size-4" /> Принял наличные</Button>
+          {d.cashCollectedKop != null && <span className="text-xs text-olive">Принято {formatRub(d.cashCollectedKop)}</span>}
+        </div>
+      )}
+      {tipsEnabled && <p className="text-sm text-muted-foreground">После доставки руководитель подтверждает уже полученные чаевые.</p>}
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="text-sm">Фотоотчёт
+          <Input className="mt-1 w-56" type="file" accept="image/*" onChange={(e) => {
+            const f = e.target.files?.[0]; if (!f) return;
+            const body = new FormData(); body.append("file", f);
+            void act(async () => { await api("POST", `/deliveries/${d.id}/photos`, body); }, "Фото добавлено");
+          }} />
+        </label>
+        <Camera className="mb-2 size-4 text-muted-foreground" />
+      </div>
+      {can("PROBLEM") && (
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <Input className="w-56" placeholder="Что случилось" value={problem} onChange={(e) => setProblem(e.target.value)} />
+          <Button size="sm" variant="ghost" disabled={busy || !problem.trim()} onClick={() => setStatus("PROBLEM", "Отмечена проблема", { problemReason: problem.trim() })}>Проблема</Button>
+        </div>
+      )}
+    </Section>
   );
 }

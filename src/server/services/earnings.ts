@@ -895,6 +895,8 @@ function summarize(d: EntityData, userId: string, month: string, live: { revenue
   const breakdown = {
     normKop: sum(["NORM", "NORM_TIER"]), goalsKop: sum(["GOAL"]), tasksKop: sum(["TASK"]), metricsKop: sum(["METRIC"]),
     penaltiesKop: -sum(["PENALTY"]), adjustKop: sum(["ADJUST"]), pendingKop: sum(["TASK", "METRIC"], ["PENDING"]),
+    // Оплата доставок и подтверждённые чаевые — не бонусы (бюджет мотивации не тратят), но входят в «Заработано» (QA11-BUG-9).
+    deliveryKop: sum(["DELIVERY_SHIFT", "DELIVERY_ORDER", "DELIVERY_KM"]), tipsKop: sum(["TIP"]),
   };
   const bonuses = breakdown.normKop + breakdown.goalsKop + breakdown.tasksKop + breakdown.metricsKop + breakdown.adjustKop + breakdown.penaltiesKop;
   const myGoals = d.goals30.filter((g) => g.userId === userId && g.status !== "DISABLED" && g.status !== "PROPOSED");
@@ -909,6 +911,7 @@ function summarize(d: EntityData, userId: string, month: string, live: { revenue
     base: { payMode: prof.payMode, baseKop: Number(prof.baseKop) }, shiftsWorked, shiftsPlannedLeft: planned || null, plannedShiftsMonth: prof.plannedShifts,
     dayOfMonth: Math.max(dayOfMonth, 1), daysInMonth: dim, bonusesKop: bonuses, goalPotentialPerShiftKop: current ? Math.round(potential) : 0,
     goalHitRate: settled ? achieved / settled : 0, budgetLeftKop: current ? Math.round(budgetLeft / activeProfiles) : 0,
+    extraEarnedKop: breakdown.deliveryKop + breakdown.tipsKop,
   });
   return { profile: prof, breakdown, bonusesKop: bonuses, shiftsWorked, forecast: fc, entries: mine };
 }
@@ -1360,7 +1363,10 @@ export async function payrollSheet(ctx: AuthCtx, month: string) {
     const sm = summarize(d, u.id, month, null);
     const base = sm.forecast.baseKop;
     const total = base + sm.bonusesKop;
-    return { userId: u.id, name: u.name, role: u.role, payMode: sm.profile.payMode, shifts: sm.shiftsWorked, baseKop: base, ...sm.breakdown, totalKop: Math.max(0, total) };
+    // Чаевые и оплата доставок только показываются в «Заработано»: в лист и проводку ФОТ они не попадают (решение продукта).
+    const { deliveryKop: _delivery, tipsKop: _tips, ...payable } = sm.breakdown;
+    void _delivery; void _tips;
+    return { userId: u.id, name: u.name, role: u.role, payMode: sm.profile.payMode, shifts: sm.shiftsWorked, baseKop: base, ...payable, totalKop: Math.max(0, total) };
   });
   return { legalEntityId, month, status: "DRAFT", lines, totalKop: lines.reduce((a, l) => a + l.totalKop, 0), preview: true, partial: month === monthOf(todayMsk()) };
 }
@@ -1369,10 +1375,16 @@ async function payrollCategory() {
   return db.financeCategory.upsert({ where: { name_kind: { name: "Заработная плата", kind: "EXPENSE" } }, update: {}, create: { name: "Заработная плата", kind: "EXPENSE", group: "PAYROLL", isSystem: true } });
 }
 
+/** Расчётный лист утверждают только собственник и гендиректор: право согласовывать расходы (у финменеджера) на ФОТ не распространяется. */
+export function assertPayrollApprover(ctx: AuthCtx) {
+  if (ctx.user.role !== "OWNER" && ctx.user.role !== "CEO") throw forbidden("Расчётный лист утверждает собственник или гендиректор");
+}
+
 /** Утверждение: снимок листа и начисление ФОТ в финансах (плановый расход на конец месяца, выплату проводит бухгалтерия). */
 export async function approvePayroll(ctx: AuthCtx, month: string) {
   assertPerm(ctx, "earnings.manage");
   assertPerm(ctx, "finance.approve");
+  assertPayrollApprover(ctx);
   assertFreshFactor(ctx);
   const sheet = await payrollSheet(ctx, month);
   if (!("preview" in sheet) || !sheet.preview) throw conflict("Расчётный лист уже утверждён");
@@ -1403,6 +1415,7 @@ export async function approvePayroll(ctx: AuthCtx, month: string) {
 /** Вернуть лист в черновик: плановое начисление в финансах отменяется. */
 export async function reopenPayroll(ctx: AuthCtx, month: string) {
   assertPerm(ctx, "earnings.manage", "finance.approve");
+  assertPayrollApprover(ctx);
   assertFreshFactor(ctx);
   const legalEntityId = await managerEntity(ctx);
   const sheet = await db.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/api-client";
+import { humanizeApiMessage, humanizeFieldError } from "@/lib/validation-messages";
 
 export function LoginForm({ initialStep, next = "/" }: { initialStep: "password" | "2fa" | "setup"; next?: string }) {
   const [step, setStep] = useState(initialStep);
@@ -16,11 +17,23 @@ export function LoginForm({ initialStep, next = "/" }: { initialStep: "password"
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string; code?: string }>({});
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setFieldErrors({});
+    if (step === "password") {
+      const next: { email?: string; password?: string } = {};
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = "Укажите корректный email";
+      if (!password) next.password = "Введите пароль";
+      if (next.email || next.password) {
+        setFieldErrors(next);
+        queueMicrotask(() => document.getElementById(next.email ? "email" : "password")?.focus());
+        return;
+      }
+    }
     setBusy(true);
     try {
       if (step === "password") {
@@ -48,7 +61,15 @@ export function LoginForm({ initialStep, next = "/" }: { initialStep: "password"
       }
       window.location.href = next;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось войти");
+      if (err instanceof ApiError) {
+        const fe = err.details?.fieldErrors;
+        setFieldErrors({
+          email: fe?.email?.[0] ? humanizeFieldError("email", fe.email[0], "Email") : undefined,
+          password: fe?.password?.[0] ? humanizeFieldError("password", fe.password[0], "Пароль") : undefined,
+          code: fe?.code?.[0] ? humanizeFieldError("code", fe.code[0], "Код") : undefined,
+        });
+        setError(humanizeApiMessage(err.message));
+      } else setError("Не удалось войти");
     } finally {
       setBusy(false);
     }
@@ -61,11 +82,13 @@ export function LoginForm({ initialStep, next = "/" }: { initialStep: "password"
         <>
           <div className="grid gap-1.5">
             <Label htmlFor="email">Email</Label>
-            <Input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+            <Input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={!!fieldErrors.email || undefined} aria-describedby={fieldErrors.email ? "email-err" : undefined} required autoFocus />
+            {fieldErrors.email && <p id="email-err" className="text-xs text-destructive">{fieldErrors.email}</p>}
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="password">Пароль</Label>
-            <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={!!fieldErrors.password || undefined} aria-describedby={fieldErrors.password ? "password-err" : undefined} required />
+            {fieldErrors.password && <p id="password-err" className="text-xs text-destructive">{fieldErrors.password}</p>}
           </div>
         </>
       ) : step === "setup" ? (
@@ -88,11 +111,12 @@ export function LoginForm({ initialStep, next = "/" }: { initialStep: "password"
         <div className="grid gap-1.5">
           <Label htmlFor="code">{backup ? "Резервный код (xxxx-xxxx)" : "Код из приложения-аутентификатора"}</Label>
           {backup ? (
-            <Input id="code" autoComplete="one-time-code" maxLength={9} value={code} onChange={(e) => setCode(e.target.value.trim())} className="num text-center text-lg tracking-widest" autoFocus />
+            <Input id="code" autoComplete="one-time-code" maxLength={9} value={code} onChange={(e) => setCode(e.target.value.trim())} aria-invalid={!!fieldErrors.code || undefined} className="num text-center text-lg tracking-widest" autoFocus />
           ) : (
-            <Input id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} className="num text-center text-lg tracking-[0.4em]" autoFocus />
+            <Input id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} aria-invalid={!!fieldErrors.code || undefined} className="num text-center text-lg tracking-[0.4em]" autoFocus />
           )}
-          <button type="button" className="justify-self-start text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setBackup(!backup); setCode(""); setError(null); }}>
+          {fieldErrors.code && <p className="text-xs text-destructive">{fieldErrors.code}</p>}
+          <button type="button" className="justify-self-start text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setBackup(!backup); setCode(""); setError(null); setFieldErrors({}); }}>
             {backup ? "Ввести код из приложения" : "Нет доступа к приложению? Войти по резервному коду"}
           </button>
         </div>
@@ -103,7 +127,7 @@ export function LoginForm({ initialStep, next = "/" }: { initialStep: "password"
         try {
           await api("POST", "/auth/logout");
         } catch { /* the pending session may have already expired */ }
-        setEnrollment(null); setPassword(""); setCode(""); setError(null); setStep("password");
+        setEnrollment(null); setPassword(""); setCode(""); setError(null); setFieldErrors({}); setStep("password");
       }}>Начать вход заново</button>}
       {step === "password" && <Link href="/forgot-password" className="justify-self-center text-sm text-muted-foreground underline-offset-2 hover:underline">Забыли пароль?</Link>}
     </form>

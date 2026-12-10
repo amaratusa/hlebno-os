@@ -96,9 +96,9 @@ function NavList({ modules, collapsed, pathname, onNavigate, badges = {} }: { mo
   );
 }
 
-function Brand({ collapsed }: { collapsed: boolean }) {
+function Brand({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   return (
-    <Link href="/" className={cn("flex h-12 items-center gap-2 px-3", collapsed && "justify-center px-0")}>
+    <Link href="/" onClick={() => onNavigate?.()} className={cn("flex h-12 items-center gap-2 px-3", collapsed && "justify-center px-0")}>
       <span className="grid size-7 place-items-center rounded-md bg-primary text-[13px] font-bold text-primary-foreground">Х</span>
       {!collapsed && (
         <span className="text-sm font-semibold tracking-tight">
@@ -264,7 +264,7 @@ export function AppShell(props: ShellProps) {
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetContent side="left" className="w-[264px] bg-sidebar p-0">
             <SheetTitle className="sr-only">Меню</SheetTitle>
-            <Brand collapsed={false} />
+            <Brand collapsed={false} onNavigate={() => setMobileOpen(false)} />
             <div className="overflow-y-auto px-2 pb-6">
               <NavList modules={modules} collapsed={false} pathname={pathname} badges={badges} onNavigate={() => setMobileOpen(false)} />
             </div>

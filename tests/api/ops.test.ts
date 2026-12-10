@@ -223,7 +223,9 @@ describe("заказы, доставка, клиенты, маркетинг", (
     expect(mine.data.length).toBe(1);
     expect(mine.data[0].status).toBe("ASSIGNED");
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: null, status: "CANCELLED" })).status).toBe(403);
-    expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: null, status: "DELIVERED" })).status).toBe(200);
+    const step = (status: string) => courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: null, status });
+    expect((await step("DELIVERED")).data.error.code).toBe("delivery_invalid_transition"); // шаги не пропускаются (QA11)
+    for (const status of ["PICKED_UP", "IN_TRANSIT", "DELIVERED"]) expect((await step(status)).status, status).toBe(200);
     expect((await owner.call("GET", `/orders/${o.data.id}`)).data.status).toBe("DONE");
   });
 
@@ -476,5 +478,24 @@ describe("интеграции и AI: честные статусы", () => {
     const r = await owner.call("GET", "/onboarding");
     expect(r.data.steps.find((s: { key: string }) => s.key === "warehouses").done).toBe(true);
     expect(r.data.total).toBeGreaterThan(0);
+  });
+});
+
+describe("QA11-BUG-3: «Порядок на кассе» необязателен", () => {
+  it("пустой posSort ставит товар в конец своей категории; при правке пустое значение не сбрасывает порядок", async () => {
+    const { c: tech } = await userClient("TECHNOLOGIST");
+    const cat = await owner.call("POST", "/product-categories", { name: `QA11-3 ${RUN}` });
+    expect(cat.status).toBe(201);
+    const first = await tech.call("POST", "/products", { name: `Первый ${RUN}`, categoryId: cat.data.id, priceKop: 10_000, posSort: 30 });
+    expect(first.status).toBe(201);
+    const empty = await tech.call("POST", "/products", { name: `Пшеничный ${RUN}`, categoryId: cat.data.id, priceKop: 12_000, posSort: null });
+    expect(empty.status).toBe(201);
+    expect(empty.data.posSort).toBe(40);
+    const omitted = await tech.call("POST", "/products", { name: `Без поля ${RUN}`, categoryId: cat.data.id, priceKop: 12_000 });
+    expect(omitted.status).toBe(201);
+    expect(omitted.data.posSort).toBe(50);
+    const edited = await tech.call("PATCH", `/products/${empty.data.id}`, { posSort: null, priceKop: 13_000 });
+    expect(edited.status).toBe(200);
+    expect(edited.data.posSort).toBe(40);
   });
 });
