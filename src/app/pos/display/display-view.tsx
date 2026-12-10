@@ -16,7 +16,7 @@ const CONTENT_MS = 5 * 60_000;
 /** Оценку предлагаем только на свежую продажу: экран, открытый позже, старый «Спасибо» не оценивает. */
 const FRESH_PAID_MS = 60_000;
 
-async function fetchState(opts: { token?: string | null; outletId?: string | null; terminalKey?: string | null }): Promise<{ state: DisplayMsg; updatedAt?: string } | null> {
+async function fetchState(opts: { token?: string | null; outletId?: string | null; terminalKey?: string | null }, signal?: AbortSignal): Promise<{ state: DisplayMsg; updatedAt?: string } | null> {
   let url: string;
   if (opts.token) url = `/api/v1/pos/display/view?token=${encodeURIComponent(opts.token)}`;
   else {
@@ -25,7 +25,7 @@ async function fetchState(opts: { token?: string | null; outletId?: string | nul
     if (opts.terminalKey) q.set("terminalKey", opts.terminalKey);
     url = `/api/v1/pos/display${q.toString() ? `?${q}` : ""}`;
   }
-  const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  const res = await fetch(url, { credentials: "same-origin", cache: "no-store", signal });
   if (!res.ok) return null;
   const data = await res.json() as { state?: unknown };
   const state = parseDisplayMsg(data.state);
@@ -61,13 +61,27 @@ export function DisplayView({ token }: { token?: string | null }) {
     else if (!(next.type === "idle" && heldRef.current)) setQr(null);
   }, []);
 
+  /**
+   * Опрос, который ещё в полёте. При уходе со страницы его отменяем сами: иначе WebKit (Safari, iPhone) сам обрывает
+   * незавершённый fetch при выгрузке и пишет pageerror «Fetch API cannot load … due to access control checks».
+   */
+  const inflight = useRef<AbortController | null>(null);
+  /** Страница уходит (beforeunload/pagehide): новых опросов не начинаем, пока переход не завершился. */
+  const leavingUntil = useRef(0);
+
   const pull = useCallback(async () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (Date.now() < leavingUntil.current) return;
+    if (inflight.current) return; // предыдущий опрос ещё идёт — не наслаиваем запросы
+    const ctl = new AbortController();
+    inflight.current = ctl;
     const outletId = token ? null : (typeof window !== "undefined" ? window.localStorage.getItem(OUTLET_KEY) : null);
     const terminalKey = token ? null : (typeof window !== "undefined" ? getTerminalKey() : null);
     try {
       // Сначала этот терминал (тот же браузер), если сессии ещё нет — последнее состояние точки (другой телефон того же сотрудника).
-      const got = await fetchState({ token, outletId, terminalKey })
-        ?? (!token ? await fetchState({ outletId: outletId || undefined }) : null);
+      const got = await fetchState({ token, outletId, terminalKey }, ctl.signal)
+        ?? (!token && !ctl.signal.aborted ? await fetchState({ outletId: outletId || undefined }, ctl.signal) : null);
+      if (ctl.signal.aborted) return;
       if (!got) {
         if (token) setError("Ссылка истекла или неверна. Откройте новый код в меню кассы.");
         return;
@@ -76,7 +90,8 @@ export function DisplayView({ token }: { token?: string | null }) {
       if (got.updatedAt) lastAt.current = got.updatedAt;
       setPaidFresh(!got.updatedAt || Date.now() - Date.parse(got.updatedAt) < FRESH_PAID_MS);
       apply(got.state);
-    } catch { /* сеть: оставляем то, что уже на экране */ }
+    } catch { /* сеть или отмена: оставляем то, что уже на экране */ }
+    finally { if (inflight.current === ctl) inflight.current = null; }
   }, [token, apply]);
 
   useEffect(() => {
@@ -89,17 +104,26 @@ export function DisplayView({ token }: { token?: string | null }) {
     const poll = window.setInterval(() => void pull(), POLL_MS);
     const ch = displayChannel();
     if (ch) ch.onmessage = (e: MessageEvent<DisplayMsg>) => { if (parseDisplayMsg(e.data)) { setPaidFresh(true); apply(e.data); } };
-    const onShow = () => void pull();
-    document.addEventListener("visibilitychange", onShow);
+    const onShow = () => { leavingUntil.current = 0; void pull(); };
+    const stop = () => { inflight.current?.abort(); inflight.current = null; };
+    // Если переход отменили (страница осталась), через 5 с опрос возобновится сам.
+    const leave = () => { leavingUntil.current = Date.now() + 5000; stop(); };
+    const onVisibility = () => { if (document.visibilityState === "hidden") stop(); else void pull(); };
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pageshow", onShow);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("beforeunload", leave);
     window.addEventListener("focus", onShow);
     return () => {
       window.clearTimeout(cachedTimer);
       window.clearTimeout(first);
       window.clearInterval(poll);
+      stop();
       ch?.close();
-      document.removeEventListener("visibilitychange", onShow);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("beforeunload", leave);
       window.removeEventListener("focus", onShow);
     };
   }, [pull, apply, token]);
@@ -108,15 +132,28 @@ export function DisplayView({ token }: { token?: string | null }) {
   useEffect(() => {
     const a: DisplayAuth = token ? { token } : { terminalKey: getTerminalKey() };
     const t0 = window.setTimeout(() => setAuth(a), 0);
+    let ctl: AbortController | null = null;
+    let leavingUntil = 0;
+    const stop = () => { ctl?.abort(); ctl = null; leavingUntil = Date.now() + 5000; };
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("beforeunload", stop);
     const load = async () => {
+      if (Date.now() < leavingUntil) return;
+      ctl?.abort();
+      ctl = new AbortController();
       try {
-        const res = await fetch(`/api/v1/pos/display/content?${a.token ? `token=${encodeURIComponent(a.token)}` : `terminalKey=${encodeURIComponent(a.terminalKey ?? "")}`}`, { cache: "no-store" });
+        const res = await fetch(`/api/v1/pos/display/content?${a.token ? `token=${encodeURIComponent(a.token)}` : `terminalKey=${encodeURIComponent(a.terminalKey ?? "")}`}`, { cache: "no-store", signal: ctl.signal });
         if (res.ok) { const c = await res.json() as DisplayContent; contentRef.current = c; setContent(c); }
       } catch { /* без контента экран работает как раньше */ }
     };
     const first = window.setTimeout(() => void load(), 0);
     const iv = window.setInterval(() => void load(), CONTENT_MS);
-    return () => { window.clearTimeout(t0); window.clearTimeout(first); window.clearInterval(iv); };
+    return () => {
+      window.clearTimeout(t0); window.clearTimeout(first); window.clearInterval(iv);
+      stop();
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("beforeunload", stop);
+    };
   }, [token]);
 
   const shown: DisplayMsg = msg.type === "idle" && held && paidFresh ? held : msg;
