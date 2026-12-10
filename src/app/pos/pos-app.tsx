@@ -944,6 +944,7 @@ export function PosApp() {
           onLogin={cashierLogin}
           onCancel={boot.cashierAuthenticated && locked === "change" ? () => setLocked(false) : undefined}
           canManagePin={boot.canTerminals || boot.sessionUser.canManageUsers}
+          gate={boot.gate}
           onSetPin={() => void openPin()}
         />
       )}

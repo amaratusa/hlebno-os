@@ -43,6 +43,11 @@ export interface Receipt {
   cashier: { name: string }; approvedBy: { name: string } | null; lines: ReceiptLine[]; refunds: { id: string; status: string; totalKop: number }[];
 }
 export interface PosSettings { mode: AtolSettings["mode"]; baseUrl: string | null; maxDiscountPercent: number; printPaper: boolean; timeoutMs: number; taxationType: AtolSettings["taxationType"]; vat: AtolSettings["vat"]; ffd: AtolSettings["ffd"]; operatorInn: string; refundNoApprovalKop: number }
+/**
+ * Почему касса закрыта экраном «Кто за кассой?» и что может сделать текущий пользователь (GET /pos/bootstrap, QA11-BUG-2).
+ * no_cashiers_with_pin — ни у кого на точке нет PIN; pick_cashier — выбрать кассира и ввести PIN.
+ */
+export interface PosGate { code: "no_cashiers_with_pin" | "pick_cashier"; selfCanCashier: boolean; selfHasPin: boolean; canSetOwnPin: boolean; canAssignPins: boolean }
 export interface Boot {
   outlets: { id: string; name: string }[]; outletId: string | null; shift: Shift | null; cashiers: Cashier[];
   catalog: { groups: PosGroup[]; products: PosProduct[]; loadedAt: string };
@@ -51,6 +56,8 @@ export interface Boot {
   settings: PosSettings; demo: boolean;
   /** Кассир вошёл по PIN в этой сессии терминала. Без этого касса показывает экран входа. */
   cashierAuthenticated: boolean;
+  /** Экран входа на кассу: null, если кассир уже вошёл. Нет у старого кэша — тогда считаем по списку кассиров. */
+  gate?: PosGate | null;
   /** Этот браузер — касса точки (вход с экрана «Добро пожаловать»). */
   terminal: { id: string; name: string; idleLockMin: number; pinSession: boolean } | null;
   /** Можно отмечать браузеры как кассы точек (settings.manage). */
