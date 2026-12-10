@@ -35,5 +35,5 @@ export default async function MotivationPage({ searchParams }: { searchParams: P
 
   const { month } = await searchParams;
   const data = await teamEarnings(ctx, month ?? null);
-  return <MotivationView data={JSON.parse(JSON.stringify(data))} canPayroll={can(ctx, "finance.approve")} me={ctx.user.id} />;
+  return <MotivationView data={JSON.parse(JSON.stringify(data))} canPayroll={can(ctx, "finance.approve") && (ctx.user.role === "OWNER" || ctx.user.role === "CEO")} me={ctx.user.id} />;
 }

@@ -75,7 +75,7 @@ describe("смета открытия: оплаты и подтверждени�
 });
 
 describe("финансы: согласование и отчёты", () => {
-  it("заявка управляющего уходит на согласование, видна только ему; финменеджер не согласует, гендиректор согласует", async () => {
+  it("заявка управляющего уходит на согласование, видна только ему; финменеджер и гендиректор согласуют, остальные роли — нет", async () => {
     const { c: manager } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: (await db.outlet.findFirstOrThrow({ where: { legalEntityId: entityId } })).id });
     const req = await manager.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 25_000, date: "2026-01-20", accountId, description: "Упаковка", recurrence: "NONE" });
     expect(req.status).toBe(201);
@@ -85,13 +85,36 @@ describe("финансы: согласование и отчёты", () => {
     expect(mine.data.every((t: { createdById: string }) => t.createdById === req.data.createdById)).toBe(true);
     expect((await manager.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" })).status).toBe(403);
 
+    for (const role of ["ACCOUNTANT", "OUTLET_MANAGER", "SELLER"] as const) {
+      const { c: other } = await userClient(role, { entities: [entityId] });
+      expect((await other.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" })).status, role).toBe(403);
+    }
     const { c: fm } = await userClient("FINANCE_MANAGER", { entities: [entityId] });
-    expect((await fm.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" })).status).toBe(403);
-    const { c: ceo } = await userClient("CEO");
-    const ap = await ceo.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" });
-    expect(ap.status).toBe(200);
+    const ap = await fm.call("POST", `/transactions/${req.data.id}/approve`, { decision: "approve" });
+    expect(ap.status, JSON.stringify(ap.data)).toBe(200);
     expect(ap.data.status).toBe("PLANNED");
+    expect(ap.data.approvedById).toBeTruthy();
+    const { c: ceo } = await userClient("CEO");
+    const req2 = await manager.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 10_000, date: "2026-01-20", accountId, description: "Пакеты", recurrence: "NONE" });
+    expect((await ceo.call("POST", `/transactions/${req2.data.id}/approve`, { decision: "approve" })).data.status).toBe("PLANNED");
     expect((await fm.call("PATCH", `/transactions/${req.data.id}`, { status: "COMPLETED" })).data.status).toBe("COMPLETED");
+  });
+
+  it("финменеджер: свою заявку сам не согласует (четыре глаза), чужую согласует и отклоняет; путь к «Проведено» не обходит согласование", async () => {
+    const { c: fm, user } = await userClient("FINANCE_MANAGER", { entities: [entityId] });
+    const own = await fm.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 700, date: "2026-01-21", accountId, description: "Расход финменеджера", recurrence: "NONE" });
+    expect(own.status).toBe(201);
+    expect(own.data.status).toBe("PENDING_APPROVAL");
+    expect((await fm.call("POST", `/transactions/${own.data.id}/approve`, { decision: "approve" })).status).toBe(403);
+    expect((await db.transaction.findUniqueOrThrow({ where: { id: own.data.id } })).status).toBe("PENDING_APPROVAL");
+    const { c: acc } = await userClient("ACCOUNTANT", { entities: [entityId] });
+    const theirs = await acc.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 800, date: "2026-01-21", accountId, description: "Заявка бухгалтера", recurrence: "NONE" });
+    const rej = await fm.call("POST", `/transactions/${theirs.data.id}/approve`, { decision: "reject" });
+    expect(rej.status).toBe(200);
+    expect(rej.data.status).toBe("CANCELLED");
+    expect((await owner.call("POST", `/transactions/${own.data.id}/approve`, { decision: "approve" })).data.status).toBe("PLANNED");
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "transaction.rejected", entityId: theirs.data.id } });
+    expect(log.userId).toBe(user.id);
   });
 
   it("бухгалтер без права согласования: расход уходит на согласование", async () => {

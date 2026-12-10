@@ -1375,10 +1375,16 @@ async function payrollCategory() {
   return db.financeCategory.upsert({ where: { name_kind: { name: "Заработная плата", kind: "EXPENSE" } }, update: {}, create: { name: "Заработная плата", kind: "EXPENSE", group: "PAYROLL", isSystem: true } });
 }
 
+/** Расчётный лист утверждают только собственник и гендиректор: право согласовывать расходы (у финменеджера) на ФОТ не распространяется. */
+export function assertPayrollApprover(ctx: AuthCtx) {
+  if (ctx.user.role !== "OWNER" && ctx.user.role !== "CEO") throw forbidden("Расчётный лист утверждает собственник или гендиректор");
+}
+
 /** Утверждение: снимок листа и начисление ФОТ в финансах (плановый расход на конец месяца, выплату проводит бухгалтерия). */
 export async function approvePayroll(ctx: AuthCtx, month: string) {
   assertPerm(ctx, "earnings.manage");
   assertPerm(ctx, "finance.approve");
+  assertPayrollApprover(ctx);
   assertFreshFactor(ctx);
   const sheet = await payrollSheet(ctx, month);
   if (!("preview" in sheet) || !sheet.preview) throw conflict("Расчётный лист уже утверждён");
@@ -1409,6 +1415,7 @@ export async function approvePayroll(ctx: AuthCtx, month: string) {
 /** Вернуть лист в черновик: плановое начисление в финансах отменяется. */
 export async function reopenPayroll(ctx: AuthCtx, month: string) {
   assertPerm(ctx, "earnings.manage", "finance.approve");
+  assertPayrollApprover(ctx);
   assertFreshFactor(ctx);
   const legalEntityId = await managerEntity(ctx);
   const sheet = await db.payrollSheet.findUnique({ where: { legalEntityId_month: { legalEntityId, month } } });

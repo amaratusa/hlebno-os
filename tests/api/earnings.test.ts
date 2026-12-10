@@ -105,6 +105,8 @@ describe("Мой заработок: задачи с наградой и рас�
     expect(tx.status).toBe("PLANNED");
     expect(Number(tx.amountKop)).toBe(sheet.data.totalKop);
     expect((await owner.call("POST", `/earnings/payroll/${month}/approve`, {})).status).toBe(409);
+    // финменеджер согласует расходы, но не расчётный лист ФОТ: ни утвердить, ни вернуть в черновик
+    expect((await fm.call("POST", `/earnings/payroll/${month}/reopen`, {})).status).toBe(403);
     expect((await owner.call("POST", `/earnings/payroll/${month}/reopen`, {})).status).toBe(200);
     const after = await db.transaction.findUnique({ where: { id: ap.data.transactionId } });
     expect(after?.status).toBe("CANCELLED");

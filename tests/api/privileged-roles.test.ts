@@ -91,18 +91,24 @@ describe("любая привилегированная сессия требу�
     expect((await c.call("POST", "/auth/2fa/setup", { password: PASSWORD })).status).toBe(401);
   });
 
-  it("финансовый менеджер готовит расход; согласование и счета недоступны", async () => {
+  it("финансовый менеджер готовит расход и согласует чужие заявки; свою и счета — нет", async () => {
     const account = await db.account.create({ data: {
       legalEntityId: (await db.legalEntity.findFirstOrThrow()).id, name: "Тестовый счёт финансовой роли", type: "BANK", openingDate: new Date("2026-01-01"),
     } });
     const { c, user } = await userClient("FINANCE_MANAGER", { entities: [account.legalEntityId] });
     const secret = await enroll(c);
     await fresh(c, secret);
-    await db.userPermission.create({ data: { userId: user.id, permission: "finance.approve", effect: "ALLOW" } });
     const r = await c.call("POST", "/transactions", { kind: "EXPENSE", status: "COMPLETED", amountKop: 100, date: "2026-12-03", accountId: account.id, description: "Тестовый расход", recurrence: "NONE" });
     expect(r.status).toBe(201);
     expect(r.data.status).toBe("PENDING_APPROVAL");
     expect((await c.call("POST", `/transactions/${r.data.id}/approve`, { decision: "approve" })).status).toBe(403);
+    const foreign = await db.transaction.create({ data: {
+      legalEntityId: account.legalEntityId, accountId: account.id, kind: "EXPENSE", status: "PENDING_APPROVAL", amountKop: BigInt(200), date: new Date("2026-12-03"),
+      description: "Заявка бухгалтера", recurrence: "NONE", createdById: (await db.user.findFirstOrThrow({ where: { role: "OWNER" } })).id,
+    } });
+    await fresh(c, secret);
+    expect((await c.call("POST", `/transactions/${foreign.id}/approve`, { decision: "approve" })).status).toBe(200);
+    expect(user.id).toBeTruthy();
     expect((await c.call("PATCH", `/accounts/${account.id}`, { name: "не должно измениться" })).status).toBe(403);
   });
 
