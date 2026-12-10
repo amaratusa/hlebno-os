@@ -1363,7 +1363,10 @@ export async function payrollSheet(ctx: AuthCtx, month: string) {
     const sm = summarize(d, u.id, month, null);
     const base = sm.forecast.baseKop;
     const total = base + sm.bonusesKop;
-    return { userId: u.id, name: u.name, role: u.role, payMode: sm.profile.payMode, shifts: sm.shiftsWorked, baseKop: base, ...sm.breakdown, totalKop: Math.max(0, total) };
+    // Чаевые и оплата доставок только показываются в «Заработано»: в лист и проводку ФОТ они не попадают (решение продукта).
+    const { deliveryKop: _delivery, tipsKop: _tips, ...payable } = sm.breakdown;
+    void _delivery; void _tips;
+    return { userId: u.id, name: u.name, role: u.role, payMode: sm.profile.payMode, shifts: sm.shiftsWorked, baseKop: base, ...payable, totalKop: Math.max(0, total) };
   });
   return { legalEntityId, month, status: "DRAFT", lines, totalKop: lines.reduce((a, l) => a + l.totalKop, 0), preview: true, partial: month === monthOf(todayMsk()) };
 }
