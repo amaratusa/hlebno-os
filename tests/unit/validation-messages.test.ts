@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { humanizeApiMessage, humanizeFieldError, zodKind } from "@/lib/validation-messages";
+import { humanizeApiError, humanizeApiMessage, humanizeFieldError, zodKind } from "@/lib/validation-messages";
 
 describe("humanize validation", () => {
   it("переводит чаевые, вход и posSort и не трогает русский текст", () => {
@@ -15,5 +15,12 @@ describe("humanize validation", () => {
     expect(humanizeApiMessage("sku: Invalid input: expected string, received null")).toBe("Проверьте поле «sku»");
     expect(zodKind("Invalid input: expected true")).toBe("invalid_value");
     expect(humanizeApiMessage("Invalid input: expected number, received null")).toBe("Неверный формат");
+  });
+
+  it("ошибки API по коду: смена статуса доставки — понятный текст вместо сырого", () => {
+    const e = Object.assign(new Error("Статус доставки уже изменился — обновите кабинет"), { code: "delivery_status_changed", details: { currentStatus: "DELIVERED" } });
+    expect(humanizeApiError(e)).toBe("Статус доставки уже изменился — список обновлён. Проверьте карточку заказа и повторите действие.");
+    expect(humanizeApiError(Object.assign(new Error("Нет доступа"), { code: "forbidden" }))).toBe("Нет доступа");
+    expect(humanizeApiError(null, "Ошибка")).toBe("Ошибка");
   });
 });

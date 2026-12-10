@@ -83,3 +83,22 @@ export function humanizeApiMessage(message: string | null | undefined): string {
   if (split && isRawZodText(split[2])) return humanizeFieldError(split[1], split[2]);
   return codeFallback(zodKind(text));
 }
+
+/** Ошибка API с кодом (ApiError из api-client) — описана структурно, чтобы не было циклического импорта. */
+export type ApiErrorLike = { message?: string; code?: string; details?: unknown };
+
+type CodeMessage = (details: Record<string, unknown>) => string;
+
+/** Понятные тексты на коды ошибок API: что случилось и что сделать. Сырой текст сервера не показываем. */
+export const API_CODE_MESSAGES_RU: Record<string, CodeMessage> = {
+  delivery_status_changed: () => "Статус доставки уже изменился — список обновлён. Проверьте карточку заказа и повторите действие.",
+};
+
+/** Сообщение для тоста по ошибке API: сначала по коду, затем русский текст сервера, иначе fallback. */
+export function humanizeApiError(err: unknown, fallback = "Не удалось выполнить действие"): string {
+  if (!err || typeof err !== "object") return fallback;
+  const e = err as ApiErrorLike;
+  const byCode = e.code ? API_CODE_MESSAGES_RU[e.code] : undefined;
+  if (byCode) return byCode(e.details && typeof e.details === "object" ? (e.details as Record<string, unknown>) : {});
+  return e.message ? humanizeApiMessage(e.message) : fallback;
+}
