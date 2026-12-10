@@ -106,7 +106,9 @@ export async function getCabinet(ctx: AuthCtx) {
       courier: { select: { id: true, name: true } },
       order: { select: { id: true, number: true, address: true, addressLat: true, addressLng: true, dueAt: true, totalKop: true, paymentStatus: true, comment: true, trackingToken: true, customer: { select: { name: true, phone: true } }, outlet: { select: { id: true, name: true, lat: true, lng: true, address: true } }, lines: { select: { name: true, qtyMilli: true, amountKop: true } } } },
     },
-    orderBy: { scheduledAt: "asc" },
+    // Стабильный порядок: при равном (или пустом) времени Postgres отдаёт строки в произвольном порядке,
+    // и после смены статуса карточки в кабинете курьера менялись местами (QA11-BUG-7).
+    orderBy: [{ scheduledAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
   });
   const available = shift && own ? await listAvailable(ctx, shift.outletId) : [];
   return {
@@ -203,6 +205,13 @@ function deliveryDistance(order: { addressLat: number | null; addressLng: number
   return Math.round(distanceMeters({ lat, lng }, { lat: addressLat, lng: addressLng }));
 }
 
+/** Клиент передаёт статус, который видел на карточке; если доставка уже в другом статусе — 409, ничего не меняем. */
+export function assertExpectedDeliveryStatus(d: { id: string; status: string }, expected?: string | null) {
+  if (expected && d.status !== expected) {
+    throw new AppError(409, "Статус доставки уже изменился — обновите кабинет", "delivery_status_changed", { deliveryId: d.id, currentStatus: d.status, expectedStatus: expected });
+  }
+}
+
 /** Наложенный платёж: «Доставлено» только после подтверждения приёма полной суммы (QA11-BUG-6). */
 function assertCashCollected(d: { cashToCollectKop: bigint; cashCollectedKop: bigint | null; cashCollectedAt: Date | null }) {
   const due = Number(d.cashToCollectKop);
@@ -213,9 +222,10 @@ function assertCashCollected(d: { cashToCollectKop: bigint; cashCollectedKop: bi
   if (collected < due) throw new AppError(409, "Принято меньше суммы наложенного платежа — отметьте проблему", "cash_short", details);
 }
 
-export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null }) {
+export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { status: string; comment?: string | null; problemReason?: string | null; expectedStatus?: string | null }) {
   const d = await loadDelivery(id);
   const role = await assertCourierOrEditor(ctx, d);
+  assertExpectedDeliveryStatus(d, input.expectedStatus);
   if (d.carrier === "AGGREGATOR" && role === "own") throw forbidden("Заказ везёт курьер агрегатора");
   if (role === "own" && !COURIER_STATUSES.includes(input.status as never)) throw forbidden("Курьер может отметить только забор, путь, доставку, проблему или неудачу");
   const allowed = DELIVERY_FLOW[d.status] ?? [];
@@ -229,7 +239,13 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
     await db.order.update({ where: { id: d.orderId }, data: { problemReason: input.problemReason ?? d.order.problemReason } });
   }
   if (input.status === "IN_TRANSIT" || input.status === "DELIVERED") data.distanceMeters = deliveryDistance(d.order);
-  const upd = await db.delivery.update({ where: { id }, data });
+  // Меняем только если статус всё ещё тот, что мы проверили: два быстрых тапа не проскочат мимо проверок.
+  const claimed = await db.delivery.updateMany({ where: { id, status: d.status }, data });
+  if (!claimed.count) {
+    const now = await db.delivery.findUnique({ where: { id }, select: { status: true } });
+    throw new AppError(409, "Статус доставки уже изменился — обновите кабинет", "delivery_status_changed", { deliveryId: id, currentStatus: now?.status ?? null, expectedStatus: d.status });
+  }
+  const upd = await db.delivery.findUniqueOrThrow({ where: { id } });
   if (input.status === "PICKED_UP" || input.status === "IN_TRANSIT") {
     if (["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status)) await db.order.update({ where: { id: d.orderId }, data: { status: "DELIVERING" } });
   }

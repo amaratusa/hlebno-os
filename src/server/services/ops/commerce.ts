@@ -308,8 +308,9 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
-    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason });
+    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason, expectedStatus: input.expectedStatus });
   }
+  deliv.assertExpectedDeliveryStatus(d, input.expectedStatus);
   if (full && input.courierId) {
     if (!d.order.outletId) throw badRequest("Сначала выберите точку заказа");
     const u = await db.user.findFirst({

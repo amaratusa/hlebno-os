@@ -262,6 +262,8 @@ export const deliveryUpdateSchema = z.object({
   comment: optText(1000),
   problemReason: optText(500),
   distanceMeters: z.number().int().min(0).max(1_000_000).nullish(),
+  /** Статус, который клиент видел на карточке. Если доставка уже в другом — 409 delivery_status_changed. */
+  expectedStatus: z.enum(["PLANNED", "ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "FAILED", "PROBLEM", "CANCELLED"]).optional(),
 });
 export const deliveryPaySettingsSchema = z.object({
   shiftEnabled: z.boolean().default(false),

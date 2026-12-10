@@ -256,4 +256,29 @@ describe("QA11: кабинет курьера", () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("DONE");
   });
 
+  it("BUG-7: порядок активных доставок не меняется после смены статуса; ожидаемый статус расходится — 409, чужая карточка не меняется", async () => {
+    const a = await readyDelivery();
+    const b = await readyDelivery();
+    const { c: courier } = await userClient("COURIER", { entities: [entityId] });
+    expect((await courier.call("POST", "/courier/shift/open", { outletId })).status).toBe(201);
+    expect((await courier.call("POST", `/deliveries/${a.delivery.id}/claim`)).status).toBe(200);
+    expect((await courier.call("POST", `/deliveries/${b.delivery.id}/claim`)).status).toBe(200);
+    const ids = async () => ((await courier.call("GET", "/courier/cabinet")).data.active as { id: string }[]).map((d) => d.id);
+    expect(await ids()).toEqual([a.delivery.id, b.delivery.id]);
+
+    expect((await courier.call("PATCH", `/deliveries/${a.delivery.id}`, { status: "PICKED_UP", expectedStatus: "ASSIGNED" })).status).toBe(200);
+    expect(await ids()).toEqual([a.delivery.id, b.delivery.id]);
+
+    // Устаревшая карточка: клиент думает, что доставка ещё «Назначена», а её уже забрали.
+    const stale = await courier.call("PATCH", `/deliveries/${a.delivery.id}`, { status: "IN_TRANSIT", expectedStatus: "ASSIGNED" });
+    expect(stale.status).toBe(409);
+    expect(stale.data.error.code).toBe("delivery_status_changed");
+    expect(stale.data.error.details).toMatchObject({ deliveryId: a.delivery.id, currentStatus: "PICKED_UP" });
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: a.delivery.id } })).status).toBe("PICKED_UP");
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: b.delivery.id } })).status).toBe("ASSIGNED");
+
+    const mgr = await owner.call("PATCH", `/deliveries/${b.delivery.id}`, { status: "PROBLEM", expectedStatus: "PICKED_UP", problemReason: "x" });
+    expect(mgr.status).toBe(409);
+    expect(mgr.data.error.code).toBe("delivery_status_changed");
+  });
 });
