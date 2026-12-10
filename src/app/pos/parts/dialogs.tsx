@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Lock, Scale, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
+import Link from "next/link";
+import { KeyRound, Loader2, Lock, Scale, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -171,15 +172,41 @@ export function ApprovalDialog({ open, reason, approvers, onClose, onApprove }: 
   );
 }
 
-/** Экран блокировки: кассир выбирает себя и вводит PIN. */
-export function LockScreen({ cashiers, outlet, onLogin, onCancel }: { cashiers: Cashier[]; outlet: string; onLogin: (userId: string, pin: string) => Promise<void>; onCancel?: () => void }) {
+/**
+ * Экран блокировки: кассир выбирает себя и вводит PIN.
+ * Если PIN ещё ни у кого нет, меню кассы под оверлеем недоступно.
+ * Руководитель (canTerminals: pos.approve или settings.manage, либо users.manage) задаёт PIN
+ * тем же диалогом, что пункт меню «PIN для кассы»: POST /pos/pin, список — GET /pos/pin-candidates.
+ */
+export function LockScreen({ cashiers, outlet, onLogin, onCancel, canManagePin, onSetPin }: {
+  cashiers: Cashier[];
+  outlet: string;
+  onLogin: (userId: string, pin: string) => Promise<void>;
+  onCancel?: () => void;
+  canManagePin?: boolean;
+  onSetPin?: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/95 p-4 backdrop-blur-sm">
       <div className="w-full max-w-sm rounded-2xl border bg-card p-5 shadow-lg">
         <div className="mb-1 text-xs font-medium text-muted-foreground">ХЛЕБНО · Касса · {outlet}</div>
         <h2 className="mb-4 text-lg font-semibold">Кто за кассой?</h2>
-        <PinPicker people={cashiers} busy={busy} submitLabel="Войти" onSubmit={async (userId, pin) => { setBusy(true); try { await onLogin(userId, pin); } finally { setBusy(false); } }} />
+        {cashiers.length === 0 ? (
+          <div className="grid gap-3">
+            {canManagePin && onSetPin ? (
+              <>
+                <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Ни у кого из сотрудников с правом кассы ещё нет PIN. Меню кассы закрыто этим окном — задайте PIN здесь. Свой PIN сохраняется сразу, PIN коллегам назначает руководитель с правом управления пользователями.</p>
+                <BigButton type="button" onClick={onSetPin}><KeyRound /> Задать PIN</BigButton>
+              </>
+            ) : (
+              <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Ни у кого из сотрудников с правом кассы ещё нет PIN. Попросите руководителя задать его: в меню кассы → «PIN для кассы».</p>
+            )}
+            <Button variant="ghost" className="w-full" asChild><Link href="/">Вернуться в ХЛЕБНО OS</Link></Button>
+          </div>
+        ) : (
+          <PinPicker people={cashiers} busy={busy} submitLabel="Войти" onSubmit={async (userId, pin) => { setBusy(true); try { await onLogin(userId, pin); } finally { setBusy(false); } }} />
+        )}
         {onCancel && <Button variant="ghost" className="mt-3 w-full" onClick={onCancel}>Отмена</Button>}
       </div>
     </div>
