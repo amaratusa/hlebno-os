@@ -340,3 +340,61 @@ describe("QA11: подтверждение наличных обязательн
     expect((await owner.call("PATCH", `/deliveries/${agg.delivery.id}`, { status: "DELIVERED" })).status).toBe(200);
   });
 });
+
+describe("QA11: курьер меняет статусы строго по порядку", () => {
+  async function claimed() {
+    const o = await readyDelivery();
+    const { c: courier } = await userClient("COURIER", { entities: [entityId] });
+    expect((await courier.call("POST", "/courier/shift/open", { outletId })).status).toBe(201);
+    expect((await courier.call("POST", `/deliveries/${o.delivery.id}/claim`)).status).toBe(200);
+    const go = (status: string, extra: Record<string, unknown> = {}) => courier.call("PATCH", `/deliveries/${o.delivery.id}`, { status, ...extra });
+    return { o, courier, go };
+  }
+
+  it("«В пути» и «Доставлено» нельзя пропустить: 409 delivery_invalid_transition с from/to/allowed; кабинет отдаёт allowedStatuses", async () => {
+    const { o, courier, go } = await claimed();
+    const skip = await go("IN_TRANSIT");
+    expect(skip.status).toBe(409);
+    expect(skip.data.error.code).toBe("delivery_invalid_transition");
+    expect(skip.data.error.details).toEqual({ deliveryId: o.delivery.id, from: "ASSIGNED", to: "IN_TRANSIT", allowed: ["PICKED_UP", "PROBLEM"] });
+    expect((await go("DELIVERED")).data.error.code).toBe("delivery_invalid_transition");
+    expect((await db.delivery.findUniqueOrThrow({ where: { id: o.delivery.id } })).status).toBe("ASSIGNED");
+    const cab = async () => (await courier.call("GET", "/courier/cabinet")).data.active.find((x: { id: string }) => x.id === o.delivery.id);
+    expect((await cab()).allowedStatuses).toEqual(["PICKED_UP", "PROBLEM"]);
+
+    expect((await go("PICKED_UP")).status).toBe(200);
+    expect((await cab()).allowedStatuses).toEqual(["IN_TRANSIT", "PROBLEM"]);
+    const skipToEnd = await go("DELIVERED");
+    expect(skipToEnd.status).toBe(409);
+    expect(skipToEnd.data.error.details).toMatchObject({ from: "PICKED_UP", to: "DELIVERED", allowed: ["IN_TRANSIT", "PROBLEM"] });
+    expect((await go("IN_TRANSIT")).status).toBe(200);
+    expect((await go("PICKED_UP")).status).toBe(409); // назад курьер не ходит
+    expect((await cab()).allowedStatuses).toEqual(["DELIVERED", "FAILED", "PROBLEM"]);
+    expect((await go("DELIVERED")).status).toBe(200);
+    expect((await go("IN_TRANSIT")).data.error.details).toMatchObject({ from: "DELIVERED", allowed: [] });
+  });
+
+  it("«Проблема» доступна на любом активном шаге, возобновить можно только с того места, где остановились", async () => {
+    const early = await claimed();
+    expect((await early.go("PROBLEM", { problemReason: "Не дозвонился" })).status).toBe(200);
+    const bad = await early.go("IN_TRANSIT");
+    expect(bad.status).toBe(409);
+    expect(bad.data.error.details).toMatchObject({ from: "PROBLEM", to: "IN_TRANSIT", allowed: ["PICKED_UP", "FAILED"] });
+    expect((await early.go("PICKED_UP")).status).toBe(200);
+
+    const late = await claimed();
+    expect((await late.go("PICKED_UP")).status).toBe(200);
+    expect((await late.go("IN_TRANSIT")).status).toBe(200);
+    expect((await late.go("PROBLEM", { problemReason: "Закрыт подъезд" })).status).toBe(200);
+    expect((await late.go("DELIVERED")).data.error.code).toBe("delivery_invalid_transition");
+    expect((await late.go("IN_TRANSIT")).status).toBe(200);
+    expect((await late.go("FAILED")).status).toBe(200);
+  });
+
+  it("руководитель и отмена не затронуты: можно ставить любой статус, отменять и возвращать", async () => {
+    const { o, go } = await claimed();
+    expect((await owner.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "IN_TRANSIT", courierId: undefined })).status).toBe(200);
+    expect((await owner.call("PATCH", `/deliveries/${o.delivery.id}`, { status: "CANCELLED", comment: "Клиент отказался" })).status).toBe(200);
+    expect((await go("PICKED_UP")).status).toBeGreaterThanOrEqual(400); // курьеру отменённая доставка недоступна
+  });
+});

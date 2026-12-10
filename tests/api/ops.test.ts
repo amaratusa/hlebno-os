@@ -223,7 +223,9 @@ describe("заказы, доставка, клиенты, маркетинг", (
     expect(mine.data.length).toBe(1);
     expect(mine.data[0].status).toBe("ASSIGNED");
     expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: null, status: "CANCELLED" })).status).toBe(403);
-    expect((await courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: null, status: "DELIVERED" })).status).toBe(200);
+    const step = (status: string) => courier.call("PATCH", `/deliveries/${o.data.delivery.id}`, { courierId: null, status });
+    expect((await step("DELIVERED")).data.error.code).toBe("delivery_invalid_transition"); // шаги не пропускаются (QA11)
+    for (const status of ["PICKED_UP", "IN_TRANSIT", "DELIVERED"]) expect((await step(status)).status, status).toBe(200);
     expect((await owner.call("GET", `/orders/${o.data.id}`)).data.status).toBe("DONE");
   });
 

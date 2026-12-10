@@ -13,7 +13,7 @@ import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { trackingPrivacy } from "@/lib/delivery/tracking-privacy";
 import { distanceMeters, pickZoneForPoint } from "@/lib/delivery/geo";
 import { EMPTY_PAY_SETTINGS, orderPayout, shiftPayout, type DeliveryPaySettingsInput } from "@/lib/delivery/pay";
-import { AGGREGATOR_FLOW, COURIER_STATUSES, DELIVERY_FLOW, fromAggregatorStatus, toAggregatorStatus, type AggregatorStatus } from "@/lib/delivery/status";
+import { AGGREGATOR_FLOW, COURIER_STATUSES, courierAllowedStatuses, fromAggregatorStatus, toAggregatorStatus, type AggregatorStatus } from "@/lib/delivery/status";
 import { orderPayInclude, orderView } from "../order-pay";
 
 const PHOTO_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic"]);
@@ -115,7 +115,7 @@ export async function getCabinet(ctx: AuthCtx) {
     shift: shift ? serialize(shift) : null,
     pay,
     available,
-    active: serialize(active),
+    active: serialize(own ? active.map((x) => ({ ...x, allowedStatuses: courierAllowedStatuses(x.status, !!x.pickedUpAt) })) : active),
     isCourierView: own,
   };
 }
@@ -232,8 +232,12 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
   assertExpectedDeliveryStatus(d, input.expectedStatus);
   if (d.carrier === "AGGREGATOR" && role === "own") throw forbidden("Заказ везёт курьер агрегатора");
   if (role === "own" && !COURIER_STATUSES.includes(input.status as never)) throw forbidden("Курьер может отметить только забор, путь, доставку, проблему или неудачу");
-  const allowed = DELIVERY_FLOW[d.status] ?? [];
-  if (role === "own" && !allowed.includes(input.status)) throw conflict(`Нельзя перевести доставку из «${d.status}» в «${input.status}»`);
+  if (role === "own") {
+    const allowed = courierAllowedStatuses(d.status, !!d.pickedUpAt);
+    if (!allowed.includes(input.status)) {
+      throw new AppError(409, `Нельзя перевести доставку из «${d.status}» в «${input.status}»: действия идут по порядку`, "delivery_invalid_transition", { deliveryId: id, from: d.status, to: input.status, allowed });
+    }
+  }
   if (input.status === "PROBLEM" && !input.problemReason && !d.order.problemReason) throw badRequest("Укажите, что случилось");
   if (input.status === "DELIVERED" && d.carrier === "OWN") assertCashCollected(d);
   const data: Record<string, unknown> = { status: input.status, comment: input.comment ?? d.comment };
