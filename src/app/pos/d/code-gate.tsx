@@ -29,7 +29,7 @@ export function CodeGate() {
   return (
     <div className="flex h-dvh flex-col items-center justify-center gap-6 p-6">
       <div className="text-center">
-        <div className="text-4xl font-semibold tracking-tight">ХЛЕБНО</div>
+        <div className="text-4xl font-semibold tracking-tight">ладно.</div>
         <div className="mt-2 text-muted-foreground">Введите код с кассы, чтобы открыть экран покупателя</div>
       </div>
       <form onSubmit={(e) => void go(e)} className="grid w-full max-w-xs gap-3">

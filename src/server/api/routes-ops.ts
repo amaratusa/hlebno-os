@@ -268,7 +268,7 @@ export const opsRoutes: RouteDef[] = [
     return fileResponse(format === "pdf" ? await toPdf(doc) : await toXlsx(doc), fileName, format);
   } }),
 
-  // ── Публичное API для сайта ХЛЕБНО (ключ X-Api-Key) ──
+  // ── Публичное API для сайта ладно. (ключ X-Api-Key) ──
   r({ method: "GET", path: "/public/catalog", tag: "Public", summary: "Каталог, цены, точки (X-Api-Key)", auth: false, limit: "publicApi", handler: async ({ req }) => { assertSiteKey(req); return cat.publicCatalog(); } }),
   r({ method: "POST", path: "/public/orders", tag: "Public", summary: "Заказ с сайта, идемпотентно по externalId (X-Api-Key)", auth: false, limit: "publicApi", created: true, body: siteOrderSchema, handler: async ({ req, body }) => {
     assertSiteKey(req);

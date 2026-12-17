@@ -763,8 +763,8 @@ export function PosApp() {
       {/* Верхняя панель */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-2 sm:px-3">
         {boot.terminal?.pinSession
-          ? <span className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></span>
-          : <Link href="/" className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block" title="Вернуться в ХЛЕБНО OS">ХЛЕБНО<span className="text-muted-foreground"> · Касса</span></Link>}
+          ? <span className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block">ладно.<span className="text-muted-foreground"> · Касса</span></span>
+          : <Link href="/" className="hidden shrink-0 text-sm font-semibold tracking-tight sm:block" title="Вернуться в ладно. OS">ладно.<span className="text-muted-foreground"> · Касса</span></Link>}
         <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-x-auto sm:flex">
           {outletPicker("max-w-[14rem]")}
           {statusPills}
@@ -811,7 +811,7 @@ export function PosApp() {
                   {boot.cashier.id !== boot.sessionUser.id && <DropdownMenuItem onSelect={async () => { await api("DELETE", "/pos/cashier"); await load(outletId); }}><LogOut /> Выйти кассиру ({boot.cashier.name})</DropdownMenuItem>}
                 </>
               )}
-              {!boot.terminal?.pinSession && <DropdownMenuItem asChild><Link href="/"><LayoutDashboard /> В ХЛЕБНО OS</Link></DropdownMenuItem>}
+              {!boot.terminal?.pinSession && <DropdownMenuItem asChild><Link href="/"><LayoutDashboard /> В ладно. OS</Link></DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -943,6 +943,9 @@ export function PosApp() {
           outlet={outletName}
           onLogin={cashierLogin}
           onCancel={boot.cashierAuthenticated && locked === "change" ? () => setLocked(false) : undefined}
+          canManagePin={boot.canTerminals || boot.sessionUser.canManageUsers}
+          gate={boot.gate}
+          onSetPin={() => void openPin()}
         />
       )}
 

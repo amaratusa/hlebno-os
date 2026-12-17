@@ -56,7 +56,7 @@ export const terminalRoutes: RouteDef[] = [
   }),
 
   r({
-    method: "POST", path: "/terminal/pair", tag: "POS", summary: "Программа «Хлебно Касса»: обмен одноразового кода на ключ кассы", auth: false, limit: "login",
+    method: "POST", path: "/terminal/pair", tag: "POS", summary: "Программа «ладно. Касса»: обмен одноразового кода на ключ кассы", auth: false, limit: "login",
     body: z.object({ code: z.string().trim().min(1).max(12), deviceName: z.string().trim().max(80).nullish() }),
     handler: async ({ req, body }) => {
       const res = await pairing.exchangePairing(body, { ip: clientIp(req) });
@@ -65,7 +65,7 @@ export const terminalRoutes: RouteDef[] = [
   }),
   r({ method: "GET", path: "/pos/terminals/pairings", tag: "POS", summary: "Действующие коды привязки программы кассы", handler: ({ ctx }) => pairing.listPairings(ctx) }),
   r({
-    method: "POST", path: "/pos/terminals/pairings", tag: "POS", summary: "Выпустить одноразовый код привязки программы «Хлебно Касса»", created: true,
+    method: "POST", path: "/pos/terminals/pairings", tag: "POS", summary: "Выпустить одноразовый код привязки программы «ладно. Касса»", created: true,
     body: z.object({ outletId: id, name: z.string().trim().max(80).nullish() }),
     handler: ({ ctx, body }) => pairing.createPairing(ctx, body),
   }),

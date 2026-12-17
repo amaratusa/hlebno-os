@@ -221,7 +221,7 @@ export function buildUpdXml(spec: UpdBuildSpec): string {
   const marked = spec.lines.some((l) => l.markingCodes?.length) ? 1 : 0;
   const fileId = spec.fileId ?? `ON_NSCHFDOPPR_EMU_EMU-${spec.seller.inn ?? "0"}_${y}${m}${d}_${spec.number.replace(/\W/g, "")}_0_${marked}_0_0_0_00`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<Файл ИдФайл="${escapeXml(fileId)}" ВерсФорм="5.03" ВерсПрог="Эмулятор ЭДО ХЛЕБНО OS">
+<Файл ИдФайл="${escapeXml(fileId)}" ВерсФорм="5.03" ВерсПрог="Эмулятор ЭДО ладно. OS">
 <Документ КНД="1115131" Функция="СЧФДОП" ДатаИнфПр="${d}.${m}.${y}" ВремИнфПр="10.00.00" НаимЭконСубСост="${escapeXml(spec.seller.name)}">
 <СвСчФакт НомерДок="${escapeXml(spec.number)}" ДатаДок="${d}.${m}.${y}">
 <СвПрод>${party(spec.seller)}</СвПрод>

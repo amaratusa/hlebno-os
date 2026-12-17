@@ -132,3 +132,24 @@ describe("экран покупателя: серверная синхрониз
     expect(["cart", "paying", "paid", "idle"]).toContain(any.data.state.type);
   });
 });
+
+describe("QA11-BUG-4: открытие кассы не даёт 409 на /pos/display/session", () => {
+  it("одновременные «сессия» и «публикация» для нового терминала проходят и дают одну сессию; чужая точка по-прежнему закрыта", async () => {
+    const { outlet, key } = await setup();
+    const msg = { type: "idle", outlet: outlet.name };
+    const [a, b, push] = await Promise.all([
+      owner.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key }),
+      owner.call("POST", "/pos/display/session", { outletId: outlet.id, terminalKey: key }),
+      owner.call("POST", "/pos/display", { outletId: outlet.id, terminalKey: key, state: msg, at: Date.now() }),
+    ]);
+    expect([a.status, b.status, push.status]).toEqual([200, 200, 200]);
+    expect(a.data.code).toBeTruthy();
+    expect(b.data.code).toBe(a.data.code);
+    expect(await db.posDisplay.count({ where: { terminalKey: key } })).toBe(1);
+
+    const otherEntity = await db.legalEntity.create({ data: { name: `Чужое юрлицо ${randomUUID().slice(0, 6)}` } });
+    const foreign = await db.outlet.create({ data: { legalEntityId: otherEntity.id, name: "Чужая точка", city: "Москва", status: "OPEN" } });
+    const { c: seller } = await userClient("OUTLET_MANAGER", { entities: [entityId], outletId: outlet.id });
+    expect((await seller.call("POST", "/pos/display/session", { outletId: foreign.id, terminalKey: key })).status).toBe(403);
+  });
+});

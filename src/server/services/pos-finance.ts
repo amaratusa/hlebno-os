@@ -38,7 +38,7 @@ async function accountOf(id: string, legalEntityId: string) {
 }
 
 export async function getPosFinanceSettings(ctx: AuthCtx, outletId?: string) {
-  assertAnyPerm(ctx, "finance.view", "finance.edit", "settings.manage");
+  assertAnyPerm(ctx, "finance.view", "finance.edit");
   const where: Prisma.PosFinanceSettingsWhereInput = { legalEntityId: { in: ctx.legalEntityIds } };
   if (outletId) {
     const o = await db.outlet.findUnique({ where: { id: outletId } });
@@ -60,7 +60,7 @@ export async function getPosFinanceSettings(ctx: AuthCtx, outletId?: string) {
 }
 
 export async function upsertPosFinanceSettings(ctx: AuthCtx, input: z.infer<typeof posFinanceSettingsSchema>) {
-  assertAnyPerm(ctx, "finance.edit", "settings.manage");
+  assertAnyPerm(ctx, "finance.edit");
   const o = await db.outlet.findUnique({ where: { id: input.outletId } });
   if (!o) throw notFound("Точка не найдена");
   assertEntity(ctx, o.legalEntityId);
@@ -306,7 +306,7 @@ async function postDayRevenue(tx: TxClient, outletId: string, date: string, sett
  * При смене режима отменяет проводки другого режима, чтобы не было двойного учёта.
  */
 export async function backfillPosFinance(ctx: AuthCtx, outletId?: string) {
-  assertAnyPerm(ctx, "finance.edit", "settings.manage");
+  assertAnyPerm(ctx, "finance.edit");
   const settingsWhere: Prisma.PosFinanceSettingsWhereInput = { legalEntityId: { in: ctx.legalEntityIds }, enabled: true };
   if (outletId) {
     const o = await db.outlet.findUnique({ where: { id: outletId } });
@@ -339,7 +339,7 @@ export async function backfillPosFinance(ctx: AuthCtx, outletId?: string) {
 }
 
 export async function posFinanceStatus(ctx: AuthCtx) {
-  assertAnyPerm(ctx, "finance.view", "finance.edit", "settings.manage");
+  assertAnyPerm(ctx, "finance.view", "finance.edit");
   const outlets = await db.outlet.findMany({ where: { legalEntityId: { in: ctx.legalEntityIds } }, orderBy: { name: "asc" }, select: { id: true, name: true, legalEntityId: true } });
   const settings = await getPosFinanceSettings(ctx);
   const accounts = await db.account.findMany({

@@ -55,7 +55,7 @@ export interface QueueStatus {
   rejected: number;
 }
 
-/** Что страница кассы видит как window.hlebnoKassa (только на адресе ХЛЕБНО OS из настроек). */
+/** Что страница кассы видит как window.hlebnoKassa (только на адресе ладно. OS из настроек). */
 export interface KassaBridge {
   version: string;
   /** Синхронное хранилище очереди чеков в журнале программы (переживает очистку браузерных данных). */

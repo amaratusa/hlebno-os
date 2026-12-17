@@ -67,7 +67,7 @@ export async function opsDashboard(ctx: AuthCtx) {
 export async function dailyDigestText(ctx: AuthCtx) {
   const point = await assignedOutlet(ctx);
   const today = todayMsk();
-  const lines = [`ХЛЕБНО OS — сводка на ${today.split("-").reverse().join(".")}`];
+  const lines = [`ладно. OS — сводка на ${today.split("-").reverse().join(".")}`];
   const s = summarize(await salesLite(ctx, today, today));
   lines.push(s.checks ? `Выручка: ${(s.netKop / 100).toLocaleString("ru-RU")} ₽, чеков ${s.checks}, средний чек ${((s.avgCheckKop ?? 0) / 100).toLocaleString("ru-RU")} ₽` : "Продаж за сегодня в системе нет");
   const crit = await criticalStock(ctx);
