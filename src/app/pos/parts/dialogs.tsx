@@ -194,7 +194,7 @@ export function LockScreen({ cashiers, outlet, onLogin, onCancel, canManagePin, 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/95 p-4 backdrop-blur-sm">
       <div className="w-full max-w-sm rounded-2xl border bg-card p-5 shadow-lg">
-        <div className="mb-1 text-xs font-medium text-muted-foreground">ХЛЕБНО · Касса · {outlet}</div>
+        <div className="mb-1 text-xs font-medium text-muted-foreground">ладно. · Касса · {outlet}</div>
         <h2 className="mb-4 text-lg font-semibold">Кто за кассой?</h2>
         {noPins ? (
           <div className="grid gap-3">
@@ -210,7 +210,7 @@ export function LockScreen({ cashiers, outlet, onLogin, onCancel, canManagePin, 
             ) : (
               <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Ни у кого из сотрудников с правом кассы ещё нет PIN. Попросите руководителя задать его: в меню кассы → «PIN для кассы».</p>
             )}
-            <Button variant="ghost" className="w-full" asChild><Link href="/">Вернуться в ХЛЕБНО OS</Link></Button>
+            <Button variant="ghost" className="w-full" asChild><Link href="/">Вернуться в ладно. OS</Link></Button>
           </div>
         ) : (
           <>

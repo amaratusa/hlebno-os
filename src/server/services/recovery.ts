@@ -32,7 +32,7 @@ export async function forgotPassword(email: string, ip: string | null) {
     try {
       await sendMail(
         user.email,
-        "ХЛЕБНО OS — восстановление пароля",
+        "ладно. OS — восстановление пароля",
         `Здравствуйте, ${user.name}!\n\nДля установки нового пароля перейдите по ссылке (действует 1 час):\n${link}\n\nЕсли вы не запрашивали восстановление, просто проигнорируйте письмо.`,
       );
     } catch (e) {
@@ -74,7 +74,7 @@ export async function adminResetLink(ctx: AuthCtx, id: string) {
   let emailed = false;
   if (smtpConfigured()) {
     try {
-      await sendMail(u.email, "ХЛЕБНО OS — установка пароля", `Администратор создал для вас ссылку на установку пароля (действует 1 час):\n${link}`);
+      await sendMail(u.email, "ладно. OS — установка пароля", `Администратор создал для вас ссылку на установку пароля (действует 1 час):\n${link}`);
       emailed = true;
     } catch (e) {
       console.error("[mail]", e);

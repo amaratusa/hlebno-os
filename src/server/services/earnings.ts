@@ -321,7 +321,7 @@ async function coachWording(template: string, facts: string, sink?: CoachSink): 
     }
     try {
       const chat = await aiChat([
-        { role: "system", content: "Ты дружелюбный коуч продавца пекарни ХЛЕБНО. Перефразируй текст по-русски, 2–3 коротких предложения, на «вы». Используй ТОЛЬКО числа из фактов, ничего не придумывай, не обещай денег сверх указанного." },
+        { role: "system", content: "Ты дружелюбный коуч продавца пекарни ладно.. Перефразируй текст по-русски, 2–3 коротких предложения, на «вы». Используй ТОЛЬКО числа из фактов, ничего не придумывай, не обещай денег сверх указанного." },
         { role: "user", content: `Факты:\n${factLine}\n\nЧерновик:\n${template}` },
       ], { timeoutMs: COACH_BG_TIMEOUT_MS, attempts: 1, maxTokens: 1500 });
       const out = chat.text.trim().slice(0, 1200);

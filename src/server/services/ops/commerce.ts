@@ -258,7 +258,7 @@ export async function deleteOrder(ctx: AuthCtx, id: string) {
   return { ok: true };
 }
 
-/** Заказ с сайта ХЛЕБНО (по ключу SITE_API_KEY). Идемпотентно по externalId. */
+/** Заказ с сайта ладно. (по ключу SITE_API_KEY). Идемпотентно по externalId. */
 export async function createSiteOrder(input: z.infer<typeof orderSchema> & { externalId: string; customer?: { name: string; phone?: string | null; email?: string | null; pdConsent: boolean } }) {
   const existing = await db.order.findUnique({ where: { externalId: input.externalId } });
   if (existing?.deliverySimulation) throw conflict("Этот внешний идентификатор зарезервирован");

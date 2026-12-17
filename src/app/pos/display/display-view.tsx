@@ -167,7 +167,7 @@ export function DisplayView({ token }: { token?: string | null }) {
       {shown.type === "idle" && showSlides && <IdleSlides content={content} auth={auth} outlet={shown.outlet ?? content.outlet} />}
       {shown.type === "idle" && !showSlides && (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-          <div className="text-5xl font-semibold tracking-tight sm:text-7xl">ХЛЕБНО</div>
+          <div className="text-5xl font-semibold tracking-tight sm:text-7xl">ладно.</div>
           <div className="text-lg text-muted-foreground sm:text-2xl">Добро пожаловать{shown.outlet ? ` · ${shown.outlet}` : ""}</div>
         </div>
       )}

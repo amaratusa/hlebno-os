@@ -99,10 +99,10 @@ function NavList({ modules, collapsed, pathname, onNavigate, badges = {} }: { mo
 function Brand({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   return (
     <Link href="/" onClick={() => onNavigate?.()} className={cn("flex h-12 items-center gap-2 px-3", collapsed && "justify-center px-0")}>
-      <span className="grid size-7 place-items-center rounded-md bg-primary text-[13px] font-bold text-primary-foreground">Х</span>
+      <span className="grid size-7 place-items-center rounded-md bg-primary text-[13px] font-bold text-primary-foreground">л</span>
       {!collapsed && (
         <span className="text-sm font-semibold tracking-tight">
-          ХЛЕБНО <span className="font-normal text-muted-foreground">OS</span>
+          ладно. <span className="font-normal text-muted-foreground">OS</span>
         </span>
       )}
     </Link>

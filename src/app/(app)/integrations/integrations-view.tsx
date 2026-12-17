@@ -34,7 +34,7 @@ export function IntegrationsView({ items, logs, accounts, atol }: { items: Item[
       { key: "balances", label: "Остатки" },
       { key: "statement", label: "Загрузить выписку", fields: [
         { name: "tochkaAccountId", label: "Счёт в Точке (accountId)", type: "text", required: true, wide: true, hint: "Формат: номер счёта/БИК, как в списке счетов после проверки" },
-        { name: "accountId", label: "Счёт в ХЛЕБНО OS", type: "select", required: true, options: accounts, wide: true },
+        { name: "accountId", label: "Счёт в ладно. OS", type: "select", required: true, options: accounts, wide: true },
         { name: "from", label: "С", type: "date", required: true }, { name: "to", label: "По", type: "date", required: true },
       ], initial: { from: addDays(todayMsk(), -30), to: todayMsk(), accountId: accounts[0]?.value } },
     ],
