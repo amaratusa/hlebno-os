@@ -13,6 +13,7 @@ import type { z } from "zod";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { isZoneGeometry } from "@/lib/delivery/geo";
 import * as deliv from "./delivery-ops";
+import { creditOrderBonusesTx } from "../site-api";
 
 // ── Клиенты (персональные данные — 152-ФЗ) ──
 export const customerDef: ResourceDef = {
@@ -236,6 +237,7 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
     const u = await tx.order.updateMany({ where: { id, status: o.status }, data: { status: status as never, ...(status === "CANCELLED" ? { cancelReason: reason ?? o.cancelReason } : {}) } });
     if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
     await recomputeOrderPay(tx, id);
+    if (status === "DONE") await creditOrderBonusesTx(tx, id);
     if (o.delivery) {
       if (status === "CANCELLED") await tx.delivery.update({ where: { orderId: id }, data: { status: "CANCELLED", deliveredAt: null } });
       if (status === "DONE" && o.delivery.status !== "DELIVERED") await tx.delivery.update({ where: { orderId: id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
@@ -338,6 +340,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
     if (next) {
       const updated = await tx.order.updateMany({ where: { id: d.orderId, status: d.order.status }, data: { status: next } });
       if (!updated.count) throw conflict("Заказ изменился — обновите страницу");
+      if (next === "DONE") await creditOrderBonusesTx(tx, d.orderId);
     }
     return tx.delivery.update({ where: { id }, data });
   });

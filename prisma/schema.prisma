@@ -793,6 +793,8 @@ model Product {
   name            String
   /// Артикул: ПРЕФИКС-0001, присваивается автоматически, не меняется при переименовании и смене категории.
   sku             String?          @unique
+  /// Слаг товара на витрине сайта ладно. (для синхронизации цен и остатков).
+  siteSlug        String?          @unique
   /// Прежний код товара (до перехода на артикулы категорий или до переприсвоения).
   prevSku         String?
   /// Код PLU для весов и весовых этикеток (только цифры).
@@ -1280,6 +1282,10 @@ model Customer {
   marketingConsent Boolean   @default(false)
   tags             String?
   notes            String?
+  /// Баланс бонусов программы «карта ладно.» (1 бонус = 1 ₽).
+  bonusBalance     Int       @default(0)
+  /// Сумма завершённых покупок в копейках для расчёта уровня карты.
+  totalSpentKop    BigInt    @default(0)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -1338,6 +1344,9 @@ model Order {
   deliveryFeeKop BigInt        @default(0)
   discountKop    BigInt        @default(0)
   totalKop       BigInt        @default(0)
+  bonusRedeemed  Int           @default(0)
+  bonusEarned    Int           @default(0)
+  bonusCredited  Boolean       @default(false)
   promoCodeId    String?
   promoCode      PromoCode?    @relation(fields: [promoCodeId], references: [id])
   externalId     String?       @unique
@@ -2798,6 +2807,7 @@ model StorefrontAccount {
   customer       Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   email          String?  @unique
   phone          String?  @unique
+  passwordHash   String?
   cardNumber     String   @unique
   consentVersion String
   createdAt      DateTime @default(now())
