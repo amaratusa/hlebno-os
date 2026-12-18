@@ -146,7 +146,7 @@ export function KdsView({ canChangeStatus, userName }: { canChangeStatus: boolea
         res.orders.forEach((o) => seenRef.current!.add(o.id));
         if (fresh.length) {
           if (soundOn) void playSound();
-          toast.info(fresh.length === 1 ? "Новый заказ на кухне" : "Новых заказов на кухне: " + fresh.length);
+          toast.info(fresh.length === 1 ? "Новый заказ на кухне" : "Новых заказов на кухне: " + fresh.length, { position: "top-center" });
         }
       }
     } catch (e) {
@@ -189,7 +189,7 @@ export function KdsView({ canChangeStatus, userName }: { canChangeStatus: boolea
     setBusyId(o.id);
     try {
       await api("PATCH", "/kds/" + o.id + "/status", { status });
-      toast.success("Заказ №" + o.number + ": " + (status === "READY" ? "готов" : "готовится"));
+      toast.success("Заказ №" + o.number + ": " + (status === "READY" ? "готов" : "готовится"), { position: "top-center" });
       await load(true);
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Не удалось сменить статус");
@@ -319,7 +319,7 @@ export function KdsView({ canChangeStatus, userName }: { canChangeStatus: boolea
   const renderColumn = (c: (typeof COLUMNS)[number], mobile = false) => (
     <section key={c.key} className={cn("flex min-w-0 flex-col rounded-2xl bg-muted/40 p-2", mobile && "bg-transparent p-0")} data-testid={"kds-col-" + c.key}>
       {!mobile && (
-        <div className="mb-2 flex items-baseline justify-between px-1">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2 px-1">
           <h2 className="text-lg font-semibold">{c.title} <span className="num ml-1 rounded-full bg-background px-2 text-sm">{grouped[c.key].length}</span></h2>
           <span className="text-xs text-muted-foreground">{c.hint}</span>
         </div>
@@ -411,8 +411,10 @@ const TICKET_CSS = [
   "#kds-ticket { display: none; }",
   "@media print {",
   "  @page { size: 80mm auto; margin: 3mm; }",
-  "  body * { visibility: hidden !important; }",
+  "  body * { visibility: hidden !important; print-color-adjust: exact; }",
+  "  body *:not(:has(#kds-ticket)):not(#kds-ticket):not(#kds-ticket *) { display: none !important; }",
   "  #kds-ticket, #kds-ticket * { visibility: visible !important; }",
   "  #kds-ticket { display: block !important; position: absolute; left: 0; top: 0; width: 74mm; color: #000; background: #fff; font-family: Arial, Helvetica, sans-serif; }",
+  "  [data-sonner-toaster] { display: none !important; }",
   "}",
 ].join("\n");
