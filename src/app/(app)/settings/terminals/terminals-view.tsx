@@ -19,7 +19,7 @@ interface Data { current: { id: string; name: string; outletName: string } | nul
 const idleLabel = (m: number) => (m === 0 ? "Не блокировать" : `через ${m} мин`);
 const err = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Ошибка");
 
-/** «Добавить кассу»: одноразовый код для программы «Хлебно Касса» (10 минут, один раз). */
+/** «Добавить кассу»: одноразовый код для программы «ладно. Касса» (10 минут, один раз). */
 function PairingSection({ outlets }: { outlets: Opt[] }) {
   const router = useRouter();
   const [outletId, setOutletId] = useState(outlets[0]?.value ?? "");
@@ -67,10 +67,10 @@ function PairingSection({ outlets }: { outlets: Opt[] }) {
   const pretty = issued ? `${issued.code.slice(0, 3)} ${issued.code.slice(3)}` : "";
 
   return (
-    <Section padded title="Добавить кассу — программа «Хлебно Касса»">
+    <Section padded title="Добавить кассу — программа «ладно. Касса»">
       {issued ? (
         <div className="grid gap-3" data-testid="pairing-code">
-          <p className="text-sm text-muted-foreground">{issued.name}. Введите код в программе «Хлебно Касса» на кассовом компьютере. Код действует один раз.</p>
+          <p className="text-sm text-muted-foreground">{issued.name}. Введите код в программе «ладно. Касса» на кассовом компьютере. Код действует один раз.</p>
           <div className={`rounded-xl border bg-muted/40 px-4 py-5 text-center ${expired ? "opacity-50" : ""}`}>
             <div className="font-mono text-4xl font-semibold tracking-[0.2em] sm:text-5xl" aria-label="Код привязки">{pretty}</div>
             <div className="mt-2 text-sm text-muted-foreground">{expired ? "Код истёк" : `Осталось ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}</div>

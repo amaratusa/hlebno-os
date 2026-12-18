@@ -38,7 +38,7 @@ export function SystemView({ settings, env, aiUsage, canAi }: { settings: S; env
         <Section padded title="Общее">
           <div className="grid gap-1.5">
             <Label htmlFor="dn">Название в интерфейсе</Label>
-            <div className="flex gap-2"><Input id="dn" value={name} placeholder="ХЛЕБНО" onChange={(e) => setName(e.target.value)} /><Button variant="outline" onClick={() => save("company.displayName", name.trim())}>Сохранить</Button></div>
+            <div className="flex gap-2"><Input id="dn" value={name} placeholder="ладно." onChange={(e) => setName(e.target.value)} /><Button variant="outline" onClick={() => save("company.displayName", name.trim())}>Сохранить</Button></div>
           </div>
           <Toggle id="onb" label="Показывать чек-лист первого запуска" hint="Баннер на главной с шагами настройки системы." checked={!settings.onboardingDismissed} onChange={(v) => save("onboarding.dismissed", !v)} />
           <Button variant="link" className="px-0" asChild><Link href="/onboarding">Открыть чек-лист</Link></Button>

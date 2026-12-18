@@ -1,0 +1,681 @@
+import { randomBytes } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+import type { Prisma } from "@/generated/prisma/client";
+import { z } from "zod";
+import { db } from "@/server/db";
+import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from "@/server/errors";
+import { dummyVerify, hashPassword, verifyPassword } from "@/server/auth/password";
+import { normalizeContact, normalizePhone, tokenHash } from "./storefront-account";
+import { hitStorefrontLimit } from "./storefront-rate-limit";
+import { computeBalances } from "./ops/stock";
+import { newTrackingToken } from "@/lib/delivery/nav-link";
+
+const SITE_SESSION_TTL_SEC = 30 * 86400;
+const WELCOME_BONUS = 200;
+const MIN_DELIVERY_KOP = 70000; // 700 ₽
+const FREE_DELIVERY_KOP = 200000; // 2000 ₽
+const DELIVERY_FEE_KOP = 34900; // 349 ₽
+
+const DEFAULT_ORIGINS = [
+  "https://hlebno-site-proto.vercel.app",
+];
+
+function allowedOrigins(): string[] {
+  const extra = (process.env.SITE_CORS_ORIGIN ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set([...DEFAULT_ORIGINS, ...extra])];
+}
+
+export function resolveSiteOrigin(req: NextRequest): string | null {
+  const origin = req.headers.get("origin");
+  if (!origin) return null;
+  if (allowedOrigins().includes(origin)) return origin;
+  if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    return origin;
+  }
+  return null;
+}
+
+export function corsHeaders(req: NextRequest): Record<string, string> {
+  const origin = resolveSiteOrigin(req);
+  const h: Record<string, string> = {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+    "Cache-Control": "no-store",
+  };
+  if (origin) h["Access-Control-Allow-Origin"] = origin;
+  return h;
+}
+
+export function siteOptions(req: NextRequest) {
+  return new NextResponse(null, { status: 204, headers: corsHeaders(req) });
+}
+
+export function siteJson(req: NextRequest, data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: corsHeaders(req) });
+}
+
+export function siteError(req: NextRequest, err: unknown) {
+  if (err instanceof AppError) {
+    return siteJson(req, { error: err.message }, err.status);
+  }
+  if (err instanceof z.ZodError) {
+    return siteJson(req, { error: err.issues[0]?.message ?? "Проверьте введённые данные" }, 400);
+  }
+  console.error("[site-api]", err);
+  return siteJson(req, { error: "Внутренняя ошибка сервера" }, 500);
+}
+
+export function clientIp(req: NextRequest): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) return fwd.split(",")[0]?.trim() || "unknown";
+  return req.headers.get("x-real-ip") ?? "unknown";
+}
+
+export async function enforceSiteLimit(req: NextRequest, scope: string, limit: number, windowMs = 900_000) {
+  const blocked = await hitStorefrontLimit(`site:${scope}:${clientIp(req)}`, limit, windowMs);
+  if (blocked) throw new AppError(429, "Слишком много запросов. Подождите немного и повторите.");
+}
+
+export function bearerToken(req: NextRequest): string | null {
+  const auth = req.headers.get("authorization") ?? "";
+  const m = auth.match(/^Bearer\s+([a-zA-Z0-9_-]{32,128})$/);
+  return m ? m[1] : null;
+}
+
+export type LoyaltyTier = {
+  id: "myakish" | "korochka" | "zakvaska";
+  name: "Старт" | "Свой" | "Про";
+  pct: number;
+  minSpend: number;
+  nextSpend: number | null;
+  nextName: string | null;
+};
+
+export function computeLoyaltyTier(totalSpentKop: bigint | number): LoyaltyTier {
+  const spentRub = Math.floor(Number(totalSpentKop) / 100);
+  if (spentRub >= 50000) {
+    return { id: "zakvaska", name: "Про", pct: 10, minSpend: 50000, nextSpend: null, nextName: null };
+  }
+  if (spentRub >= 15000) {
+    return { id: "korochka", name: "Свой", pct: 5, minSpend: 15000, nextSpend: 50000, nextName: "Про" };
+  }
+  return { id: "myakish", name: "Старт", pct: 3, minSpend: 0, nextSpend: 15000, nextName: "Свой" };
+}
+
+const accountSelect = {
+  id: true,
+  customerId: true,
+  email: true,
+  phone: true,
+  cardNumber: true,
+  passwordHash: true,
+  customer: {
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      pdConsent: true,
+      bonusBalance: true,
+      totalSpentKop: true,
+    },
+  },
+} as const;
+
+type LoadedAccount = NonNullable<
+  Awaited<ReturnType<typeof db.storefrontAccount.findUnique<{ where: { id: string }; select: typeof accountSelect }>>>
+>;
+
+export function formatSiteUser(acc: LoadedAccount) {
+  const tier = computeLoyaltyTier(acc.customer.totalSpentKop);
+  const totalSpent = Math.floor(Number(acc.customer.totalSpentKop) / 100);
+  return {
+    id: acc.id,
+    customerId: acc.customerId,
+    name: acc.customer.name || "",
+    email: acc.email,
+    phone: acc.phone,
+    cardNumber: acc.cardNumber,
+    bonusBalance: acc.customer.bonusBalance,
+    totalSpent,
+    tier,
+  };
+}
+
+export async function getSiteSessionAccount(req: NextRequest): Promise<LoadedAccount | null> {
+  const token = bearerToken(req);
+  if (!token) return null;
+  const session = await db.storefrontSession.findUnique({
+    where: { tokenHash: tokenHash(token) },
+    select: { expiresAt: true, account: { select: accountSelect } },
+  });
+  if (!session || session.expiresAt <= new Date() || !session.account.customer.pdConsent) return null;
+  return session.account;
+}
+
+async function resolveSiteOutlet() {
+  const preferredId = process.env.STOREFRONT_OUTLET_ID?.trim();
+  const outlet = preferredId
+    ? await db.outlet.findFirst({ where: { id: preferredId, status: "OPEN" }, select: { id: true, name: true, address: true, legalEntityId: true } })
+    : await db.outlet.findFirst({ where: { status: "OPEN" }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, address: true, legalEntityId: true } });
+  if (!outlet) throw new AppError(503, "Точка выдачи не настроена");
+  return outlet;
+}
+
+// ── 1. Каталог ──
+
+export async function getSiteCatalog() {
+  const outlet = await resolveSiteOutlet();
+  const products = await db.product.findMany({
+    where: {
+      isActive: true,
+      showOnSite: true,
+      priceKop: { gt: 0 },
+    },
+    orderBy: [{ sku: "asc" }, { name: "asc" }],
+    select: {
+      id: true,
+      sku: true,
+      siteSlug: true,
+      name: true,
+      priceKop: true,
+      weightGrams: true,
+      unit: true,
+      category: { select: { name: true } },
+      stockItem: { select: { id: true } },
+    },
+  });
+
+  const balances = await computeBalances([outlet.legalEntityId], undefined, outlet.id);
+  const balByItem = new Map<string, number>();
+  for (const b of balances) {
+    balByItem.set(b.itemId, (balByItem.get(b.itemId) ?? 0) + b.qtyMilli);
+  }
+
+  return {
+    outlet: { id: outlet.id, name: outlet.name, address: outlet.address },
+    products: products.map((p) => {
+      const stock = p.stockItem
+        ? Math.max(0, Math.floor((balByItem.get(p.stockItem.id) ?? 0) / 1000))
+        : 10;
+      const inStock = stock > 0;
+      const status = stock <= 0 ? "out" : stock <= 3 ? "low" : "in";
+      return {
+        id: p.id,
+        slug: p.siteSlug ?? p.id,
+        sku: p.sku,
+        name: p.name,
+        category: p.category?.name ?? "Витрина",
+        price: Math.round(Number(p.priceKop ?? 0) / 100),
+        priceKop: Number(p.priceKop ?? 0),
+        stock,
+        inStock,
+        status,
+        weightGrams: p.weightGrams,
+        unit: p.unit,
+      };
+    }),
+  };
+}
+
+// ── 2. Клиенты и авторизация ──
+
+const registerSchema = z.object({
+  name: z.string().trim().min(1, "Укажите имя").max(80),
+  email: z.string().trim().optional().nullable(),
+  phone: z.string().trim().optional().nullable(),
+  password: z.string().min(6, "Пароль должен быть не короче 6 символов").max(128),
+});
+
+export async function registerSiteAccount(raw: unknown) {
+  const input = registerSchema.parse(raw);
+  const email = input.email ? normalizeContact("email", input.email) : null;
+  const phone = input.phone ? normalizePhone(input.phone) : null;
+  if (!email && !phone) throw badRequest("Укажите email или телефон");
+
+  const existing = await db.storefrontAccount.findFirst({
+    where: {
+      OR: [
+        ...(email ? [{ email }] : []),
+        ...(phone ? [{ phone }] : []),
+      ],
+    },
+    select: { id: true, email: true, phone: true },
+  });
+  if (existing) {
+    if (email && existing.email === email) throw conflict("Этот email уже зарегистрирован");
+    throw conflict("Этот телефон уже зарегистрирован");
+  }
+
+  const passwordHash = await hashPassword(input.password);
+  const token = randomBytes(32).toString("base64url");
+  const cardNumber = "LD-" + randomBytes(4).toString("hex").toUpperCase();
+  const now = new Date();
+
+  const acc = await db.$transaction(async (tx) => {
+    const created = await tx.storefrontAccount.create({
+      data: {
+        email,
+        phone,
+        passwordHash,
+        cardNumber,
+        consentVersion: "qa-2026-12",
+        customer: {
+          create: {
+            name: input.name,
+            email,
+            phone,
+            pdConsent: true,
+            pdConsentAt: now,
+            bonusBalance: WELCOME_BONUS,
+            totalSpentKop: BigInt(0),
+            tags: "сайт",
+          },
+        },
+      },
+      select: accountSelect,
+    });
+    await tx.storefrontSession.create({
+      data: {
+        accountId: created.id,
+        tokenHash: tokenHash(token),
+        expiresAt: new Date(Date.now() + SITE_SESSION_TTL_SEC * 1000),
+      },
+    });
+    return created;
+  });
+
+  return { token, user: formatSiteUser(acc), welcomeBonus: WELCOME_BONUS };
+}
+
+const loginSchema = z.object({
+  login: z.string().trim().optional(),
+  email: z.string().trim().optional(),
+  phone: z.string().trim().optional(),
+  password: z.string().min(1, "Введите пароль").max(128),
+});
+
+export async function loginSiteAccount(raw: unknown) {
+  const input = loginSchema.parse(raw);
+  const identifier = (input.login || input.email || input.phone || "").trim();
+  if (!identifier) throw badRequest("Укажите email или телефон");
+
+  let where: { email: string } | { phone: string };
+  if (identifier.includes("@")) {
+    where = { email: normalizeContact("email", identifier) };
+  } else {
+    where = { phone: normalizePhone(identifier) };
+  }
+
+  const acc = await db.storefrontAccount.findUnique({ where, select: accountSelect });
+  if (!acc || !acc.passwordHash) {
+    await dummyVerify(input.password);
+    throw unauthorized("Неверный логин или пароль");
+  }
+  const ok = await verifyPassword(input.password, acc.passwordHash);
+  if (!ok) throw unauthorized("Неверный логин или пароль");
+  if (!acc.customer.pdConsent) throw forbidden("Доступ к аккаунту отозван");
+
+  const token = randomBytes(32).toString("base64url");
+  await db.storefrontSession.create({
+    data: {
+      accountId: acc.id,
+      tokenHash: tokenHash(token),
+      expiresAt: new Date(Date.now() + SITE_SESSION_TTL_SEC * 1000),
+    },
+  });
+
+  return { token, user: formatSiteUser(acc) };
+}
+
+export async function logoutSiteAccount(req: NextRequest) {
+  const token = bearerToken(req);
+  if (token) {
+    await db.storefrontSession.deleteMany({ where: { tokenHash: tokenHash(token) } });
+  }
+  return { ok: true };
+}
+
+// ── 3. Заказы и статусы ──
+
+const ORDER_STATUS_META: Record<string, { label: string; stage: number }> = {
+  NEW: { label: "Принят", stage: 0 },
+  CONFIRMED: { label: "Подтверждён", stage: 0 },
+  IN_PRODUCTION: { label: "Готовится", stage: 1 },
+  READY: { label: "Готов", stage: 1 },
+  DELIVERING: { label: "В пути", stage: 2 },
+  DONE: { label: "Доставлен", stage: 3 },
+  CANCELLED: { label: "Отменён", stage: -1 },
+};
+
+const orderSelect = {
+  id: true,
+  number: true,
+  status: true,
+  paymentStatus: true,
+  isDelivery: true,
+  address: true,
+  recipientName: true,
+  recipientPhone: true,
+  deliveryFeeKop: true,
+  discountKop: true,
+  totalKop: true,
+  bonusRedeemed: true,
+  bonusEarned: true,
+  bonusCredited: true,
+  trackingToken: true,
+  comment: true,
+  createdAt: true,
+  updatedAt: true,
+  customerId: true,
+  lines: {
+    select: {
+      productId: true,
+      name: true,
+      qtyMilli: true,
+      priceKop: true,
+      amountKop: true,
+      product: { select: { siteSlug: true } },
+    },
+  },
+} as const;
+
+type LoadedOrder = NonNullable<
+  Awaited<ReturnType<typeof db.order.findUnique<{ where: { id: string }; select: typeof orderSelect }>>>
+>;
+
+export function formatSiteOrder(o: LoadedOrder) {
+  const meta = ORDER_STATUS_META[o.status] ?? { label: o.status, stage: 0 };
+  const statusLabel = o.status === "DONE" && !o.isDelivery ? "Выдан" : meta.label;
+  const total = Math.round(Number(o.totalKop) / 100);
+  const deliveryFee = Math.round(Number(o.deliveryFeeKop) / 100);
+  const discount = Math.round(Number(o.discountKop) / 100);
+  const subtotal = total - deliveryFee + discount;
+  return {
+    id: o.id,
+    number: o.number,
+    code: "LD-" + o.number,
+    status: o.status,
+    statusLabel,
+    stage: meta.stage,
+    paymentStatus: o.paymentStatus,
+    method: o.isDelivery ? "delivery" : "pickup",
+    address: o.address,
+    name: o.recipientName,
+    phone: o.recipientPhone,
+    comment: o.comment,
+    subtotal,
+    deliveryFee,
+    discount,
+    total,
+    bonusRedeemed: o.bonusRedeemed,
+    bonusEarned: o.bonusEarned,
+    bonusCredited: o.bonusCredited,
+    trackingToken: o.trackingToken,
+    createdAt: o.createdAt.toISOString(),
+    updatedAt: o.updatedAt.toISOString(),
+    items: o.lines.map((l) => ({
+      productId: l.productId,
+      slug: l.product?.siteSlug ?? l.productId ?? "",
+      title: l.name,
+      qty: Math.max(1, Math.round(l.qtyMilli / 1000)),
+      price: Math.round(Number(l.priceKop) / 100),
+      amount: Math.round(Number(l.amountKop) / 100),
+    })),
+  };
+}
+
+const createOrderSchema = z.object({
+  items: z.array(z.object({
+    slug: z.string().trim().min(1).optional(),
+    productId: z.string().trim().min(1).optional(),
+    qty: z.number().int().min(1).max(99),
+  })).min(1, "Корзина пуста").max(50),
+  method: z.enum(["delivery", "pickup"]).default("delivery"),
+  name: z.string().trim().min(1, "Укажите имя").max(100),
+  phone: z.string().trim().min(5, "Укажите телефон").max(32),
+  email: z.string().trim().max(254).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  comment: z.string().trim().max(500).optional().nullable(),
+  paymentMethod: z.enum(["card", "sbp", "cash"]).default("card"),
+  useBonuses: z.boolean().default(false),
+  bonusAmount: z.number().int().min(0).optional(),
+});
+
+const PAY_LABELS: Record<string, string> = {
+  card: "Оплата картой при получении",
+  sbp: "Оплата по СБП при получении",
+  cash: "Оплата наличными при получении",
+};
+
+export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown) {
+  const input = createOrderSchema.parse(raw);
+  const outlet = await resolveSiteOutlet();
+  const phone = normalizePhone(input.phone);
+  const isDelivery = input.method === "delivery";
+  if (isDelivery && (!input.address || input.address.trim().length < 4)) {
+    throw badRequest("Укажите адрес доставки");
+  }
+
+  // Merge duplicate keys safely
+  const merged = new Map<string, { slug?: string; productId?: string; qty: number }>();
+  for (const it of input.items) {
+    const k = it.slug || it.productId;
+    if (!k) throw badRequest("Не указан товар");
+    const prev = merged.get(k);
+    if (prev) prev.qty += it.qty;
+    else merged.set(k, { slug: it.slug, productId: it.productId, qty: it.qty });
+  }
+
+  const slugs = [...merged.values()].map((i) => i.slug).filter((x): x is string => !!x);
+  const ids = [...merged.values()].map((i) => i.productId).filter((x): x is string => !!x);
+
+  const dbProducts = await db.product.findMany({
+    where: {
+      isActive: true,
+      showOnSite: true,
+      priceKop: { gt: 0 },
+      OR: [
+        ...(slugs.length ? [{ siteSlug: { in: slugs } }] : []),
+        ...(ids.length ? [{ id: { in: ids } }] : []),
+      ],
+    },
+    select: { id: true, siteSlug: true, name: true, priceKop: true },
+  });
+
+  const byKey = new Map<string, (typeof dbProducts)[number]>();
+  for (const p of dbProducts) {
+    byKey.set(p.id, p);
+    if (p.siteSlug) byKey.set(p.siteSlug, p);
+  }
+
+  const lines: { productId: string; name: string; priceKop: bigint; qtyMilli: number; amountKop: bigint }[] = [];
+  let subtotalKop = BigInt(0);
+  for (const [k, reqItem] of merged.entries()) {
+    const p = byKey.get(k);
+    if (!p || !p.priceKop) throw badRequest(`Товар «${k}» недоступен для заказа`);
+    const amountKop = p.priceKop * BigInt(reqItem.qty);
+    subtotalKop += amountKop;
+    lines.push({
+      productId: p.id,
+      name: p.name,
+      priceKop: p.priceKop,
+      qtyMilli: reqItem.qty * 1000,
+      amountKop,
+    });
+  }
+
+  if (isDelivery && subtotalKop < BigInt(MIN_DELIVERY_KOP)) {
+    throw badRequest("Минимальная сумма доставки — 700 ₽");
+  }
+
+  const deliveryFeeKop = isDelivery
+    ? (subtotalKop >= BigInt(FREE_DELIVERY_KOP) ? BigInt(0) : BigInt(DELIVERY_FEE_KOP))
+    : BigInt(0);
+
+  const payNote = PAY_LABELS[input.paymentMethod] ?? PAY_LABELS.card;
+  const fullComment = [payNote, input.comment?.trim()].filter(Boolean).join(" · ");
+
+  const created = await db.$transaction(async (tx) => {
+    let customerId: string;
+    let bonusRedeemed = 0;
+    let bonusEarned = 0;
+
+    if (buyer) {
+      customerId = buyer.customerId;
+      const freshCust = await tx.customer.findUnique({
+        where: { id: customerId },
+        select: { id: true, bonusBalance: true, totalSpentKop: true, name: true },
+      });
+      if (!freshCust) throw unauthorized("Аккаунт не найден");
+      if (!freshCust.name && input.name) {
+        await tx.customer.update({ where: { id: customerId }, data: { name: input.name } });
+      }
+      const tier = computeLoyaltyTier(freshCust.totalSpentKop);
+      const subtotalRub = Math.floor(Number(subtotalKop) / 100);
+      if (input.useBonuses && freshCust.bonusBalance > 0) {
+        const maxRedeem = Math.min(freshCust.bonusBalance, Math.floor(subtotalRub * 0.5));
+        const requested = input.bonusAmount != null ? Math.min(input.bonusAmount, maxRedeem) : maxRedeem;
+        bonusRedeemed = Math.max(0, Math.floor(requested));
+        if (bonusRedeemed > 0) {
+          const dec = await tx.customer.updateMany({
+            where: { id: customerId, bonusBalance: { gte: bonusRedeemed } },
+            data: { bonusBalance: { decrement: bonusRedeemed } },
+          });
+          if (!dec.count) throw conflict("Недостаточно бонусов — обновите страницу");
+        }
+      }
+      const paidGoodsRub = Math.max(0, subtotalRub - bonusRedeemed);
+      bonusEarned = Math.floor(paidGoodsRub * (tier.pct / 100));
+    } else {
+      const existingGuest = await tx.customer.findFirst({ where: { phone }, select: { id: true } });
+      if (existingGuest) {
+        customerId = existingGuest.id;
+      } else {
+        const guest = await tx.customer.create({
+          data: {
+            name: input.name,
+            phone,
+            email: input.email ? normalizeContact("email", input.email) : null,
+            pdConsent: true,
+            pdConsentAt: new Date(),
+            tags: "сайт, гость",
+          },
+          select: { id: true },
+        });
+        customerId = guest.id;
+      }
+    }
+
+    const discountKop = BigInt(bonusRedeemed * 100);
+    const totalKop = subtotalKop - discountKop + deliveryFeeKop;
+
+    const order = await tx.order.create({
+      data: {
+        source: "SITE",
+        status: "NEW",
+        paymentStatus: "UNPAID",
+        legalEntityId: outlet.legalEntityId,
+        outletId: outlet.id,
+        customerId,
+        recipientName: input.name,
+        recipientPhone: phone,
+        isDelivery,
+        address: isDelivery ? input.address?.trim() ?? null : (outlet.address ?? "Самовывоз — ладно."),
+        deliveryFeeKop,
+        discountKop,
+        totalKop,
+        bonusRedeemed,
+        bonusEarned,
+        bonusCredited: false,
+        trackingToken: newTrackingToken(),
+        comment: fullComment,
+        lines: { create: lines },
+      },
+      select: orderSelect,
+    });
+    return order;
+  });
+
+  const updatedAccount = buyer
+    ? await db.storefrontAccount.findUnique({ where: { id: buyer.id }, select: accountSelect })
+    : null;
+
+  return {
+    order: formatSiteOrder(created),
+    user: updatedAccount ? formatSiteUser(updatedAccount) : null,
+  };
+}
+
+export async function listSiteOrders(buyer: LoadedAccount) {
+  const rows = await db.order.findMany({
+    where: { source: "SITE", customerId: buyer.customerId, deliverySimulation: false },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 50,
+    select: orderSelect,
+  });
+  return {
+    orders: rows.map(formatSiteOrder),
+    user: formatSiteUser(buyer),
+  };
+}
+
+export async function getSiteOrderById(
+  idOrNumber: string,
+  buyer: LoadedAccount | null,
+  opts: { token?: string | null; phone?: string | null }
+) {
+  const num = /^\d+$/.test(idOrNumber) ? Number(idOrNumber) : null;
+  const order = await db.order.findFirst({
+    where: num != null ? { number: num, deliverySimulation: false } : { id: idOrNumber, deliverySimulation: false },
+    select: orderSelect,
+  });
+  if (!order) throw notFound("Заказ не найден");
+
+  const ownsByAccount = !!(buyer && order.customerId && order.customerId === buyer.customerId);
+  const ownsByToken = !!(opts.token && order.trackingToken && opts.token === order.trackingToken);
+  let ownsByPhone = false;
+  if (opts.phone && order.recipientPhone) {
+    try {
+      ownsByPhone = normalizePhone(opts.phone) === normalizePhone(order.recipientPhone);
+    } catch {
+      ownsByPhone = false;
+    }
+  }
+  if (!ownsByAccount && !ownsByToken && !ownsByPhone) {
+    throw unauthorized("Нет доступа к этому заказу");
+  }
+
+  return { order: formatSiteOrder(order) };
+}
+
+/**
+ * Начисляет бонусы клиенту при переводе заказа в статус DONE (идемпотентно).
+ * Вызывается внутри транзакции смены статуса заказа / доставки в OS.
+ */
+export async function creditOrderBonusesTx(tx: Prisma.TransactionClient, orderId: string) {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: { id: true, customerId: true, bonusEarned: true, bonusCredited: true, totalKop: true },
+  });
+  if (!order || !order.customerId || order.bonusCredited) return;
+
+  const marked = await tx.order.updateMany({
+    where: { id: orderId, bonusCredited: false },
+    data: { bonusCredited: true },
+  });
+  if (!marked.count) return;
+
+  await tx.customer.update({
+    where: { id: order.customerId },
+    data: {
+      ...(order.bonusEarned > 0 ? { bonusBalance: { increment: order.bonusEarned } } : {}),
+      ...(order.totalKop > BigInt(0) ? { totalSpentKop: { increment: order.totalKop } } : {}),
+    },
+  });
+}

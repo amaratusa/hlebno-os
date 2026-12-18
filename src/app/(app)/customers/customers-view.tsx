@@ -8,7 +8,7 @@ import { formatDate } from "@/lib/dates";
 
 interface Row {
   id: string; name: string; phone: string | null; email: string | null; birthday: string | null; pdConsent: boolean; pdConsentAt: string | null; marketingConsent: boolean;
-  storefront?: {cardNumber:string}|null; tags: string | null; notes: string | null; _count: { orders: number }; [k: string]: unknown;
+  bonusBalance?: number; totalSpentKop?: number; storefront?: {cardNumber:string}|null; tags: string | null; notes: string | null; _count: { orders: number }; [k: string]: unknown;
 }
 
 export function CustomersView({ rows, canEdit, canOrder, q }: { rows: Row[]; canEdit: boolean; canOrder: boolean; q: string }) {
@@ -47,7 +47,13 @@ export function CustomersView({ rows, canEdit, canOrder, q }: { rows: Row[]; can
         { key: "name", header: "Клиент", sort: (r) => r.name, cell: (r) => (
           <div className="min-w-0"><div className="truncate font-medium">{r.name || "Без имени"}</div><div className="truncate text-xs text-muted-foreground">{[r.phone, r.email].filter(Boolean).join(" · ") || "контакты не хранятся"}</div></div>
         ) },
-        { key: "storefront", header: "Карта", hideSm: true, cell: (r) => r.storefront ? <Pill>Мякиш · {r.storefront.cardNumber}</Pill> : "—" },
+        { key: "storefront", header: "Карта", hideSm: true, cell: (r) => {
+          if (!r.storefront) return "—";
+          const spent = Math.floor(Number(r.totalSpentKop ?? 0) / 100);
+          const tier = spent >= 50000 ? "Про" : spent >= 15000 ? "Свой" : "Старт";
+          return <Pill>{tier} · {r.storefront.cardNumber}</Pill>;
+        } },
+        { key: "bonus", header: "Бонусы", align: "right", sort: (r) => Number(r.bonusBalance ?? 0), cell: (r) => <span className="num">{r.bonusBalance ? `${r.bonusBalance} ₽` : "0"}</span> },
         { key: "orders", header: "Заказов", align: "right", sort: (r) => r._count.orders, cell: (r) => <span className="num">{r._count.orders}</span> },
         { key: "tags", header: "Метки", hideSm: true, cell: (r) => <div className="flex flex-wrap gap-1">{(r.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean).map((t) => <Pill key={t}>{t}</Pill>)}</div> },
         { key: "pd", header: "Согласия", cell: (r) => (

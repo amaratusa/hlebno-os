@@ -13,6 +13,7 @@ import type { z } from "zod";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { isZoneGeometry } from "@/lib/delivery/geo";
 import * as deliv from "./delivery-ops";
+import { creditOrderBonusesTx } from "../site-api";
 
 // ── Клиенты (персональные данные — 152-ФЗ) ──
 export const customerDef: ResourceDef = {
@@ -222,8 +223,10 @@ const ORDER_FLOW: Record<string, string[]> = {
   CANCELLED: ["NEW"],
 };
 
-export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, reason?: string | null) {
-  assertPerm(ctx, "orders.edit");
+export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, reason?: string | null, opts?: { kitchen?: boolean }) {
+  // Экран кухни (KDS): пекарь (production.edit) тоже переводит заказ по кухонным статусам.
+  if (opts?.kitchen) assertAnyPerm(ctx, "orders.edit", "production.edit");
+  else assertPerm(ctx, "orders.edit");
   const o = await loadOrder(ctx, id);
   if (!ORDER_FLOW[o.status]?.includes(status)) throw conflict(`Нельзя перевести заказ из «${o.status}» в «${status}»`);
   if (status === "CANCELLED" && !reason && !o.cancelReason) throw conflict("Укажите причину отмены");
@@ -231,10 +234,12 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
   const pay = payOf(o);
   if (status === "CANCELLED" && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — отмените его на кассе («Заказы» → заказ → «Отменить с возвратом»), чтобы вернуть деньги чеком");
   if ((status === "DONE") && pay.prepaidKop > 0 && !o.settledAt) throw conflict("По заказу есть предоплата — выдайте его окончательным расчётом на кассе («Заказы» → заказ → «Выдать и рассчитать»)");
+  if (status === "DONE" && o.delivery && o.delivery.status !== "DELIVERED" && o.delivery.status !== "CANCELLED" && o.delivery.carrier === "OWN") deliv.assertCashCollected(o.delivery);
   await db.$transaction(async tx => {
     const u = await tx.order.updateMany({ where: { id, status: o.status }, data: { status: status as never, ...(status === "CANCELLED" ? { cancelReason: reason ?? o.cancelReason } : {}) } });
     if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
     await recomputeOrderPay(tx, id);
+    if (status === "DONE") await creditOrderBonusesTx(tx, id);
     if (o.delivery) {
       if (status === "CANCELLED") await tx.delivery.update({ where: { orderId: id }, data: { status: "CANCELLED", deliveredAt: null } });
       if (status === "DONE" && o.delivery.status !== "DELIVERED") await tx.delivery.update({ where: { orderId: id }, data: { status: "DELIVERED", deliveredAt: new Date() } });
@@ -243,7 +248,8 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
       }
     }
   });
-  await audit(ctx, "order.status", "order", id, { summary: `Заказ №${o.number}: ${o.status} → ${status}` });
+  await audit(ctx, "order.status", "order", id, { summary: `Заказ №${o.number}: ${o.status} → ${status}${opts?.kitchen ? " (экран кухни)" : ""}` });
+  if (opts?.kitchen && !can(ctx, "orders.view")) return { id, status };
   return getOrder(ctx, id);
 }
 
@@ -257,7 +263,7 @@ export async function deleteOrder(ctx: AuthCtx, id: string) {
   return { ok: true };
 }
 
-/** Заказ с сайта ХЛЕБНО (по ключу SITE_API_KEY). Идемпотентно по externalId. */
+/** Заказ с сайта ладно. (по ключу SITE_API_KEY). Идемпотентно по externalId. */
 export async function createSiteOrder(input: z.infer<typeof orderSchema> & { externalId: string; customer?: { name: string; phone?: string | null; email?: string | null; pdConsent: boolean } }) {
   const existing = await db.order.findUnique({ where: { externalId: input.externalId } });
   if (existing?.deliverySimulation) throw conflict("Этот внешний идентификатор зарезервирован");
@@ -308,8 +314,10 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
   await assertOutlet(ctx, d.order.outletId, d.order.legalEntityId);
   const full = can(ctx, "delivery.edit");
   if (!full) {
-    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason });
+    return deliv.applyCourierStatus(ctx, id, { status: input.status, comment: input.comment, problemReason: input.problemReason, expectedStatus: input.expectedStatus });
   }
+  deliv.assertExpectedDeliveryStatus(d, input.expectedStatus);
+  if (input.status === "DELIVERED" && d.status !== "DELIVERED" && d.carrier === "OWN") deliv.assertCashCollected(d);
   if (full && input.courierId) {
     if (!d.order.outletId) throw badRequest("Сначала выберите точку заказа");
     const u = await db.user.findFirst({
@@ -335,6 +343,7 @@ export async function updateDelivery(ctx: AuthCtx, id: string, input: z.infer<ty
     if (next) {
       const updated = await tx.order.updateMany({ where: { id: d.orderId, status: d.order.status }, data: { status: next } });
       if (!updated.count) throw conflict("Заказ изменился — обновите страницу");
+      if (next === "DONE") await creditOrderBonusesTx(tx, d.orderId);
     }
     return tx.delivery.update({ where: { id }, data });
   });

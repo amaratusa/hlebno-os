@@ -1,4 +1,4 @@
-name: Хлебно Касса (Windows)
+name: ладно. Касса (Windows)
 
 # Вручную (Actions → Run workflow) или по тегу kassa-v*. Сборка .exe на windows-latest; ничего не публикуется:
 # по тегу установщик прикладывается к ЧЕРНОВИКУ релиза, который нужно выпустить вручную.
@@ -41,4 +41,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" --draft --title "Хлебно Касса ${GITHUB_REF_NAME#kassa-v}" --notes "Черновик. Проверьте установщик и выпустите вручную." release/*.exe release/latest.yml release/*.blockmap
+          gh release create "${GITHUB_REF_NAME}" --draft --title "ладно. Касса ${GITHUB_REF_NAME#kassa-v}" --notes "Черновик. Проверьте установщик и выпустите вручную." release/*.exe release/latest.yml release/*.blockmap

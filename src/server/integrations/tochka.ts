@@ -45,13 +45,13 @@ interface TochkaTx {
 }
 
 /**
- * Загрузка выписки по счёту Точки в связанный счёт ХЛЕБНО OS. Выписка формируется асинхронно:
+ * Загрузка выписки по счёту Точки в связанный счёт ладно. OS. Выписка формируется асинхронно:
  * POST /statements → ожидание → GET /accounts/{id}/statements/{statementId}. Повторная загрузка
  * не создаёт дублей (ключ — transactionId).
  */
 export async function tochkaSyncStatement(p: { tochkaAccountId: string; accountId: string; from: string; to: string; userId: string }) {
   const acc = await db.account.findUnique({ where: { id: p.accountId } });
-  if (!acc) throw new Error("Счёт ХЛЕБНО OS не найден");
+  if (!acc) throw new Error("Счёт ладно. OS не найден");
   const init = await json<{ Data?: { Statement?: { statementId?: string } } }>(
     await request(`${base()}/statements`, {
       method: "POST", headers: headers(),

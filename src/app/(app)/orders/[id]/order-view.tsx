@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { useConfirm } from "@/components/kit/confirm";
 import { api } from "@/lib/api-client";
+import { humanizeApiError } from "@/lib/validation-messages";
+import { CashConfirm, cashPending } from "@/components/delivery/cash-confirm";
 import { OrderPayPanel, PayPills, useOrderCtx, type PosOrder } from "@/app/pos/parts/preorders";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
@@ -26,7 +28,7 @@ interface Order {
   lines: { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli?: number | null; priceKop: number; amountKop: number }[];
   prepaidKop?: number; orderedTotalKop?: number | null; assembledAt?: string | null;
   trackingToken?: string | null; cancelReason?: string | null;
-  delivery: { status: keyof typeof DELIVERY_STATUS_LABELS; carrier?: string; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
+  delivery: { id: string; status: keyof typeof DELIVERY_STATUS_LABELS; carrier?: string; cashToCollectKop?: number; cashCollectedKop?: number | null; cashCollectedAt?: string | null; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
 }
 
 /** «Оплата и расчёт»: предоплата, сборка по факту, выдача и отмена с возвратом — те же операции, что на кассе. */
@@ -48,14 +50,14 @@ function OrderPaySection({ orderId, outletId, onChanged }: { orderId: string; ou
   );
 }
 
-export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean }) {
+export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean; canDeliveryEdit?: boolean }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
   const closed = o.status === "DONE" || o.status === "CANCELLED";
   const aggregator = o.delivery?.carrier === "AGGREGATOR";
   const setStatus = async (status: string, msg: string, reason?: string) => {
-    try { await api("POST", `/orders/${o.id}/status`, { status, reason }); toast.success(msg); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+    try { await api("POST", `/orders/${o.id}/status`, { status, reason }); toast.success(msg); router.refresh(); } catch (e) { toast.error(humanizeApiError(e, "Ошибка")); }
   };
   const subtotal = o.lines.reduce((s, l) => s + l.amountKop, 0);
 
@@ -119,6 +121,9 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
                   {o.trackingToken && <div>Ссылка для гостя: <a className="text-olive break-all hover:underline" href={`/t/${o.trackingToken}`}>/t/{o.trackingToken.slice(0, 8)}…</a></div>}
                   {o.cancelReason && <div className="text-destructive">Отмена: {o.cancelReason}</div>}
                 </div>
+                {canDeliveryEdit && o.delivery && cashPending(o.delivery) && (
+                  <CashConfirm deliveryId={o.delivery.id} dueKop={Number(o.delivery.cashToCollectKop ?? 0)} collectedKop={o.delivery.cashCollectedAt ? o.delivery.cashCollectedKop ?? null : null} onDone={() => router.refresh()} />
+                )}
                 <Button size="sm" variant="outline" className="mt-3" asChild><Link href="/delivery">Управление доставкой</Link></Button>
               </Section>
             )}

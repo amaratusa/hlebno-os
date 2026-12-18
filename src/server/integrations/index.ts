@@ -51,7 +51,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
     notes: "Регламентированный учёт остаётся в 1С (ТЗ §8).",
   },
   {
-    key: "site", title: "Сайт ХЛЕБНО", description: "API каталога, цен, наличия и приёма заказов для интернет-магазина.",
+    key: "site", title: "Сайт ладно.", description: "API каталога, цен, наличия и приёма заказов для интернет-магазина.",
     env: ["SITE_API_KEY"], docs: "/api/openapi",
     configured: siteConfigured,
     capabilities: ["GET /api/v1/public/catalog", "POST /api/v1/public/orders", "GET /api/v1/public/orders/{externalId}"],
@@ -129,7 +129,7 @@ export async function runIntegrationAction(ctx: AuthCtx, key: string, action: st
     if (key === "tochka" && action === "balances") result = await tochkaBalances();
     else if (key === "tochka" && action === "statement") {
       const { tochkaAccountId, accountId, from, to } = body as Record<string, string>;
-      if (!tochkaAccountId || !accountId || !/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "")) throw badRequest("Укажите счёт Точки, счёт ХЛЕБНО OS и период");
+      if (!tochkaAccountId || !accountId || !/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "")) throw badRequest("Укажите счёт Точки, счёт ладно. OS и период");
       const acc = await db.account.findUnique({ where: { id: accountId } });
       if (!acc || !ctx.legalEntityIds.includes(acc.legalEntityId)) throw badRequest("Счёт недоступен");
       result = await tochkaSyncStatement({ tochkaAccountId, accountId, from, to, userId: ctx.user.id });
@@ -138,7 +138,7 @@ export async function runIntegrationAction(ctx: AuthCtx, key: string, action: st
       if (!organizationId) throw badRequest("Укажите организацию iiko");
       result = await iikoSyncCatalog(organizationId);
     } else if (key === "telegram" && action === "test") {
-      await telegramSend("ХЛЕБНО OS: тестовое сообщение. Уведомления настроены.");
+      await telegramSend("ладно. OS: тестовое сообщение. Уведомления настроены.");
       result = { ok: true };
     } else if (key === "telegram" && action === "digest") {
       const { dailyDigest } = await import("../services/ops/digest");

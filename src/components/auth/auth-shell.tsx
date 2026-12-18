@@ -3,9 +3,9 @@ export function AuthShell({ children, footer }: { children: React.ReactNode; foo
     <div className="grid min-h-dvh place-items-center bg-background px-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex items-center gap-2.5">
-          <span className="grid size-9 place-items-center rounded-lg bg-primary text-base font-bold text-primary-foreground">Х</span>
+          <span className="grid size-9 place-items-center rounded-lg bg-primary text-base font-bold text-primary-foreground">л</span>
           <div>
-            <div className="text-base font-semibold tracking-tight">ХЛЕБНО OS</div>
+            <div className="text-base font-semibold tracking-tight">ладно. OS</div>
             <div className="text-xs text-muted-foreground">Система управления сетью пекарен</div>
           </div>
         </div>
