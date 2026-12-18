@@ -29,6 +29,7 @@ export const MODULES: NavModule[] = [
   { slug: "tasks", title: "Задачи", href: "/tasks", icon: "ListTodo", status: "active", permission: "tasks.view", group: "main", hotkey: "g t" },
   { slug: "earnings", title: "Мой заработок", href: "/earnings", icon: "BadgeRussianRuble", status: "active", permission: "earnings.own", group: "main", hotkey: "g z" },
   { slug: "production", title: "Производство", href: "/production", icon: "Factory", status: "active", permission: "production.view", group: "operations", hotkey: "g p" },
+  { slug: "kds", title: "Кухня (KDS)", href: "/kds", icon: "ChefHat", status: "active", permission: "orders.view", anyOf: ["production.view"], group: "operations" },
   { slug: "recipes", title: "Технологические карты", href: "/recipes", icon: "ScrollText", status: "active", permission: "recipes.view", group: "operations" },
   { slug: "warehouse", title: "Склад", href: "/warehouse", icon: "Warehouse", status: "active", permission: "warehouse.view", anyOf: ["purchasing.view", "warehouse.writeoff"], group: "operations", hotkey: "g w" },
   { slug: "purchasing", title: "Закупки", href: "/purchasing", icon: "ClipboardList", status: "active", permission: "purchasing.view", group: "operations" },

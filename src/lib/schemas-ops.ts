@@ -49,6 +49,8 @@ export const productSchema = z.object({
   requiresMarking: z.boolean().default(false),
   isActive: z.boolean().default(true),
   showOnSite: z.boolean().default(false),
+  /// Готовится на кухне (показывать на экране кухни KDS).
+  needsKitchen: z.boolean().default(false),
   outletIds: z.array(z.string().max(40)).max(200).default([]),
   posColor: z.enum(["wheat", "rye", "olive", "berry", "sky", "plum", "mint", "cocoa"]).nullish().or(z.literal("")).transform((v) => (v ? v : null)),
   /** Пусто — в конец своей категории на кассе (при правке пустое значение оставляет прежний порядок). */

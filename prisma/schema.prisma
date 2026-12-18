@@ -818,6 +818,8 @@ model Product {
   requiresMarking Boolean          @default(false)
   isActive        Boolean          @default(true)
   showOnSite      Boolean          @default(false)
+  /// Готовится на кухне: позиция показывается на экране кухни (KDS).
+  needsKitchen    Boolean          @default(false)
   outletIds       String[]         @default([])
   /// Цвет плитки на кассе (ключ палитры) и порядок внутри группы.
   posColor        String?

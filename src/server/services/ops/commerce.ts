@@ -223,8 +223,10 @@ const ORDER_FLOW: Record<string, string[]> = {
   CANCELLED: ["NEW"],
 };
 
-export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, reason?: string | null) {
-  assertPerm(ctx, "orders.edit");
+export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, reason?: string | null, opts?: { kitchen?: boolean }) {
+  // Экран кухни (KDS): пекарь (production.edit) тоже переводит заказ по кухонным статусам.
+  if (opts?.kitchen) assertAnyPerm(ctx, "orders.edit", "production.edit");
+  else assertPerm(ctx, "orders.edit");
   const o = await loadOrder(ctx, id);
   if (!ORDER_FLOW[o.status]?.includes(status)) throw conflict(`Нельзя перевести заказ из «${o.status}» в «${status}»`);
   if (status === "CANCELLED" && !reason && !o.cancelReason) throw conflict("Укажите причину отмены");
@@ -246,7 +248,8 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
       }
     }
   });
-  await audit(ctx, "order.status", "order", id, { summary: `Заказ №${o.number}: ${o.status} → ${status}` });
+  await audit(ctx, "order.status", "order", id, { summary: `Заказ №${o.number}: ${o.status} → ${status}${opts?.kitchen ? " (экран кухни)" : ""}` });
+  if (opts?.kitchen && !can(ctx, "orders.view")) return { id, status };
   return getOrder(ctx, id);
 }
 
