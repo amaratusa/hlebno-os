@@ -240,6 +240,14 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
     if (!u.count) throw conflict("Заказ уже изменили — обновите страницу");
     await recomputeOrderPay(tx, id);
     if (status === "DONE") await creditOrderBonusesTx(tx, id);
+    if (o.isDelivery && status === "DELIVERING") {
+      // «Передан в доставку» — карточка в разделе «Доставка» тоже уходит в путь (или создаётся, если её не было).
+      if (!o.delivery) await tx.delivery.create({ data: { orderId: id, carrier: "OWN", status: "IN_TRANSIT", cashToCollectKop: BigInt(0) } });
+      else if (["PLANNED", "ASSIGNED", "PICKED_UP"].includes(o.delivery.status)) await tx.delivery.update({ where: { orderId: id }, data: { status: "IN_TRANSIT" } });
+    }
+    if (o.delivery && status === "READY" && o.status === "DELIVERING" && o.delivery.status === "IN_TRANSIT") {
+      await tx.delivery.update({ where: { orderId: id }, data: { status: o.delivery.courierId ? "ASSIGNED" : "PLANNED" } });
+    }
     if (o.delivery) {
       if (status === "CANCELLED") await tx.delivery.update({ where: { orderId: id }, data: { status: "CANCELLED", deliveredAt: null } });
       if (status === "DONE" && o.delivery.status !== "DELIVERED") await tx.delivery.update({ where: { orderId: id }, data: { status: "DELIVERED", deliveredAt: new Date() } });

@@ -596,6 +596,10 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
         trackingToken: newTrackingToken(),
         comment: fullComment,
         lines: { create: lines },
+        // Заказ с доставкой сразу попадает в раздел «Доставка»; наложенный платёж — только при оплате наличными.
+        ...(isDelivery
+          ? { delivery: { create: { carrier: "OWN", status: "PLANNED", cashToCollectKop: input.paymentMethod === "cash" ? totalKop : BigInt(0) } } }
+          : {}),
       },
       select: orderSelect,
     });
