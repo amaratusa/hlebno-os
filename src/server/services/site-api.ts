@@ -344,15 +344,27 @@ export async function logoutSiteAccount(req: NextRequest) {
 
 // ── 3. Заказы и статусы ──
 
-const ORDER_STATUS_META: Record<string, { label: string; stage: number }> = {
-  NEW: { label: "Принят", stage: 0 },
-  CONFIRMED: { label: "Подтверждён", stage: 0 },
-  IN_PRODUCTION: { label: "Готовится", stage: 1 },
-  READY: { label: "Готов", stage: 1 },
-  DELIVERING: { label: "В пути", stage: 2 },
-  DONE: { label: "Доставлен", stage: 3 },
-  CANCELLED: { label: "Отменён", stage: -1 },
-};
+function computeOrderStatusMeta(status: string, isDelivery: boolean, needsKitchen: boolean): { label: string; stage: number } {
+  switch (status) {
+    case "NEW":
+      return { label: "Оформлен", stage: 0 };
+    case "CONFIRMED":
+    case "IN_PRODUCTION":
+      return { label: needsKitchen ? "Печём" : "Собираем", stage: 1 };
+    case "READY":
+      return isDelivery
+        ? { label: "Собран", stage: 1 }
+        : { label: "Готов к выдаче", stage: 2 };
+    case "DELIVERING":
+      return { label: "В пути", stage: 2 };
+    case "DONE":
+      return { label: isDelivery ? "Доставлен" : "Выдан", stage: 3 };
+    case "CANCELLED":
+      return { label: "Отменён", stage: -1 };
+    default:
+      return { label: status, stage: 0 };
+  }
+}
 
 const orderSelect = {
   id: true,
@@ -390,7 +402,7 @@ const orderSelect = {
       qtyMilli: true,
       priceKop: true,
       amountKop: true,
-      product: { select: { siteSlug: true } },
+      product: { select: { siteSlug: true, needsKitchen: true } },
     },
   },
 } as const;
@@ -410,8 +422,9 @@ function formatSiteReview(r: { id: string; score: number; tags: string[]; commen
 }
 
 export function formatSiteOrder(o: LoadedOrder) {
-  const meta = ORDER_STATUS_META[o.status] ?? { label: o.status, stage: 0 };
-  const statusLabel = o.status === "DONE" && !o.isDelivery ? "Выдан" : meta.label;
+  const needsKitchen = o.lines.some((l) => Boolean(l.product?.needsKitchen));
+  const meta = computeOrderStatusMeta(o.status, o.isDelivery, needsKitchen);
+  const statusLabel = meta.label;
   const total = Math.round(Number(o.totalKop) / 100);
   const deliveryFee = Math.round(Number(o.deliveryFeeKop) / 100);
   const discount = Math.round(Number(o.discountKop) / 100);
@@ -423,6 +436,7 @@ export function formatSiteOrder(o: LoadedOrder) {
     status: o.status,
     statusLabel,
     stage: meta.stage,
+    needsKitchen,
     paymentStatus: o.paymentStatus,
     method: o.isDelivery ? "delivery" : "pickup",
     address: o.address,
@@ -574,9 +588,15 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
       const paidGoodsRub = Math.max(0, subtotalRub - bonusRedeemed);
       bonusEarned = Math.floor(paidGoodsRub * (tier.pct / 100));
     } else {
-      const existingGuest = await tx.customer.findFirst({ where: { phone }, select: { id: true } });
+      const existingGuest = await tx.customer.findFirst({
+        where: { phone },
+        select: { id: true, totalSpentKop: true },
+      });
       if (existingGuest) {
         customerId = existingGuest.id;
+        const tier = computeLoyaltyTier(existingGuest.totalSpentKop);
+        const subtotalRub = Math.floor(Number(subtotalKop) / 100);
+        bonusEarned = Math.floor(subtotalRub * (tier.pct / 100));
       } else {
         const guest = await tx.customer.create({
           data: {
@@ -686,20 +706,42 @@ export async function getSiteOrderById(
 export async function creditOrderBonusesTx(tx: Prisma.TransactionClient, orderId: string) {
   const order = await tx.order.findUnique({
     where: { id: orderId },
-    select: { id: true, customerId: true, bonusEarned: true, bonusCredited: true, totalKop: true },
+    select: {
+      id: true,
+      status: true,
+      customerId: true,
+      bonusEarned: true,
+      bonusCredited: true,
+      totalKop: true,
+      deliveryFeeKop: true,
+    },
   });
-  if (!order || !order.customerId || order.bonusCredited) return;
+  if (!order || !order.customerId || order.bonusCredited || order.status === "CANCELLED") return;
+
+  let earned = order.bonusEarned;
+  if (earned <= 0 && order.totalKop > BigInt(0)) {
+    const cust = await tx.customer.findUnique({
+      where: { id: order.customerId },
+      select: { totalSpentKop: true },
+    });
+    if (cust) {
+      const tier = computeLoyaltyTier(cust.totalSpentKop);
+      const goodsKop = order.totalKop > order.deliveryFeeKop ? order.totalKop - order.deliveryFeeKop : BigInt(0);
+      const goodsRub = Math.floor(Number(goodsKop) / 100);
+      earned = Math.floor(goodsRub * (tier.pct / 100));
+    }
+  }
 
   const marked = await tx.order.updateMany({
     where: { id: orderId, bonusCredited: false },
-    data: { bonusCredited: true },
+    data: { bonusCredited: true, ...(earned > order.bonusEarned ? { bonusEarned: earned } : {}) },
   });
   if (!marked.count) return;
 
   await tx.customer.update({
     where: { id: order.customerId },
     data: {
-      ...(order.bonusEarned > 0 ? { bonusBalance: { increment: order.bonusEarned } } : {}),
+      ...(earned > 0 ? { bonusBalance: { increment: earned } } : {}),
       ...(order.totalKop > BigInt(0) ? { totalSpentKop: { increment: order.totalKop } } : {}),
     },
   });
