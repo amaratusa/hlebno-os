@@ -61,7 +61,8 @@ export function siteJson(req: NextRequest, data: unknown, status = 200) {
 
 export function siteError(req: NextRequest, err: unknown) {
   if (err instanceof AppError) {
-    return siteJson(req, { error: err.message }, err.status);
+    const extra = err.details && typeof err.details === "object" && !Array.isArray(err.details) ? (err.details as Record<string, unknown>) : {};
+    return siteJson(req, { error: err.message, ...extra }, err.status);
   }
   if (err instanceof z.ZodError) {
     return siteJson(req, { error: err.issues[0]?.message ?? "Проверьте введённые данные" }, 400);
@@ -373,6 +374,15 @@ const orderSelect = {
   createdAt: true,
   updatedAt: true,
   customerId: true,
+  review: {
+    select: {
+      id: true,
+      score: true,
+      tags: true,
+      comment: true,
+      createdAt: true,
+    },
+  },
   lines: {
     select: {
       productId: true,
@@ -388,6 +398,16 @@ const orderSelect = {
 type LoadedOrder = NonNullable<
   Awaited<ReturnType<typeof db.order.findUnique<{ where: { id: string }; select: typeof orderSelect }>>>
 >;
+
+function formatSiteReview(r: { id: string; score: number; tags: string[]; comment: string | null; createdAt: Date }) {
+  return {
+    id: r.id,
+    score: r.score,
+    tags: r.tags,
+    comment: r.comment,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
 
 export function formatSiteOrder(o: LoadedOrder) {
   const meta = ORDER_STATUS_META[o.status] ?? { label: o.status, stage: 0 };
@@ -419,6 +439,7 @@ export function formatSiteOrder(o: LoadedOrder) {
     trackingToken: o.trackingToken,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
+    review: o.review ? formatSiteReview(o.review) : null,
     items: o.lines.map((l) => ({
       productId: l.productId,
       slug: l.product?.siteSlug ?? l.productId ?? "",
@@ -682,4 +703,88 @@ export async function creditOrderBonusesTx(tx: Prisma.TransactionClient, orderId
       ...(order.totalKop > BigInt(0) ? { totalSpentKop: { increment: order.totalKop } } : {}),
     },
   });
+}
+
+const submitReviewSchema = z.object({
+  score: z.number().int("Оценка должна быть целым числом").min(1, "Оценка от 1 до 5").max(5, "Оценка от 1 до 5"),
+  tags: z.array(z.string().trim().min(1).max(64, "Слишком длинный тег")).max(10, "Максимум 10 тегов").optional().default([]),
+  comment: z.string().trim().max(500, "Комментарий до 500 символов").optional().nullable(),
+});
+
+export async function submitSiteOrderReview(
+  idOrNumber: string,
+  buyer: LoadedAccount | null,
+  opts: { token?: string | null },
+  raw: unknown
+) {
+  const input = submitReviewSchema.parse(raw);
+  const num = /^\d+$/.test(idOrNumber) ? Number(idOrNumber) : null;
+  const order = await db.order.findFirst({
+    where: num != null ? { number: num, deliverySimulation: false } : { id: idOrNumber, deliverySimulation: false },
+    select: {
+      id: true,
+      customerId: true,
+      status: true,
+      trackingToken: true,
+      review: { select: { id: true, score: true, tags: true, comment: true, createdAt: true } },
+      delivery: { select: { id: true, ratingScore: true } },
+    },
+  });
+  if (!order) throw notFound("Заказ не найден");
+
+  if (buyer) {
+    if (!order.customerId || order.customerId !== buyer.customerId) {
+      throw forbidden("Нет доступа к этому заказу");
+    }
+  } else if (!(opts.token && order.trackingToken && opts.token === order.trackingToken)) {
+    throw unauthorized("Требуется вход в аккаунт");
+  }
+
+  if (order.status !== "DONE") {
+    throw badRequest("Оценить можно только доставленный или выданный заказ");
+  }
+
+  if (order.review) {
+    throw new AppError(409, "Отзыв уже отправлен", "already_reviewed", {
+      review: formatSiteReview(order.review),
+    });
+  }
+
+  const tags = [...new Set(input.tags)];
+  const comment = input.comment && input.comment.length > 0 ? input.comment : null;
+
+  try {
+    const created = await db.$transaction(async (tx) => {
+      const rev = await tx.orderReview.create({
+        data: {
+          orderId: order.id,
+          customerId: order.customerId,
+          score: input.score,
+          tags,
+          comment,
+        },
+        select: { id: true, score: true, tags: true, comment: true, createdAt: true },
+      });
+      if (order.delivery && order.delivery.ratingScore == null) {
+        await tx.delivery.update({
+          where: { id: order.delivery.id },
+          data: { ratingScore: input.score, ratingAt: new Date() },
+        });
+      }
+      return rev;
+    });
+    return { ok: true, review: formatSiteReview(created) };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === "P2002") {
+      const existing = await db.orderReview.findUnique({
+        where: { orderId: order.id },
+        select: { id: true, score: true, tags: true, comment: true, createdAt: true },
+      });
+      throw new AppError(409, "Отзыв уже отправлен", "already_reviewed", {
+        review: existing ? formatSiteReview(existing) : null,
+      });
+    }
+    throw err;
+  }
 }

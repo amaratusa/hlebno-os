@@ -28,6 +28,7 @@ interface Order {
   lines: { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli?: number | null; priceKop: number; amountKop: number }[];
   prepaidKop?: number; orderedTotalKop?: number | null; assembledAt?: string | null;
   trackingToken?: string | null; cancelReason?: string | null;
+  review?: { id: string; score: number; tags: string[]; comment: string | null; createdAt: string } | null;
   delivery: { id: string; status: keyof typeof DELIVERY_STATUS_LABELS; carrier?: string; cashToCollectKop?: number; cashCollectedKop?: number | null; cashCollectedAt?: string | null; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
 }
 
@@ -110,6 +111,19 @@ export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit }: 
               {o.outlet && <p className="mt-2 text-sm text-muted-foreground">Точка: {o.outlet.name}</p>}
               {o.comment && <p className="mt-3 border-t pt-3 text-sm">{o.comment}</p>}
             </Section>
+            {o.review && (
+              <Section padded title="Отзыв клиента" actions={<Pill tone={o.review.score >= 4 ? "olive" : o.review.score === 3 ? "warning" : "danger"}>{["", "😣", "😕", "😐", "🙂", "😍"][o.review.score] ?? "⭐"} {o.review.score}/5</Pill>}>
+                <div className="space-y-2 text-sm">
+                  <div className="text-xs text-muted-foreground">Оставлен {formatDateTime(o.review.createdAt)}</div>
+                  {o.review.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {o.review.tags.map((t) => <Pill key={t} tone="neutral">{t}</Pill>)}
+                    </div>
+                  )}
+                  {o.review.comment && <p className="border-t pt-2">{o.review.comment}</p>}
+                </div>
+              </Section>
+            )}
             {o.isDelivery && (
               <Section padded title="Доставка" actions={o.delivery && <Pill tone={o.delivery.status === "DELIVERED" ? "olive" : o.delivery.status === "FAILED" ? "danger" : "info"}>{DELIVERY_STATUS_LABELS[o.delivery.status]}</Pill>}>
                 <div className="space-y-1 text-sm">

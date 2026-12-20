@@ -98,6 +98,7 @@ const orderInclude = {
   promoCode: { select: { id: true, code: true } },
   lines: true,
   delivery: { include: { courier: { select: { id: true, name: true } } } },
+  review: { select: { id: true, score: true, tags: true, comment: true, createdAt: true } },
   ...orderPayInclude,
 } as const;
 

@@ -1292,6 +1292,7 @@ model Customer {
   updatedAt        DateTime  @updatedAt
 
   orders Order[]
+  reviews OrderReview[]
   storefront StorefrontAccount?
 
   @@index([phone])
@@ -1375,12 +1376,33 @@ model Order {
   delivery Delivery?
   payments OrderPayment[]
   receipts PosReceipt[]
+  review   OrderReview?
 
   @@unique([number])
   @@index([status])
   @@index([outletId, createdAt])
   @@index([customerId])
   @@index([createdAt])
+}
+
+
+/// Отзыв клиента с сайта о доставленном заказе (однократный, без редактирования).
+model OrderReview {
+  id         String    @id @default(cuid())
+  orderId    String    @unique
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  /// Оценка от 1 до 5.
+  score      Int
+  /// Выбранные теги («что понравилось» / «что пошло не так»).
+  tags       String[]  @default([])
+  comment    String?
+  createdAt  DateTime  @default(now())
+
+  @@index([customerId])
+  @@index([createdAt])
+  @@index([score])
 }
 
 model OrderLine {
