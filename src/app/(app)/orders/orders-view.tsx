@@ -13,6 +13,7 @@ import { formatDateTime } from "@/lib/dates";
 import { options, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
 import { ORDER_TONE } from "./shared";
 import { CarrierBadge, SourceBadge } from "@/components/delivery/source-badge";
+import { DueTimeBadge } from "@/components/orders/due-time-badge";
 
 interface Row {
   id: string; number: number; status: keyof typeof ORDER_STATUS_LABELS; source: keyof typeof ORDER_SOURCE_LABELS; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS;
@@ -50,7 +51,7 @@ export function OrdersView({ rows, canEdit }: { rows: Row[]; canEdit: boolean })
           empty={<EmptyState icon={<Receipt />} title="Заказов нет" description="Создайте заказ вручную. Заказы с сайта появятся здесь после подключения API сайта (ключ SITE_API_KEY)." action={add} />}
           columns={[
             { key: "n", header: "№", sort: (r) => r.number, cell: (r) => <span className="num font-medium">{r.number}</span> },
-            { key: "due", header: "К сроку", sort: (r) => r.dueAt ?? r.createdAt, cell: (r) => <span className="num">{r.dueAt ? formatDateTime(r.dueAt) : <span className="text-muted-foreground">—</span>}</span> },
+            { key: "due", header: "К сроку", sort: (r) => r.dueAt ?? r.createdAt, cell: (r) => r.dueAt ? <DueTimeBadge dueAt={r.dueAt} status={r.status} isDelivery={r.isDelivery} variant="compact" /> : <span className="text-muted-foreground">Сразу</span> },
             { key: "c", header: "Клиент / позиции", cell: (r) => (
               <div className="min-w-0 max-w-[340px]"><div className="truncate">{r.customer?.name ?? "Без клиента"}{r.isDelivery && <Pill tone="info" className="ml-1.5">доставка</Pill>}</div><div className="truncate text-xs text-muted-foreground">{r.lines.map((l) => l.name).join(", ")}</div></div>
             ) },

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { DueTimeBadge } from "@/components/orders/due-time-badge";
 
 type Line = { id: string; name: string; qty: number; qtyText: string; unit: string; needsKitchen: boolean };
 type KdsOrder = {
@@ -262,7 +263,7 @@ export function KdsView({ canChangeStatus, userName }: { canChangeStatus: boolea
             {o.fulfillment === "DELIVERY" ? "Доставка" : "Самовывоз"}
           </span>
           {o.status === "CONFIRMED" && <span className="rounded-full bg-muted px-2 py-0.5">Подтверждён</span>}
-          {o.dueAt && <span className="rounded-full bg-muted px-2 py-0.5">к {mskTime(o.dueAt)}</span>}
+          {o.dueAt && <DueTimeBadge dueAt={o.dueAt} status={o.status} isDelivery={o.fulfillment === "DELIVERY"} needsKitchen={o.hasKitchenItems} variant="compact" />}
           {o.outlet && <span className="truncate text-muted-foreground">{o.outlet.name}</span>}
         </div>
         <ul className="space-y-1.5 px-3 py-2">

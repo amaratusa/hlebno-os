@@ -16,6 +16,7 @@ import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, formatQty, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
 import { CarrierBadge, SourceBadge } from "@/components/delivery/source-badge";
+import { DueTimeBadge } from "@/components/orders/due-time-badge";
 import { OrderForm, type OrderOpts } from "../order-form";
 import { NEXT, ORDER_TONE } from "../shared";
 
@@ -81,6 +82,7 @@ export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit }: 
           </>
         )}
       />
+      {o.dueAt && <DueTimeBadge dueAt={o.dueAt} status={o.status} isDelivery={o.isDelivery} variant="banner" />}
       {edit && opts ? (
         <OrderForm initial={o} opts={opts} onDone={() => setEdit(false)} />
       ) : (

@@ -371,6 +371,7 @@ const orderSelect = {
   number: true,
   status: true,
   paymentStatus: true,
+  dueAt: true,
   isDelivery: true,
   address: true,
   recipientName: true,
@@ -451,6 +452,7 @@ export function formatSiteOrder(o: LoadedOrder) {
     bonusEarned: o.bonusEarned,
     bonusCredited: o.bonusCredited,
     trackingToken: o.trackingToken,
+    dueAt: o.dueAt ? o.dueAt.toISOString() : null,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
     review: o.review ? formatSiteReview(o.review) : null,
@@ -477,6 +479,7 @@ const createOrderSchema = z.object({
   email: z.string().trim().max(254).optional().nullable(),
   address: z.string().trim().max(300).optional().nullable(),
   comment: z.string().trim().max(500).optional().nullable(),
+  dueAt: z.string().trim().max(64).optional().nullable(),
   paymentMethod: z.enum(["card", "sbp", "cash"]).default("card"),
   useBonuses: z.boolean().default(false),
   bonusAmount: z.number().int().min(0).optional(),
@@ -552,6 +555,16 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
   const deliveryFeeKop = isDelivery
     ? (subtotalKop >= BigInt(FREE_DELIVERY_KOP) ? BigInt(0) : BigInt(DELIVERY_FEE_KOP))
     : BigInt(0);
+
+  let dueAt: Date | null = null;
+  if (input.dueAt) {
+    const parsed = new Date(input.dueAt);
+    if (Number.isNaN(parsed.getTime())) throw badRequest("Некорректное время выдачи");
+    const nowMs = Date.now();
+    if (parsed.getTime() < nowMs - 5 * 60_000) throw badRequest("Выбранное время уже прошло — выберите более поздний слот");
+    if (parsed.getTime() > nowMs + 7 * 86400_000) throw badRequest("Можно выбрать время в пределах 7 дней");
+    dueAt = parsed;
+  }
 
   const payNote = PAY_LABELS[input.paymentMethod] ?? PAY_LABELS.card;
   const fullComment = [payNote, input.comment?.trim()].filter(Boolean).join(" · ");
@@ -634,6 +647,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
         bonusRedeemed,
         bonusEarned,
         bonusCredited: false,
+        dueAt,
         trackingToken: newTrackingToken(),
         comment: fullComment,
         lines: { create: lines },
