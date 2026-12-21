@@ -1,3 +1,4 @@
+import { creditOrderBonusesTx } from "./site-api";
 import { assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
@@ -397,6 +398,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
         out.push(ref.id);
       }
       await tx.order.update({ where: { id: order.id }, data: { status: "DONE", settledAt: now } });
+      await creditOrderBonusesTx(tx, order.id);
       if (order.delivery && order.delivery.status !== "DELIVERED") await tx.delivery.update({ where: { orderId: order.id }, data: { status: "DELIVERED", deliveredAt: now } });
       await recomputeOrderPay(tx, order.id);
       return out;

@@ -1,3 +1,4 @@
+import { creditOrderBonusesTx } from "../site-api";
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
 import { audit } from "../../audit";
@@ -258,7 +259,10 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
     if (["READY", "CONFIRMED", "IN_PRODUCTION"].includes(d.order.status)) await db.order.update({ where: { id: d.orderId }, data: { status: "DELIVERING" } });
   }
   if (input.status === "DELIVERED" && d.order.status !== "CANCELLED" && !(Number(d.order.prepaidKop) > 0 && !d.order.settledAt)) {
-    await db.order.update({ where: { id: d.orderId }, data: { status: "DONE" } });
+    await db.$transaction(async (tx) => {
+      await tx.order.update({ where: { id: d.orderId }, data: { status: "DONE" } });
+      await creditOrderBonusesTx(tx, d.orderId);
+    });
   }
   if (input.status === "DELIVERED") await accrueDeliveryPay(id);
   await audit(ctx, "delivery.updated", "delivery", id, { summary: `Заказ №${d.order.number}: ${d.status} → ${upd.status}` });
@@ -543,7 +547,10 @@ export async function emulatorAdvance(ctx: AuthCtx, orderId: string, status: Agg
   const current = toAggregatorStatus(o.status, o.delivery?.status ?? null);
   if (!AGGREGATOR_FLOW[current].includes(status)) throw conflict(`Нельзя перевести статус агрегатора из «${current}» в «${status}»: только соседний шаг`);
   const next = fromAggregatorStatus(status);
-  await db.order.update({ where: { id: o.id }, data: { status: next.order as never, ...(status === "CANCELLED" ? { cancelReason: o.cancelReason ?? "Отмена из эмулятора агрегатора" } : {}) } });
+  await db.$transaction(async (tx) => {
+    await tx.order.update({ where: { id: o.id }, data: { status: next.order as never, ...(status === "CANCELLED" ? { cancelReason: o.cancelReason ?? "Отмена из эмулятора агрегатора" } : {}) } });
+    if (next.order === "DONE") await creditOrderBonusesTx(tx, o.id);
+  });
   if (o.delivery && next.delivery) {
     await db.delivery.update({
       where: { id: o.delivery.id },

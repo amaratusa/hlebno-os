@@ -710,7 +710,7 @@ export async function getSiteOrderById(
     throw unauthorized("Нет доступа к этому заказу");
   }
 
-  return { order: formatSiteOrder(order) };
+  return { order: formatSiteOrder(order), user: buyer ? formatSiteUser(buyer) : null };
 }
 
 /**
