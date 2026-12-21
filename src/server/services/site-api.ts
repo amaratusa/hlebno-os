@@ -306,14 +306,9 @@ export async function loginSiteAccount(raw: unknown) {
   const identifier = (input.login || input.email || input.phone || "").trim();
   if (!identifier) throw badRequest("Укажите email или телефон");
 
-  let where: { email: string } | { phone: string };
-  if (identifier.includes("@")) {
-    where = { email: normalizeContact("email", identifier) };
-  } else {
-    where = { phone: normalizePhone(identifier) };
-  }
-
-  const acc = await db.storefrontAccount.findUnique({ where, select: accountSelect });
+  const acc = identifier.includes("@")
+    ? await db.storefrontAccount.findUnique({ where: { email: normalizeContact("email", identifier) }, select: accountSelect })
+    : await findStorefrontAccountByNormalizedPhone(db, normalizePhone(identifier));
   if (!acc || !acc.passwordHash) {
     await dummyVerify(input.password);
     throw unauthorized("Неверный логин или пароль");
@@ -332,6 +327,167 @@ export async function loginSiteAccount(raw: unknown) {
   });
 
   return { token, user: formatSiteUser(acc) };
+}
+
+
+async function findCustomerByNormalizedPhone(
+  tx: Prisma.TransactionClient | typeof db,
+  normalizedPhone: string,
+) {
+  const exact = await tx.customer.findFirst({
+    where: { phone: normalizedPhone },
+    select: { id: true, name: true, email: true, phone: true, pdConsent: true, bonusBalance: true, totalSpentKop: true },
+  });
+  if (exact) return exact;
+  const last10 = normalizedPhone.replace(/\D/g, "").slice(-10);
+  if (last10.length !== 10) return null;
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Customer"
+    WHERE right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = ${last10}
+    ORDER BY "createdAt" ASC
+    LIMIT 1
+  `;
+  if (!rows[0]?.id) return null;
+  return tx.customer.findUnique({
+    where: { id: rows[0].id },
+    select: { id: true, name: true, email: true, phone: true, pdConsent: true, bonusBalance: true, totalSpentKop: true },
+  });
+}
+
+async function findStorefrontAccountByNormalizedPhone(
+  tx: Prisma.TransactionClient | typeof db,
+  normalizedPhone: string,
+) {
+  const exact = await tx.storefrontAccount.findUnique({
+    where: { phone: normalizedPhone },
+    select: accountSelect,
+  });
+  if (exact) return exact;
+  const last10 = normalizedPhone.replace(/\D/g, "").slice(-10);
+  if (last10.length !== 10) return null;
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "StorefrontAccount"
+    WHERE right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = ${last10}
+    ORDER BY "createdAt" ASC
+    LIMIT 1
+  `;
+  if (!rows[0]?.id) return null;
+  return tx.storefrontAccount.findUnique({
+    where: { id: rows[0].id },
+    select: accountSelect,
+  });
+}
+
+const phoneLoginSchema = z.object({
+  phone: z.string().trim().min(1, "Укажите телефон"),
+  code: z.string().trim().min(1, "Введите код").max(12),
+  name: z.string().trim().max(80).optional().nullable(),
+});
+
+export async function loginSiteByPhone(raw: unknown) {
+  const input = phoneLoginSchema.parse(raw);
+  const rawEnv = process.env.SITE_DEMO_SMS_CODE;
+  const expectedCode = rawEnv !== undefined ? rawEnv.trim() : "1234";
+  if (!expectedCode || expectedCode.toLowerCase() === "disabled") {
+    throw forbidden("Вход по демо-коду отключён");
+  }
+  if (input.code !== expectedCode) {
+    throw unauthorized("Неверный код. Для демо введите " + expectedCode);
+  }
+
+  const phone = normalizePhone(input.phone);
+  const cleanName = input.name?.trim() || "";
+  const token = randomBytes(32).toString("base64url");
+  const now = new Date();
+
+  const { acc, created } = await db.$transaction(async (tx) => {
+    let account = await findStorefrontAccountByNormalizedPhone(tx, phone);
+    let isNew = false;
+
+    if (!account) {
+      const existingCust = await findCustomerByNormalizedPhone(tx, phone);
+      if (existingCust) {
+        if (!existingCust.pdConsent) throw forbidden("Доступ к аккаунту отозван");
+        const byCust = await tx.storefrontAccount.findUnique({
+          where: { customerId: existingCust.id },
+          select: accountSelect,
+        });
+        if (byCust) {
+          if (!byCust.phone) {
+            account = await tx.storefrontAccount.update({
+              where: { id: byCust.id },
+              data: { phone },
+              select: accountSelect,
+            });
+          } else {
+            account = byCust;
+          }
+        } else {
+          account = await tx.storefrontAccount.create({
+            data: {
+              customerId: existingCust.id,
+              email: existingCust.email || null,
+              phone,
+              cardNumber: "LD-" + randomBytes(4).toString("hex").toUpperCase(),
+              consentVersion: "qa-2026-12",
+            },
+            select: accountSelect,
+          });
+        }
+      } else {
+        isNew = true;
+        account = await tx.storefrontAccount.create({
+          data: {
+            phone,
+            cardNumber: "LD-" + randomBytes(4).toString("hex").toUpperCase(),
+            consentVersion: "qa-2026-12",
+            customer: {
+              create: {
+                name: cleanName || "Гость",
+                phone,
+                pdConsent: true,
+                pdConsentAt: now,
+                bonusBalance: WELCOME_BONUS,
+                totalSpentKop: BigInt(0),
+                tags: "сайт",
+              },
+            },
+          },
+          select: accountSelect,
+        });
+      }
+    }
+
+    if (!account.customer.pdConsent) throw forbidden("Доступ к аккаунту отозван");
+
+    if (cleanName && (!account.customer.name || account.customer.name === "Гость")) {
+      await tx.customer.update({
+        where: { id: account.customerId },
+        data: { name: cleanName },
+      });
+      account = {
+        ...account,
+        customer: { ...account.customer, name: cleanName },
+      };
+    }
+
+    await tx.storefrontSession.create({
+      data: {
+        accountId: account.id,
+        tokenHash: tokenHash(token),
+        expiresAt: new Date(Date.now() + SITE_SESSION_TTL_SEC * 1000),
+      },
+    });
+
+    return { acc: account, created: isNew };
+  });
+
+  return {
+    token,
+    user: formatSiteUser(acc),
+    created,
+    welcomeBonus: created ? WELCOME_BONUS : 0,
+  };
 }
 
 export async function logoutSiteAccount(req: NextRequest) {
@@ -601,10 +757,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
       const paidGoodsRub = Math.max(0, subtotalRub - bonusRedeemed);
       bonusEarned = Math.floor(paidGoodsRub * (tier.pct / 100));
     } else {
-      const existingGuest = await tx.customer.findFirst({
-        where: { phone },
-        select: { id: true, totalSpentKop: true },
-      });
+      const existingGuest = await findCustomerByNormalizedPhone(tx, phone);
       if (existingGuest) {
         customerId = existingGuest.id;
         const tier = computeLoyaltyTier(existingGuest.totalSpentKop);
