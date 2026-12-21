@@ -199,10 +199,10 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
 
       {!closed && (
         <div className="grid grid-cols-2 gap-2">
-          {!legacyPaid && remaining > 0 && <Button className="h-11 min-w-0 rounded-xl px-2.5 text-xs sm:px-4 sm:text-sm" disabled={!hasShift || !!busy} onClick={() => { setAmount(kopToStr(remaining)); setDlg("prepay"); }}><Wallet className="shrink-0" /> <span className="truncate">Предоплата</span></Button>}
-          <Button variant="outline" className="h-11 min-w-0 rounded-xl px-2.5 text-xs sm:px-4 sm:text-sm" disabled={!!busy} onClick={() => setDlg("assemble")}><PackageCheck className="shrink-0" /> <span className="truncate">{order.assembledAt ? "Пересобрать" : "Собрать по факту"}</span></Button>
-          <Button className="h-11 min-w-0 rounded-xl px-2.5 text-xs sm:px-4 sm:text-sm" disabled={!hasShift || !!busy} onClick={() => setDlg("settle")}><CheckCircle2 className="shrink-0" /> <span className="truncate">Выдать заказ</span></Button>
-          <Button variant="outline" className="h-11 min-w-0 rounded-xl px-2.5 text-xs text-destructive sm:px-4 sm:text-sm" disabled={!hasShift || !!busy} onClick={() => setDlg("cancel")}><Ban className="shrink-0" /> <span className="truncate">Отменить</span></Button>
+          {!legacyPaid && remaining > 0 && <Button className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm" disabled={!hasShift || !!busy} onClick={() => { setAmount(kopToStr(remaining)); setDlg("prepay"); }}><Wallet className="shrink-0" /> <span className="truncate">Предоплата</span></Button>}
+          <Button variant="outline" className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm" disabled={!!busy} onClick={() => setDlg("assemble")}><PackageCheck className="shrink-0" /> <span className="truncate">{order.assembledAt ? "Пересобрать" : "Собрать по факту"}</span></Button>
+          <Button className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm" disabled={!hasShift || !!busy} onClick={() => setDlg("settle")}><CheckCircle2 className="shrink-0" /> <span className="truncate">Выдать заказ</span></Button>
+          <Button variant="outline" className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs text-destructive sm:text-sm" disabled={!hasShift || !!busy} onClick={() => setDlg("cancel")}><Ban className="shrink-0" /> <span className="truncate">Отменить</span></Button>
         </div>
       )}
       {busy && <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {busy}</p>}
@@ -466,7 +466,7 @@ export function PreordersSheet({
 
   return (
     <Sheet open={open} onOpenChange={(o) => { if (!o) { setSelId(null); setSel(null); } onOpenChange(o); }}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
+      <SheetContent side="right" className="flex !w-full !max-w-full flex-col gap-0 p-0 sm:!max-w-lg">
         <SheetHeader className="border-b p-4 pr-12">
           <SheetTitle className="flex items-center gap-2">
             {cur && <button type="button" onClick={() => setSelId(null)} className="rounded-md p-1 hover:bg-muted" aria-label="К списку заказов"><ArrowLeft className="size-4" /></button>}
@@ -505,9 +505,9 @@ export function PreordersSheet({
             </div>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4">
             {!cur ? <div className="p-6 text-center"><Loader2 className="mx-auto animate-spin text-muted-foreground" /></div> : (
-              <div className="grid gap-4">
+              <div className="grid min-w-0 gap-4">
                 <div className="flex flex-wrap items-center gap-2"><PayPills order={cur} />{cur.isDelivery && <Pill tone="info">Доставка</Pill>}{cur.source === "SITE" && <Pill>С сайта</Pill>}</div>
                 {cur.dueAt && (
                   <div className="[&>div]:mb-0">
