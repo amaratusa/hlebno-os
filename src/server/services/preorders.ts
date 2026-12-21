@@ -26,7 +26,7 @@ const FULL_INCLUDE = {
   customer: { select: { id: true, name: true, phone: true } },
   zone: true,
   promoCode: { select: { id: true, code: true, discountBp: true } },
-  lines: { include: { product: { select: { isWeighted: true, unit: true } } }, orderBy: { id: "asc" } },
+  lines: { include: { product: { select: { isWeighted: true, unit: true, needsKitchen: true } } }, orderBy: { id: "asc" } },
   delivery: true,
   ...orderPayInclude,
 } satisfies Prisma.OrderInclude;
@@ -43,11 +43,13 @@ function posOrderDto(o: OrderFull) {
   const { zone, promoCode, ...rest } = o;
   return {
     ...orderView({ ...rest }),
+    needsKitchen: o.lines.some((l) => !!l.product?.needsKitchen),
     zone: zone ? { id: zone.id, name: zone.name, priceKop: Number(zone.priceKop), freeFromKop: zone.freeFromKop == null ? null : Number(zone.freeFromKop) } : null,
     promoCode: promoCode ? { id: promoCode.id, code: promoCode.code, discountBp: promoCode.discountBp ?? null } : null,
     lines: o.lines.map((l) => ({
       id: l.id, productId: l.productId, name: l.name, qtyMilli: l.qtyMilli, packedQtyMilli: l.packedQtyMilli, priceKop: Number(l.priceKop), amountKop: Number(l.amountKop),
       isWeighted: !!(l.product?.isWeighted || l.product?.unit === "кг"),
+      needsKitchen: !!l.product?.needsKitchen,
     })),
   };
 }

@@ -14,7 +14,9 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Pill } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
+import { formatDateTime } from "@/lib/dates";
 import { formatRub } from "@/lib/money";
+import { playNewOrderChime, unlockPosAudio } from "@/lib/pos/sound";
 import { priceCart } from "@/lib/pos/calc";
 import { modifiersLabel, selectionKey } from "@/lib/pos/modifiers";
 import { EmulatorScale, SerialScaleStub } from "@/lib/pos/devices";
@@ -35,7 +37,7 @@ import { ApprovalDialog, CloseShiftDialog, DiscountDialog, LockScreen, MoneyDial
 import { DisplayPairDialog, type DisplaySession } from "./parts/display-pair";
 import { PaymentDialog, type PayInput } from "./parts/payment";
 import { ReceiptStatus, ReceiptsSheet } from "./parts/receipts";
-import { PreordersSheet } from "./parts/preorders";
+import { PreordersSheet, type PosOrderRow } from "./parts/preorders";
 import { SmartPanel, type Insights } from "./parts/smart";
 import { displaySuggestion } from "@/lib/pos/display-content";
 import { CoachStrip } from "./parts/coach";
@@ -67,6 +69,10 @@ export function PosApp() {
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [receiptsKey, setReceiptsKey] = useState(0);
   const [ordersOpen, setOrdersOpen] = useState(false);
+  const [focusOrderId, setFocusOrderId] = useState<string | null>(null);
+  const [newOrdersCount, setNewOrdersCount] = useState(0);
+  const [liveOrderToasts, setLiveOrderToasts] = useState<PosOrderRow[]>([]);
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const [demoHidden, setDemoHidden] = useState(() => typeof window !== "undefined" && window.sessionStorage.getItem("hos_pos_demo_banner") === "0");
   const [xShift, setXShift] = useState<Shift | null>(null);
   const [xPrinting, setXPrinting] = useState(false);
@@ -214,6 +220,76 @@ export function PosApp() {
     const t = setInterval(() => void refreshStock(), 30_000);
     return () => { clearTimeout(first); clearInterval(t); };
   }, [outletId, refreshStock, cashierId, shiftKey, stockBoot]);
+
+  // Разблокировка Web Audio при первом взаимодействии с кассой
+  useEffect(() => {
+    const unlock = () => unlockPosAudio();
+    window.addEventListener("pointerdown", unlock, { passive: true, once: true });
+    window.addEventListener("keydown", unlock, { passive: true, once: true });
+    window.addEventListener("touchstart", unlock, { passive: true, once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      window.removeEventListener("touchstart", unlock);
+    };
+  }, []);
+
+  const syncPolledOrders = useCallback((rows: PosOrderRow[], notifyNew: boolean) => {
+    setNewOrdersCount(rows.filter((r) => r.status === "NEW").length);
+    const prev = knownOrderIdsRef.current;
+    if (!prev) {
+      knownOrderIdsRef.current = new Set(rows.map((r) => r.id));
+      return;
+    }
+    const arrived = notifyNew ? rows.filter((r) => r.status === "NEW" && !prev.has(r.id)) : [];
+    for (const r of rows) prev.add(r.id);
+    if (arrived.length > 0) {
+      playNewOrderChime();
+      setLiveOrderToasts((cur) => {
+        const existing = new Set(cur.map((x) => x.id));
+        const fresh = arrived.filter((x) => !existing.has(x.id));
+        return [...fresh, ...cur].slice(0, 3);
+      });
+    }
+  }, []);
+
+  // Фоновый поллинг входящих предзаказов раз в 9 секунд с учётом видимости вкладки
+  useEffect(() => {
+    knownOrderIdsRef.current = null;
+    let alive = true;
+    if (!outletId) {
+      const reset = setTimeout(() => {
+        if (!alive) return;
+        setNewOrdersCount(0);
+        setLiveOrderToasts([]);
+      }, 0);
+      return () => { alive = false; clearTimeout(reset); };
+    }
+    const poll = async (allowNotify: boolean) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      try {
+        const rows = await api<PosOrderRow[]>("GET", `/pos/orders?outletId=${outletId}`);
+        if (alive) syncPolledOrders(rows, allowNotify);
+      } catch {
+        // тихо игнорируем сетевые сбои при фоновом поллинге
+      }
+    };
+    const first = setTimeout(() => {
+      if (!alive) return;
+      setNewOrdersCount(0);
+      setLiveOrderToasts([]);
+      void poll(false);
+    }, 0);
+    const timer = setInterval(() => void poll(true), 9_000);
+    const onVis = () => { if (document.visibilityState === "visible") void poll(true); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      alive = false;
+      clearTimeout(first);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [outletId, syncPolledOrders]);
 
   // ── Офлайн-очередь ──
   const syncQueue = useCallback(async () => {
@@ -778,7 +854,18 @@ export function PosApp() {
             <Button variant="ghost" className="h-9 shrink-0 px-2 text-xs sm:text-sm" onClick={changeCashier} title="Сменить кассира">Сменить<span className="hidden xl:inline">&nbsp;кассира</span></Button>
           </div>
           <PanelButtons nav={nav} unread={unread} onOpen={openPanel} className="hidden sm:flex" />
-          <Button variant="outline" className="h-9 px-2.5" disabled={!outletId} onClick={() => setOrdersOpen(true)} aria-label="Предзаказы"><ClipboardList /><span className="hidden lg:inline">Заказы</span></Button>
+          <Button variant="outline" className="relative h-9 px-2.5" disabled={!outletId} onClick={() => setOrdersOpen(true)} aria-label="Предзаказы">
+            <ClipboardList />
+            <span className="hidden lg:inline">Заказы</span>
+            {newOrdersCount > 0 && (
+              <span
+                data-testid="pos-new-orders-badge"
+                className="num inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-semibold leading-none text-destructive-foreground"
+              >
+                {newOrdersCount > 99 ? "99+" : newOrdersCount}
+              </span>
+            )}
+          </Button>
           <Button variant="outline" className="h-9 px-2.5" onClick={() => setReceiptsOpen(true)} aria-label="Чеки"><ReceiptIcon /><span className="hidden sm:inline">Чеки</span></Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" className="h-9 px-2.5" aria-label="Меню кассы"><Menu /><ChevronDown className="hidden sm:block" /></Button></DropdownMenuTrigger>
@@ -915,7 +1002,70 @@ export function PosApp() {
         onRotate={() => { setDisplayBusy(true); void ensureDisplay(true).catch((e) => toast.error(e instanceof Error ? e.message : "Не удалось обновить код")).finally(() => setDisplayBusy(false)); }}
       />
       <PaymentDialog open={payOpen} totalKop={priced.totalKop} pay={payApi} onClose={() => setPayOpen(false)} onPay={checkout} />
-      {outletId && <PreordersSheet open={ordersOpen} onOpenChange={setOrdersOpen} outletId={outletId} onChanged={() => { void refreshShift(); void refreshStock(); setReceiptsKey((k) => k + 1); }} />}
+      {liveOrderToasts.length > 0 && (
+        <div
+          data-testid="pos-new-order-toasts"
+          className="pointer-events-none fixed right-3 top-16 left-3 z-50 flex flex-col items-end gap-2 sm:left-auto sm:w-96"
+        >
+          {liveOrderToasts.map((o) => (
+            <div
+              key={o.id}
+              data-testid={`pos-new-order-toast-${o.id}`}
+              className="pointer-events-auto w-full rounded-2xl border border-primary/30 bg-card p-3.5 shadow-xl ring-1 ring-black/5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                    <span className="inline-block size-2 rounded-full bg-destructive" />
+                    <span>Новый заказ №{o.number}</span>
+                    {o.source === "SITE" && <Pill tone="info">С сайта</Pill>}
+                  </div>
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    {o.customer?.name ?? "Без клиента"} · <span className="num font-semibold text-foreground">{formatRub(o.totalKop)}</span>
+                  </div>
+                  {o.dueAt && (
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      Выдача: <span className="font-medium text-foreground">{formatDateTime(o.dueAt)}</span>
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLiveOrderToasts((cur) => cur.filter((x) => x.id !== o.id))}
+                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label="Закрыть уведомление"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <div className="mt-2.5 flex items-center justify-end gap-2">
+                <Button
+                  size="sm"
+                  className="h-8 rounded-lg px-3 text-xs"
+                  onClick={() => {
+                    setLiveOrderToasts((cur) => cur.filter((x) => x.id !== o.id));
+                    setFocusOrderId(o.id);
+                    setOrdersOpen(true);
+                  }}
+                >
+                  Открыть
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {outletId && (
+        <PreordersSheet
+          open={ordersOpen}
+          onOpenChange={setOrdersOpen}
+          outletId={outletId}
+          focusOrderId={focusOrderId}
+          onFocusOrderHandled={() => setFocusOrderId(null)}
+          onOrdersLoaded={(rows) => syncPolledOrders(rows, false)}
+          onChanged={() => { void refreshShift(); void refreshStock(); setReceiptsKey((k) => k + 1); }}
+        />
+      )}
       <ReceiptsSheet open={receiptsOpen} onOpenChange={setReceiptsOpen} shiftId={shift?.id ?? null} outletId={outletId} reloadKey={receiptsKey} onRefund={doRefund} onRetry={doRetry} onCancel={doCancel} />
       <XReportDialog shift={xShift} onClose={() => setXShift(null)} onPrint={printX} printing={xPrinting} />
       {closeOpen && shift && <CloseShiftDialog shift={shift} onClose={() => setCloseOpen(false)} onConfirm={closeShift} />}
