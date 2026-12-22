@@ -172,10 +172,14 @@ export async function finalizeTelegramAuthLogin(challenge: {
   }
 }
 
+function codeCopyKeyboard(code: string): Record<string, unknown> {
+  return { inline_keyboard: [[{ text: "Скопировать код", copy_text: { text: code } }]] };
+}
+
 function formatCodeMessage(code: string): string {
   return (
     `Ваш код для входа на сайт <b>ладно.</b>:\n\n` +
-    `<code>${code}</code>\n\n` +
+    `<pre>${code}</pre>\n\n` +
     `Код действует 10 минут. Никому его не сообщайте.`
   );
 }
@@ -227,7 +231,7 @@ export async function requestSiteTelegramCode(raw: unknown) {
   });
 
   if (link?.telegramChatId && isSiteTgBotTokenConfigured()) {
-    const sent = await sendSiteTelegramMessage(link.telegramChatId, formatCodeMessage(code));
+    const sent = await sendSiteTelegramMessage(link.telegramChatId, formatCodeMessage(code), codeCopyKeyboard(code));
     if (sent.ok) {
       await db.storefrontChallenge.update({
         where: { id: challengeId },
@@ -382,10 +386,16 @@ async function issueFreshCodeAndSend(challengeId: string, chatId: string, remove
       attempts: 0,
     },
   });
+  if (removeKeyboard) {
+    // Telegram can't combine remove_keyboard and inline_keyboard in one message:
+    // send a short service message that removes the reply keyboard, then delete it.
+    const cleanup = await sendSiteTelegramMessage(chatId, "Номер получен ✅", { remove_keyboard: true });
+    if (cleanup.ok && cleanup.messageId) await deleteSiteTelegramMessage(chatId, cleanup.messageId);
+  }
   const sent = await sendSiteTelegramMessage(
     chatId,
     formatCodeMessage(code),
-    removeKeyboard ? { remove_keyboard: true } : undefined,
+    codeCopyKeyboard(code),
   );
   if (sent.ok) {
     await db.storefrontChallenge.update({
