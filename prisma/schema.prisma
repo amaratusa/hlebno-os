@@ -2884,3 +2884,167 @@ model StorefrontRateLimitBucket {
 
   @@index([resetAt])
 }
+
+// ───────────────────────── Операционные блоки (Точка, ХАССП, Меркурий/ЧЗ, Алерты) ─────────────────────────
+
+model BankPaymentDraft {
+  id               String    @id @default(cuid())
+  legalEntityId    String
+  accountId        String?
+  supplierId       String?
+  recipientName    String
+  recipientInn     String?
+  recipientKpp     String?
+  recipientAccount String?
+  recipientBik     String?
+  recipientBank    String?
+  amountKop        BigInt
+  purpose          String
+  status           String    @default("DRAFT")
+  externalId       String?
+  createdById      String?
+  sentAt           DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([legalEntityId, createdAt])
+}
+
+model HaccpEquipment {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  name          String
+  kind          String         @default("FRIDGE")
+  minTempC      Float
+  maxTempC      Float
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  logs          HaccpTempLog[]
+
+  @@index([legalEntityId])
+}
+
+model HaccpTempLog {
+  id             String         @id @default(cuid())
+  legalEntityId  String
+  equipmentId    String
+  equipment      HaccpEquipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  date           DateTime       @db.Date
+  period         String
+  tempC          Float
+  isAlert        Boolean        @default(false)
+  comment        String?
+  recordedById   String?
+  recordedByName String?
+  createdAt      DateTime       @default(now())
+
+  @@index([legalEntityId, date])
+  @@index([equipmentId, date])
+}
+
+model HaccpHealthLog {
+  id            String   @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  employeeId    String
+  employeeName  String
+  date          DateTime @db.Date
+  status        String   @default("ADMITTED")
+  noSymptoms    Boolean  @default(true)
+  noSkinIssues  Boolean  @default(true)
+  signedBy      String
+  comment       String?
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  @@index([legalEntityId, date])
+}
+
+model HaccpChecklistTemplate {
+  id            String            @id @default(cuid())
+  legalEntityId String
+  kind          String
+  title         String
+  items         Json
+  isActive      Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  runs          HaccpChecklistRun[]
+
+  @@index([legalEntityId])
+}
+
+model HaccpChecklistRun {
+  id              String                 @id @default(cuid())
+  legalEntityId   String
+  templateId      String
+  template        HaccpChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  date            DateTime               @db.Date
+  kind            String
+  title           String
+  items           Json
+  completedCount  Int                    @default(0)
+  totalCount      Int                    @default(0)
+  completedAt     DateTime?
+  completedById   String?
+  completedByName String?
+  createdAt       DateTime               @default(now())
+
+  @@index([legalEntityId, date])
+}
+
+model MercuryVsd {
+  id                 String    @id @default(cuid())
+  legalEntityId      String
+  uuid               String    @unique
+  supplierName       String
+  supplierInn        String?
+  productName        String
+  volume             String
+  batchCode          String?
+  productionDate     DateTime? @db.Date
+  expiryDate         DateTime? @db.Date
+  status             String    @default("PENDING")
+  extinguishedAt     DateTime?
+  extinguishedById   String?
+  extinguishedByName String?
+  comment            String?
+  isMock             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+
+  @@index([legalEntityId, status])
+}
+
+model ChestnyZnakCode {
+  id            String    @id @default(cuid())
+  legalEntityId String
+  gtin          String
+  serial        String
+  rawCode       String    @unique
+  productName   String
+  category      String    @default("DAIRY")
+  productId     String?
+  status        String    @default("IN_STOCK")
+  receiptId     String?
+  soldAt        DateTime?
+  retiredAt     DateTime?
+  retiredReason String?
+  retiredById   String?
+  isMock        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+
+  @@index([legalEntityId, status])
+}
+
+model OwnerAlertLog {
+  id             String   @id @default(cuid())
+  legalEntityId  String
+  eventType      String
+  chatId         String?
+  message        String
+  deliveryStatus String
+  errorText      String?
+  createdAt      DateTime @default(now())
+
+  @@index([legalEntityId, createdAt])
+}
