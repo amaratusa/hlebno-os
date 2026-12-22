@@ -385,6 +385,11 @@ const phoneLoginSchema = z.object({
 });
 
 export async function loginSiteByPhone(raw: unknown) {
+  if (process.env.SITE_TG_BOT_TOKEN?.trim()) {
+    const { verifySiteTelegramCode } = await import("@/server/site/telegram-auth");
+    return verifySiteTelegramCode(raw);
+  }
+
   const input = phoneLoginSchema.parse(raw);
   const rawEnv = process.env.SITE_DEMO_SMS_CODE;
   const expectedCode = rawEnv !== undefined ? rawEnv.trim() : "1234";
@@ -397,6 +402,10 @@ export async function loginSiteByPhone(raw: unknown) {
 
   const phone = normalizePhone(input.phone);
   const cleanName = input.name?.trim() || "";
+  return issueSitePhoneSession(phone, cleanName);
+}
+
+export async function issueSitePhoneSession(phone: string, cleanName: string) {
   const token = randomBytes(32).toString("base64url");
   const now = new Date();
 
@@ -488,6 +497,22 @@ export async function loginSiteByPhone(raw: unknown) {
     created,
     welcomeBonus: created ? WELCOME_BONUS : 0,
   };
+}
+
+const updateMeSchema = z.object({
+  name: z.string().trim().min(2, "Введите имя").max(80),
+});
+
+export async function updateSiteAccountName(req: NextRequest, raw: unknown) {
+  const acc = await getSiteSessionAccount(req);
+  if (!acc) throw unauthorized("Войдите в аккаунт");
+  const input = updateMeSchema.parse(raw);
+  await db.customer.update({
+    where: { id: acc.customerId },
+    data: { name: input.name },
+  });
+  const updated = { ...acc, customer: { ...acc.customer, name: input.name } };
+  return { ok: true, user: formatSiteUser(updated) };
 }
 
 export async function logoutSiteAccount(req: NextRequest) {

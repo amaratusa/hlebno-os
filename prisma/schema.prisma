@@ -2848,16 +2848,33 @@ model StorefrontSession {
 }
 
 model StorefrontChallenge {
-  id             String   @id
+  id             String    @id
   channel        String
   contact        String
   accountId      String?
   codeHash       String
   consentVersion String?
+  linkToken      String?   @unique
+  sentAt         DateTime?
   expiresAt      DateTime
-  attempts       Int      @default(0)
-  used           Boolean  @default(false)
+  attempts       Int       @default(0)
+  used           Boolean   @default(false)
   @@index([expiresAt])
+  @@index([channel, contact, used])
+}
+
+model SiteTelegramLink {
+  id                String   @id @default(cuid())
+  phone             String?  @unique
+  telegramChatId    String   @unique
+  telegramUserId    String
+  telegramUsername  String?
+  telegramFirstName String?
+  pendingLinkToken  String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([pendingLinkToken])
 }
 
 model StorefrontRateLimitBucket {
