@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import {
-  formatSiteUser,
+  formatSiteUserFull,
   getSiteSessionAccount,
   siteError,
   siteJson,
@@ -13,7 +13,7 @@ export const OPTIONS = siteOptions;
 export async function GET(req: NextRequest) {
   try {
     const acc = await getSiteSessionAccount(req);
-    return siteJson(req, { user: acc ? formatSiteUser(acc) : null });
+    return siteJson(req, { user: acc ? await formatSiteUserFull(acc) : null });
   } catch (err) {
     return siteError(req, err);
   }

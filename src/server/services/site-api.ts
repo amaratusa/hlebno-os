@@ -133,7 +133,7 @@ type LoadedAccount = NonNullable<
   Awaited<ReturnType<typeof db.storefrontAccount.findUnique<{ where: { id: string }; select: typeof accountSelect }>>>
 >;
 
-export function formatSiteUser(acc: LoadedAccount) {
+export function formatSiteUser(acc: LoadedAccount, telegram: SiteTelegramInfo = EMPTY_TG) {
   const tier = computeLoyaltyTier(acc.customer.totalSpentKop);
   const totalSpent = Math.floor(Number(acc.customer.totalSpentKop) / 100);
   return {
@@ -146,7 +146,30 @@ export function formatSiteUser(acc: LoadedAccount) {
     bonusBalance: acc.customer.bonusBalance,
     totalSpent,
     tier,
+    telegram,
   };
+}
+
+export type SiteTelegramInfo = { linked: boolean; username: string | null; firstName: string | null; linkedAt: string | null };
+const EMPTY_TG: SiteTelegramInfo = { linked: false, username: null, firstName: null, linkedAt: null };
+
+export async function getSiteTelegramInfo(phone: string | null | undefined): Promise<SiteTelegramInfo> {
+  if (!phone) return EMPTY_TG;
+  const link = await db.siteTelegramLink.findUnique({
+    where: { phone },
+    select: { telegramUsername: true, telegramFirstName: true, createdAt: true },
+  });
+  if (!link) return EMPTY_TG;
+  return {
+    linked: true,
+    username: link.telegramUsername?.replace(/^@/, "") || null,
+    firstName: link.telegramFirstName || null,
+    linkedAt: link.createdAt.toISOString(),
+  };
+}
+
+export async function formatSiteUserFull(acc: LoadedAccount) {
+  return formatSiteUser(acc, await getSiteTelegramInfo(acc.phone));
 }
 
 export async function getSiteSessionAccount(req: NextRequest): Promise<LoadedAccount | null> {
@@ -292,7 +315,7 @@ export async function registerSiteAccount(raw: unknown) {
     return created;
   });
 
-  return { token, user: formatSiteUser(acc), welcomeBonus: WELCOME_BONUS };
+  return { token, user: await formatSiteUserFull(acc), welcomeBonus: WELCOME_BONUS };
 }
 
 const loginSchema = z.object({
@@ -327,7 +350,7 @@ export async function loginSiteAccount(raw: unknown) {
     },
   });
 
-  return { token, user: formatSiteUser(acc) };
+  return { token, user: await formatSiteUserFull(acc) };
 }
 
 
@@ -494,7 +517,7 @@ export async function issueSitePhoneSession(phone: string, cleanName: string) {
 
   return {
     token,
-    user: formatSiteUser(acc),
+    user: await formatSiteUserFull(acc),
     created,
     welcomeBonus: created ? WELCOME_BONUS : 0,
   };
@@ -513,7 +536,7 @@ export async function updateSiteAccountName(req: NextRequest, raw: unknown) {
     data: { name: input.name },
   });
   const updated = { ...acc, customer: { ...acc.customer, name: input.name } };
-  return { ok: true, user: formatSiteUser(updated) };
+  return { ok: true, user: await formatSiteUserFull(updated) };
 }
 
 export async function logoutSiteAccount(req: NextRequest) {
@@ -846,7 +869,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
 
   return {
     order: formatSiteOrder(created),
-    user: updatedAccount ? formatSiteUser(updatedAccount) : null,
+    user: updatedAccount ? await formatSiteUserFull(updatedAccount) : null,
   };
 }
 
@@ -859,7 +882,7 @@ export async function listSiteOrders(buyer: LoadedAccount) {
   });
   return {
     orders: rows.map(formatSiteOrder),
-    user: formatSiteUser(buyer),
+    user: await formatSiteUserFull(buyer),
   };
 }
 
@@ -889,7 +912,7 @@ export async function getSiteOrderById(
     throw unauthorized("Нет доступа к этому заказу");
   }
 
-  return { order: formatSiteOrder(order), user: buyer ? formatSiteUser(buyer) : null };
+  return { order: formatSiteOrder(order), user: buyer ? await formatSiteUserFull(buyer) : null };
 }
 
 /**
