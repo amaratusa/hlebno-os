@@ -1,4 +1,5 @@
 import { notifyOwnerLowReview } from "@/server/ops/owner-alerts";
+import { syncOrderTelegramStatus } from "@/server/site/telegram-order-status";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
@@ -862,6 +863,8 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
     });
     return order;
   });
+
+  await syncOrderTelegramStatus(created.id);
 
   const updatedAccount = buyer
     ? await db.storefrontAccount.findUnique({ where: { id: buyer.id }, select: accountSelect })

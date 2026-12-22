@@ -1,4 +1,5 @@
 import { creditOrderBonusesTx } from "../site-api";
+import { syncOrderTelegramStatus } from "@/server/site/telegram-order-status";
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
 import { audit } from "../../audit";
@@ -265,6 +266,7 @@ export async function applyCourierStatus(ctx: AuthCtx, id: string, input: { stat
     });
   }
   if (input.status === "DELIVERED") await accrueDeliveryPay(id);
+  if (["PICKED_UP", "IN_TRANSIT", "DELIVERED"].includes(input.status)) await syncOrderTelegramStatus(d.orderId);
   await audit(ctx, "delivery.updated", "delivery", id, { summary: `Заказ №${d.order.number}: ${d.status} → ${upd.status}` });
   return serialize(await loadDelivery(id));
 }

@@ -1,4 +1,5 @@
 import { creditOrderBonusesTx } from "./site-api";
+import { syncOrderTelegramStatus } from "@/server/site/telegram-order-status";
 import { assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
@@ -412,6 +413,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
     }
     throw e;
   }
+  await syncOrderTelegramStatus(order.id);
   await audit(ctx, "order.settled", "order", order.id, {
     summary: `Заказ №${order.number}: расчёт ${total / 100} ₽, зачтено предоплаты ${plan.offsetKop / 100} ₽, принято ${plan.dueKop / 100} ₽${plan.refundKop ? `, возврат переплаты ${plan.refundKop / 100} ₽` : ""}`,
   });
@@ -440,6 +442,7 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
   };
   if (state.prepaidKop <= 0) {
     await db.$transaction(cancelData);
+    await syncOrderTelegramStatus(order.id);
     await audit(ctx, "order.cancelled", "order", order.id, { summary: `Заказ №${order.number} отменён: ${input.reason}` });
     return { receipts: [], order: await orderDtoById(orderId), duplicate: false };
   }
@@ -479,6 +482,7 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
     }
     throw e;
   }
+  await syncOrderTelegramStatus(order.id);
   await audit(ctx, "order.cancelled", "order", order.id, { summary: `Заказ №${order.number} отменён, возврат предоплаты ${refund / 100} ₽: ${input.reason}` });
   const receipts = await finalize(actor, [id]);
   return { receipts, order: await orderDtoById(orderId), duplicate: false };

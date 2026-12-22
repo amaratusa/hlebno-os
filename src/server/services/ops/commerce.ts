@@ -1,4 +1,5 @@
 import { assignedOutlet, assertOutlet } from "../../auth/outlet-scope";
+import { syncOrderTelegramStatus } from "@/server/site/telegram-order-status";
 import { db } from "../../db";
 import { audit } from "../../audit";
 import { assertAnyPerm, assertPerm, can, type AuthCtx } from "../../auth/context";
@@ -257,6 +258,7 @@ export async function setOrderStatus(ctx: AuthCtx, id: string, status: string, r
       }
     }
   });
+  await syncOrderTelegramStatus(id);
   await audit(ctx, "order.status", "order", id, { summary: `Заказ №${o.number}: ${o.status} → ${status}${opts?.kitchen ? " (экран кухни)" : ""}` });
   if (opts?.kitchen && !can(ctx, "orders.view")) return { id, status };
   return getOrder(ctx, id);

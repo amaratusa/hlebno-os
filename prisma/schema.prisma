@@ -1366,6 +1366,9 @@ model Order {
   /// Сумма заказа до сборки по фактическому весу (заполняется при первой сборке).
   orderedTotalKop BigInt?
   assembledAt    DateTime?
+  /// Живой статус заказа в @ladno_agent: чат и сообщение, которое редактируется при смене статуса.
+  telegramChatId    String?
+  telegramMessageId Int?
   assembledById  String?
   /// Окончательный расчёт проведён (выручка признана).
   settledAt      DateTime?
