@@ -178,8 +178,8 @@ function codeCopyKeyboard(code: string): Record<string, unknown> {
 
 function formatCodeMessage(code: string): string {
   return (
-    `Ваш код для входа на сайт <b>ладно.</b>:\n\n` +
-    `<pre>${code}</pre>\n\n` +
+    `Ваш код для входа на сайт <b>ладно.</b>\n\n` +
+    `<code>${code}</code>\n\n` +
     `Код действует 10 минут. Никому его не сообщайте.`
   );
 }
