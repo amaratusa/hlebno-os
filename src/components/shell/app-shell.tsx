@@ -57,7 +57,8 @@ function NavList({ modules, collapsed, pathname, onNavigate, badges = {} }: { mo
           <div key={g} className="flex flex-col gap-0.5">
             {!collapsed && <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/80 uppercase">{GROUP_LABELS[g]}</div>}
             {items.map((m) => {
-              const active = m.href === "/" ? pathname === "/" : pathname === m.href || pathname.startsWith(m.href + "/");
+              const hasMoreSpecific = items.some((o) => o.href !== m.href && o.href.startsWith(m.href + "/") && (pathname === o.href || pathname.startsWith(o.href + "/")));
+              const active = m.href === "/" ? pathname === "/" : !hasMoreSpecific && (pathname === m.href || pathname.startsWith(m.href + "/"));
               const link = (
                 <Link
                   key={m.slug}

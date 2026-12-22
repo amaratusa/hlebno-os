@@ -73,6 +73,24 @@ export function verifySiteTelegramWebhookSecret(headerValue: string | null): boo
   return timingSafeEqual(a, b);
 }
 
+async function answerSiteCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
+  const token = process.env.SITE_TG_BOT_TOKEN?.trim() || process.env.LADNO_TG_BOT_TOKEN?.trim();
+  if (!token || !callbackQueryId) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        ...(text ? { text } : {}),
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (err) {
+    console.warn("[site-tg-auth] answerCallbackQuery failed:", err instanceof Error ? err.message : err);
+  }
+}
+
 async function sendSiteTelegramMessage(
   chatId: string,
   text: string,
@@ -283,8 +301,16 @@ type TelegramMessage = {
   contact?: { phone_number?: string; user_id?: number | string };
 };
 
+type TelegramCallbackQuery = {
+  id?: string;
+  from?: { id?: number | string; username?: string; first_name?: string };
+  message?: { chat?: { id?: number | string }; message_id?: number };
+  data?: string;
+};
+
 type TelegramUpdate = {
   message?: TelegramMessage;
+  callback_query?: TelegramCallbackQuery;
 };
 
 const SHARE_CONTACT_KEYBOARD = {
@@ -318,6 +344,48 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
   }
 
   const update = (rawUpdate && typeof rawUpdate === "object" ? rawUpdate : {}) as TelegramUpdate;
+
+  // 0) Handle inline button callbacks (unsubscribe / subscribe to promo broadcasts)
+  if (update.callback_query) {
+    const cb = update.callback_query;
+    const cbData = String(cb.data ?? "").trim();
+    const cbChatId =
+      cb.message?.chat?.id != null
+        ? String(cb.message.chat.id)
+        : cb.from?.id != null
+          ? String(cb.from.id)
+          : "";
+
+    if (cbData === "unsub_promo" && cbChatId) {
+      await db.siteTelegramLink.updateMany({
+        where: { telegramChatId: cbChatId },
+        data: { marketingOptOut: true, marketingOptOutAt: new Date() },
+      });
+      if (cb.id) await answerSiteCallbackQuery(cb.id, "Вы отписались от акций");
+      await sendSiteTelegramMessage(
+        cbChatId,
+        "Вы отписались от акций и рассылок <b>ладно.</b> Коды входа и уведомления по заказам продолжат приходить.\n\nВернуться можно командой /subscribe",
+      );
+      return { ok: true };
+    }
+
+    if (cbData === "sub_promo" && cbChatId) {
+      await db.siteTelegramLink.updateMany({
+        where: { telegramChatId: cbChatId },
+        data: { marketingOptOut: false, marketingOptOutAt: null },
+      });
+      if (cb.id) await answerSiteCallbackQuery(cb.id, "Подписка на акции включена");
+      await sendSiteTelegramMessage(
+        cbChatId,
+        "Вы снова подписаны на акции и рассылки <b>ладно.</b>\n\nОтписаться в любой момент можно командой /unsubscribe",
+      );
+      return { ok: true };
+    }
+
+    if (cb.id) await answerSiteCallbackQuery(cb.id);
+    return { ok: true };
+  }
+
   const msg = update.message;
   if (!msg || !msg.chat?.id || !msg.from?.id) {
     return { ok: true };

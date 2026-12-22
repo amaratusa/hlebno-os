@@ -2871,6 +2871,8 @@ model SiteTelegramLink {
   telegramUsername  String?
   telegramFirstName String?
   pendingLinkToken  String?
+  marketingOptOut   Boolean   @default(false)
+  marketingOptOutAt DateTime?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -3047,4 +3049,44 @@ model OwnerAlertLog {
   createdAt      DateTime @default(now())
 
   @@index([legalEntityId, createdAt])
+}
+
+// ───────────────────────── Telegram-рассылки (@ladno_agent) ─────────────────────────
+
+model TelegramBroadcast {
+  id              String                      @id @default(cuid())
+  title           String
+  body            String
+  imageUrl        String?
+  buttonLabel     String?
+  buttonUrl       String?
+  audienceType    String                      @default("ALL")
+  audienceFilter  Json?
+  status          String                      @default("DRAFT")
+  totalRecipients Int                         @default(0)
+  sentCount       Int                         @default(0)
+  failedCount     Int                         @default(0)
+  createdById     String?
+  sentAt          DateTime?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  deliveries TelegramBroadcastDelivery[]
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+model TelegramBroadcastDelivery {
+  id          String            @id @default(cuid())
+  broadcastId String
+  broadcast   TelegramBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  chatId      String
+  phone       String?
+  status      String
+  error       String?
+  sentAt      DateTime          @default(now())
+
+  @@index([broadcastId, sentAt])
+  @@index([chatId])
 }
