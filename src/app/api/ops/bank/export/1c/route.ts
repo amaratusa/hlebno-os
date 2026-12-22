@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/server/ops/api-auth";
 import { generate1CClientBankExchange } from "@/server/ops/bank";

@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/server/ops/api-auth";
 import { getComplianceDashboard } from "@/server/ops/compliance";

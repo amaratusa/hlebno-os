@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/server/db";
 import { requireApiAuth, toJsonSafe } from "@/server/ops/api-auth";

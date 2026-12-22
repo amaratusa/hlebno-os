@@ -1,3 +1,4 @@
+import { notifyOwnerLowReview } from "@/server/ops/owner-alerts";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
@@ -957,6 +958,8 @@ export async function submitSiteOrderReview(
     where: num != null ? { number: num, deliverySimulation: false } : { id: idOrNumber, deliverySimulation: false },
     select: {
       id: true,
+      number: true,
+      legalEntityId: true,
       customerId: true,
       status: true,
       trackingToken: true,

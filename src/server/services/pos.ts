@@ -1,3 +1,4 @@
+import { notifyOwnerRefund, notifyOwnerZReport } from "@/server/ops/owner-alerts";
 import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { assertUserDelegation } from "../auth/delegation";
@@ -456,6 +457,7 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
   } catch {
     console.error("[pos.recap] не удалось подвести итоги смены", done.id);
   }
+  void notifyOwnerZReport({ legalEntityId: sh.legalEntityId, shiftNumber: sh.number, netKop: totals.netKop, salesCount: totals.salesCount, diffKop: zReport.diffKop, cashierName: actor.cashier.user.name });
   return { shift: { ...shiftDto(done), consumption }, task: f.status === "PENDING" ? f.task : null, finance, recap };
 }
 
@@ -795,6 +797,7 @@ export async function cancelReceipt(actor: PosActor, id: string, input: z.infer<
     if (r.saleId) await tx.sale.delete({ where: { id: r.saleId } });
   });
   await audit(actor.cashier, "pos.receipt.cancelled", "posReceipt", id, { summary: `Аннулирован чек ${r.number} на ${Number(r.totalKop) / 100} ₽: ${input.reason}` });
+  void notifyOwnerRefund({ legalEntityId: r.legalEntityId, kind: "CANCEL", receiptNumber: r.number, amountKop: Number(r.totalKop), reason: input.reason, cashierName: actor.cashier.user.name });
   return receiptDto((await getReceiptFull(id))!);
 }
 

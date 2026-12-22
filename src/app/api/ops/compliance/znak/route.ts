@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/server/db";
 import { primaryLegalEntityId, requireApiAuth } from "@/server/ops/api-auth";
