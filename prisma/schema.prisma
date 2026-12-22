@@ -2859,6 +2859,9 @@ model StorefrontChallenge {
   expiresAt      DateTime
   attempts       Int       @default(0)
   used           Boolean   @default(false)
+  telegramChatId          String?
+  telegramMessageId       Int?
+  telegramPromptMessageId Int?
   @@index([expiresAt])
   @@index([channel, contact, used])
 }

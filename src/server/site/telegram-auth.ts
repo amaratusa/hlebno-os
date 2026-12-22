@@ -95,11 +95,11 @@ async function sendSiteTelegramMessage(
   chatId: string,
   text: string,
   replyMarkup?: Record<string, unknown>,
-): Promise<boolean> {
+): Promise<{ ok: boolean; messageId?: number }> {
   const token = process.env.SITE_TG_BOT_TOKEN?.trim();
   if (!token) {
     console.warn("[site-tg-auth] SITE_TG_BOT_TOKEN is not configured");
-    return false;
+    return { ok: false };
   }
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -116,12 +116,59 @@ async function sendSiteTelegramMessage(
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       console.warn(`[site-tg-auth] sendMessage failed: HTTP ${res.status} ${body.slice(0, 200)}`);
-      return false;
+      return { ok: false };
     }
-    return true;
+    const data = (await res.json().catch(() => null)) as { result?: { message_id?: number } } | null;
+    const messageId = typeof data?.result?.message_id === "number" ? data.result.message_id : undefined;
+    return { ok: true, messageId };
   } catch (err) {
     console.warn("[site-tg-auth] sendMessage error:", err instanceof Error ? err.message : String(err));
-    return false;
+    return { ok: false };
+  }
+}
+
+export async function deleteSiteTelegramMessage(chatId: string, messageId: number): Promise<void> {
+  const token = process.env.SITE_TG_BOT_TOKEN?.trim();
+  if (!token || !chatId || !messageId) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (err) {
+    console.warn("[site-tg-auth] deleteMessage error:", err instanceof Error ? err.message : String(err));
+  }
+}
+
+const SITE_LOGIN_URL = "https://hlebno-site-proto.vercel.app/login.html";
+const SITE_CATALOG_URL = "https://hlebno-site-proto.vercel.app/catalog.html";
+
+export async function finalizeTelegramAuthLogin(challenge: {
+  telegramChatId?: string | null;
+  telegramMessageId?: number | null;
+  telegramPromptMessageId?: number | null;
+}): Promise<void> {
+  const chatId = challenge.telegramChatId?.trim();
+  if (!chatId) return;
+  const work = (async () => {
+    const deletions: Promise<void>[] = [];
+    if (challenge.telegramMessageId) deletions.push(deleteSiteTelegramMessage(chatId, challenge.telegramMessageId));
+    if (challenge.telegramPromptMessageId) {
+      deletions.push(deleteSiteTelegramMessage(chatId, challenge.telegramPromptMessageId));
+    }
+    await Promise.all(deletions);
+    await sendSiteTelegramMessage(
+      chatId,
+      "Готово — вы вошли на сайт <b>ладно.</b> Сюда будут приходить статусы заказов и бонусы по карте <b>ладно.</b>",
+      { inline_keyboard: [[{ text: "Открыть меню", url: SITE_CATALOG_URL }]] },
+    );
+  })();
+  try {
+    await Promise.race([work, new Promise<void>((resolve) => setTimeout(resolve, 6000))]);
+  } catch (err) {
+    console.warn("[site-tg-auth] finalize login error:", err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -181,10 +228,14 @@ export async function requestSiteTelegramCode(raw: unknown) {
 
   if (link?.telegramChatId && isSiteTgBotTokenConfigured()) {
     const sent = await sendSiteTelegramMessage(link.telegramChatId, formatCodeMessage(code));
-    if (sent) {
+    if (sent.ok) {
       await db.storefrontChallenge.update({
         where: { id: challengeId },
-        data: { sentAt: new Date() },
+        data: {
+          sentAt: new Date(),
+          telegramChatId: link.telegramChatId,
+          telegramMessageId: sent.messageId ?? null,
+        },
       });
       return {
         ok: true,
@@ -288,6 +339,7 @@ export async function verifySiteTelegramCode(raw: unknown) {
 
   const cleanName = input.name?.trim() || "";
   const session = await issueSitePhoneSession(phone, cleanName);
+  await finalizeTelegramAuthLogin(ch);
   return {
     ok: true,
     ...session,
@@ -330,12 +382,22 @@ async function issueFreshCodeAndSend(challengeId: string, chatId: string, remove
       attempts: 0,
     },
   });
-  await sendSiteTelegramMessage(
+  const sent = await sendSiteTelegramMessage(
     chatId,
     formatCodeMessage(code),
     removeKeyboard ? { remove_keyboard: true } : undefined,
   );
+  if (sent.ok) {
+    await db.storefrontChallenge.update({
+      where: { id: challengeId },
+      data: { telegramChatId: chatId, telegramMessageId: sent.messageId ?? null },
+    });
+  }
 }
+
+const NO_SITE_REQUEST_TEXT =
+  "Чтобы подтвердить номер, сначала введите его на сайте <b>ладно.</b> — после этого вернитесь сюда по кнопке.\n\n" +
+  SITE_LOGIN_URL;
 
 export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ ok: true }> {
   if (!isSiteTgBotTokenConfigured()) {
@@ -403,8 +465,9 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
     if (!contactUserId || contactUserId !== userId) {
       await sendSiteTelegramMessage(
         chatId,
-        "Пожалуйста, поделитесь своим собственным номером телефона с помощью кнопки ниже.",
-        SHARE_CONTACT_KEYBOARD,
+        "Пожалуйста, поделитесь своим собственным номером телефона. " +
+          "Если кнопки нет — сначала введите номер на сайте <b>ладно.</b>: " + SITE_LOGIN_URL,
+        { remove_keyboard: true },
       );
       return { ok: true };
     }
@@ -426,6 +489,39 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
       select: { pendingLinkToken: true },
     });
     const pendingToken = existingChatLink?.pendingLinkToken ?? null;
+
+    // Only accept a contact when the site has an active, unused, unexpired request for this phone.
+    // If the chat opened a specific auth_<token>, the shared phone must match that request.
+    let challenge: { id: string } | null = null;
+    if (pendingToken) {
+      challenge = await db.storefrontChallenge.findFirst({
+        where: { linkToken: pendingToken, channel: "telegram", contact: phone, used: false, expiresAt: { gt: now } },
+        select: { id: true },
+      });
+      if (!challenge) {
+        const tokenCh = await db.storefrontChallenge.findFirst({
+          where: { linkToken: pendingToken, channel: "telegram", used: false, expiresAt: { gt: now } },
+          select: { id: true },
+        });
+        if (tokenCh) {
+          // Active request exists for a different phone: refuse.
+          await sendSiteTelegramMessage(chatId, NO_SITE_REQUEST_TEXT, { remove_keyboard: true });
+          return { ok: true };
+        }
+      }
+    }
+    if (!challenge) {
+      challenge = await db.storefrontChallenge.findFirst({
+        where: { channel: "telegram", contact: phone, used: false, expiresAt: { gt: now } },
+        orderBy: { expiresAt: "desc" },
+        select: { id: true },
+      });
+    }
+
+    if (!challenge) {
+      await sendSiteTelegramMessage(chatId, NO_SITE_REQUEST_TEXT, { remove_keyboard: true });
+      return { ok: true };
+    }
 
     await db.$transaction(async (tx) => {
       await tx.siteTelegramLink.deleteMany({
@@ -450,49 +546,6 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
         },
       });
     });
-
-    let challenge = pendingToken
-      ? await db.storefrontChallenge.findFirst({
-          where: {
-            linkToken: pendingToken,
-            channel: "telegram",
-            contact: phone,
-            used: false,
-            expiresAt: { gt: now },
-          },
-          select: { id: true },
-        })
-      : null;
-
-    if (!challenge) {
-      challenge = await db.storefrontChallenge.findFirst({
-        where: {
-          channel: "telegram",
-          contact: phone,
-          used: false,
-          expiresAt: { gt: now },
-        },
-        orderBy: { expiresAt: "desc" },
-        select: { id: true },
-      });
-    }
-
-    if (!challenge) {
-      const created = await db.storefrontChallenge.create({
-        data: {
-          id: randomUUID(),
-          channel: "telegram",
-          contact: phone,
-          codeHash: hashOtpCode(generateFourDigitCode()),
-          linkToken: generateLinkToken(),
-          expiresAt: new Date(now.getTime() + CHALLENGE_TTL_MS),
-          attempts: 0,
-          used: false,
-        },
-        select: { id: true },
-      });
-      challenge = created;
-    }
 
     await issueFreshCodeAndSend(challenge.id, chatId, true);
     return { ok: true };
@@ -529,6 +582,15 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
         return { ok: true };
       }
 
+      if (!ch) {
+        await sendSiteTelegramMessage(
+          chatId,
+          "Эта ссылка для входа устарела или уже использована. Запросите новый код на сайте <b>ладно.</b>",
+          { inline_keyboard: [[{ text: "Запросить новый код на сайте", url: SITE_LOGIN_URL }]] },
+        );
+        return { ok: true };
+      }
+
       await db.siteTelegramLink.upsert({
         where: { telegramChatId: chatId },
         create: {
@@ -546,6 +608,19 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
           pendingLinkToken: linkToken,
         },
       });
+
+      const prompt = await sendSiteTelegramMessage(
+        chatId,
+        "Добро пожаловать в пекарню <b>ладно.</b>!\n\nНажмите кнопку ниже, чтобы поделиться номером телефона — мы сразу пришлём 4-значный код для входа на сайт.",
+        SHARE_CONTACT_KEYBOARD,
+      );
+      if (prompt.ok) {
+        await db.storefrontChallenge.update({
+          where: { id: ch.id },
+          data: { telegramChatId: chatId, telegramPromptMessageId: prompt.messageId ?? null },
+        });
+      }
+      return { ok: true };
     } else if (existing?.phone) {
       const activeCh = await db.storefrontChallenge.findFirst({
         where: {
@@ -563,10 +638,28 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
       }
     }
 
+    // Plain /start: never offer "share contact" without an active request from the site.
     await sendSiteTelegramMessage(
       chatId,
-      "Добро пожаловать в пекарню <b>ладно.</b>!\n\nНажмите кнопку ниже, чтобы поделиться номером телефона — мы сразу пришлём 4-значный код для входа на сайт.",
-      SHARE_CONTACT_KEYBOARD,
+      "Привет! Это бот пекарни <b>ладно.</b> Чтобы получить код входа, сначала введите свой номер телефона на сайте — потом вернитесь сюда по кнопке.",
+      { inline_keyboard: [[{ text: "Войти на сайт ладно.", url: SITE_LOGIN_URL }]] },
+    );
+    return { ok: true };
+  }
+
+  // 3) Promo opt-out / opt-in text commands
+  const cmd = text.split(/\s+/)[0]?.replace(/@[A-Za-z0-9_]+$/, "").toLowerCase();
+  if (cmd === "/unsubscribe" || cmd === "/subscribe") {
+    const optOut = cmd === "/unsubscribe";
+    await db.siteTelegramLink.updateMany({
+      where: { telegramChatId: chatId },
+      data: { marketingOptOut: optOut, marketingOptOutAt: optOut ? new Date() : null },
+    });
+    await sendSiteTelegramMessage(
+      chatId,
+      optOut
+        ? "Вы отписались от акций и рассылок <b>ладно.</b> Коды входа и уведомления по заказам продолжат приходить.\n\nВернуться можно командой /subscribe"
+        : "Вы снова подписаны на акции и рассылки <b>ладно.</b>\n\nОтписаться в любой момент можно командой /unsubscribe",
     );
     return { ok: true };
   }
