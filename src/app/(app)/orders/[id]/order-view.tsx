@@ -161,7 +161,7 @@ export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit, su
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">
                         {t.assignedByName ? `Ответственный: ${t.assignedByName} · ` : ""}
-                        {formatDateTime(t.updatedAt)} MSK
+                        {formatDateTime(t.updatedAt)}
                       </div>
                       <div className="mt-2 flex flex-wrap gap-2">
                         <Button size="sm" variant="outline" asChild>

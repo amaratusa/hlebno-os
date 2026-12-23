@@ -230,7 +230,7 @@ export function SupportView({
                       )}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      Обновлено {formatDateTime(t.updatedAt)} MSK
+                      Обновлено {formatDateTime(t.updatedAt)}
                     </div>
                   </div>
 
