@@ -449,9 +449,9 @@ describe("безопасность: восстановление, резервн
 describe("интеграции и AI: честные статусы", () => {
   it("без ключей — «не подключено», проверка не выполняется", async () => {
     const st = await owner.call("GET", "/integrations");
-    const tochka = st.data.find((i: { key: string }) => i.key === "tochka");
-    expect(tochka.status).toBe("NOT_CONFIGURED");
-    expect((await owner.call("POST", "/integrations/tochka/check")).status).toBe(400);
+    const sberbank = st.data.find((i: { key: string }) => i.key === "sberbank");
+    expect(sberbank.status).toBe("NOT_CONFIGURED");
+    expect((await owner.call("POST", "/integrations/sberbank/check")).status).toBe(400);
     const { c } = await userClient("SELLER", { entities: [entityId] });
     expect((await c.call("GET", "/integrations")).status).toBe(403);
   });
