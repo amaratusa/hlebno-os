@@ -3096,3 +3096,45 @@ model TelegramBroadcastDelivery {
   @@index([broadcastId, sentAt])
   @@index([chatId])
 }
+
+// ───────────────────────── Поддержка гостей (@ladno_support_agent, Forum Topics) ─────────────────────────
+
+model SupportBotConfig {
+  id          String   @id @default("default")
+  groupChatId String
+  groupTitle  String?
+  boundByTgId String?
+  boundByName String?
+  boundAt     DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model SupportGuestState {
+  guestChatId        String   @id
+  pendingOrderNumber Int?
+  updatedAt          DateTime @updatedAt
+}
+
+model SupportTicket {
+  id              String    @id @default(cuid())
+  number          Int       @unique @default(autoincrement())
+  guestChatId     String
+  guestUsername   String?
+  guestName       String?
+  guestPhone      String?
+  orderId         String?
+  orderNumber     Int?
+  groupChatId     String
+  topicId         Int
+  headerMessageId Int?
+  status          String    @default("OPEN")
+  assignedByTgId  String?
+  assignedByName  String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  closedAt        DateTime?
+
+  @@unique([groupChatId, topicId])
+  @@index([guestChatId, status])
+  @@index([groupChatId, topicId])
+}
