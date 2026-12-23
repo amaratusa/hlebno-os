@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, Ban, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, ExternalLink, Headphones, Pencil, Trash2 } from "lucide-react";
+import type { OrderSupportTicketSummary } from "@/server/ops/support";
 import { Button } from "@/components/ui/button";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { useConfirm } from "@/components/kit/confirm";
@@ -52,7 +53,7 @@ function OrderPaySection({ orderId, outletId, onChanged }: { orderId: string; ou
   );
 }
 
-export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean; canDeliveryEdit?: boolean }) {
+export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit, supportTickets = [] }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean; canDeliveryEdit?: boolean; supportTickets?: OrderSupportTicketSummary[] }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
@@ -141,6 +142,53 @@ export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit }: 
                   <CashConfirm deliveryId={o.delivery.id} dueKop={Number(o.delivery.cashToCollectKop ?? 0)} collectedKop={o.delivery.cashCollectedAt ? o.delivery.cashCollectedKop ?? null : null} onDone={() => router.refresh()} />
                 )}
                 <Button size="sm" variant="outline" className="mt-3" asChild><Link href="/delivery">Управление доставкой</Link></Button>
+              </Section>
+            )}
+            {supportTickets.length > 0 ? (
+              <Section
+                padded
+                title="Обращения в поддержку"
+                actions={<Pill tone="info">{supportTickets.length}</Pill>}
+              >
+                <div className="space-y-2.5 text-sm">
+                  {supportTickets.map((t) => (
+                    <div key={t.id} className="rounded-md border border-border/60 bg-muted/20 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-medium">Обращение #{t.number}</span>
+                        <Pill tone={t.status === "OPEN" ? "warning" : t.status === "IN_PROGRESS" ? "info" : "olive"}>
+                          {t.status === "OPEN" ? "Новое" : t.status === "IN_PROGRESS" ? "В работе" : "Закрыто"}
+                        </Pill>
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {t.assignedByName ? `Ответственный: ${t.assignedByName} · ` : ""}
+                        {formatDateTime(t.updatedAt)} MSK
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" asChild>
+                          <Link href={`/support?q=${encodeURIComponent(String(t.number))}`}>
+                            <Headphones className="size-3.5" /> В поддержке
+                          </Link>
+                        </Button>
+                        {t.topicUrl && (
+                          <Button size="sm" variant="outline" asChild>
+                            <a href={t.topicUrl} target="_blank" rel="noopener noreferrer">
+                              Тема в Telegram <ExternalLink className="size-3.5" />
+                            </a>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Section>
+            ) : (
+              <Section padded title="Поддержка">
+                <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+                  <span>Обращений по заказу нет</span>
+                  <Link href="/support" className="text-xs font-medium text-foreground hover:underline">
+                    Все обращения
+                  </Link>
+                </div>
               </Section>
             )}
           </div>

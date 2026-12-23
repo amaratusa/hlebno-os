@@ -43,6 +43,7 @@ export const MODULES: NavModule[] = [
   { slug: "orders", title: "Заказы", href: "/orders", icon: "Receipt", status: "active", permission: "orders.view", group: "commerce" },
   { slug: "delivery", title: "Доставка", href: "/delivery", icon: "Bike", status: "active", permission: "delivery.view", anyOf: ["delivery.own"], group: "commerce" },
   { slug: "customers", title: "Клиенты", href: "/customers", icon: "Users", status: "active", permission: "customers.view", group: "commerce" },
+  { slug: "support", title: "Поддержка", href: "/support", icon: "Headphones", status: "active", permission: "orders.view", anyOf: ["customers.view"], group: "commerce" },
   { slug: "marketing", title: "Маркетинг", href: "/marketing", icon: "Megaphone", status: "active", permission: "marketing.view", group: "commerce" },
   { slug: "broadcasts", title: "Рассылки", href: "/marketing/broadcasts", icon: "Send", status: "active", permission: "marketing.view", group: "commerce" },
   { slug: "staff", title: "Сотрудники", href: "/staff", icon: "IdCard", status: "active", permission: "staff.view", group: "people" },

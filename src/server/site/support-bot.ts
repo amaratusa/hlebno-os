@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { db } from "@/server/db";
+import { ORDER_PAYMENT_LABELS } from "@/lib/labels";
 import { orderStatusLabel } from "@/server/site/telegram-order-status";
 
 /**
@@ -8,6 +9,8 @@ import { orderStatusLabel } from "@/server/site/telegram-order-status";
  */
 
 const TG_TIMEOUT_MS = 6000;
+const TG_MAX_HTML_LEN = 4096;
+const DEFAULT_OS_BASE_URL = "https://hlebno-os-qa.vercel.app";
 
 let cachedBotUserId: number | null = null;
 
@@ -17,6 +20,26 @@ function supportBotToken(): string | null {
     process.env.LADNO_SUPPORT_TG_BOT_TOKEN?.trim() ||
     null
   );
+}
+
+export function getSupportOsBaseUrl(): string {
+  const raw = process.env.APP_URL?.trim().replace(/\/+$/, "") || "";
+  if (!raw || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(raw)) {
+    return DEFAULT_OS_BASE_URL;
+  }
+  return raw;
+}
+
+export function buildSupportTopicUrl(
+  groupChatId: string | null | undefined,
+  topicId: number | null | undefined,
+): string | null {
+  if (!groupChatId || !topicId || topicId <= 0) return null;
+  const trimmed = groupChatId.trim();
+  if (!trimmed.startsWith("-100")) return null;
+  const numericId = trimmed.slice(4);
+  if (!/^\d+$/.test(numericId)) return null;
+  return `https://t.me/c/${numericId}/${topicId}`;
 }
 
 export function verifySiteSupportTelegramWebhookSecret(headerValue: string | null): boolean {
@@ -34,12 +57,50 @@ function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function rub(kop: bigint): string {
+function rub(kop: bigint | number): string {
   const v = Number(kop) / 100;
   return v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }).replace(/\u00a0/g, " ") + " ₽";
 }
 
-function normalizePhoneDigits(raw: string | null | undefined): string | null {
+function truncateText(s: string, max: number): string {
+  const clean = s.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  return clean.slice(0, Math.max(1, max - 1)).trimEnd() + "…";
+}
+
+function formatMskDateTime(d: Date): string {
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(d);
+}
+
+function formatMskDate(d: Date): string {
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
+}
+
+function formatLineQty(qtyMilli: number): string {
+  const v = qtyMilli / 1000;
+  return v.toLocaleString("ru-RU", { maximumFractionDigits: 3 }).replace(/\u00a0/g, " ");
+}
+
+export function loyaltyTierLabel(totalSpentKop: bigint | number): string {
+  const spent = Math.floor(Number(totalSpentKop) / 100);
+  if (spent >= 50000) return "Про";
+  if (spent >= 15000) return "Свой";
+  return "Старт";
+}
+
+export function normalizePhoneDigits(raw: string | null | undefined): string | null {
   if (!raw) return null;
   let digits = raw.replace(/\D/g, "");
   if (digits.length === 10) digits = "7" + digits;
@@ -59,6 +120,21 @@ export function parseStartOrderNumber(text: string | undefined): number | null {
   if (!m) return null;
   const n = Number.parseInt(m[1], 10);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function parseOrderBindCommand(text: string | undefined): number | null {
+  if (!text) return null;
+  const m = text
+    .trim()
+    .match(/^\/order(?:@[A-Za-z0-9_]+)?(?:[\s_]+[#№]?(\d{1,9}))(?:\s|$)/i);
+  if (!m) return null;
+  const n = Number.parseInt(m[1], 10);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function isInfoCommand(text: string | undefined): boolean {
+  if (!text) return false;
+  return /^\/info(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text.trim());
 }
 
 export function isStartCommand(text: string | undefined): boolean {
@@ -227,16 +303,7 @@ async function getSupportGroupChatId(): Promise<string | null> {
   return cfg?.groupChatId?.trim() || process.env.SUPPORT_GROUP_CHAT_ID?.trim() || null;
 }
 
-type OrderSummary = {
-  id: string;
-  number: number;
-  status: string;
-  isDelivery: boolean;
-  totalKop: bigint;
-  recipientPhone: string | null;
-};
-
-type TicketRecord = {
+export type TicketRecord = {
   id: string;
   number: number;
   guestChatId: string;
@@ -253,7 +320,421 @@ type TicketRecord = {
   assignedByName: string | null;
 };
 
-function formatTicketHeaderText(ticket: TicketRecord, order?: OrderSummary | null): string {
+export type TicketContextLink = {
+  phone: string | null;
+  telegramUsername: string | null;
+  telegramFirstName: string | null;
+  createdAt: Date;
+};
+
+export type TicketContextCustomer = {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  bonusBalance: number;
+  totalSpentKop: bigint;
+  cardNumber: string | null;
+  ordersCount: number;
+  completedSpentKop: bigint;
+  firstOrderAt: Date | null;
+  lastOrderAt: Date | null;
+};
+
+export type TicketContextOrderLine = {
+  name: string;
+  qtyMilli: number;
+  packedQtyMilli: number | null;
+  amountKop: bigint;
+};
+
+export type TicketContextOrder = {
+  id: string;
+  number: number;
+  status: string;
+  paymentStatus: string;
+  source: string;
+  isDelivery: boolean;
+  address: string | null;
+  recipientName: string | null;
+  recipientPhone: string | null;
+  comment: string | null;
+  totalKop: bigint;
+  discountKop: bigint;
+  deliveryFeeKop: bigint;
+  bonusRedeemed: number;
+  prepaidKop: bigint;
+  createdAt: Date;
+  updatedAt: Date;
+  dueAt: Date | null;
+  outletName: string | null;
+  customerId: string | null;
+  deliveryStatus: string | null;
+  deliveryComment: string | null;
+  lines: TicketContextOrderLine[];
+  payments: {
+    kind: string;
+    amountKop: bigint;
+    cashKop: bigint;
+    cardKop: bigint;
+    sbpKop: bigint;
+  }[];
+  review: {
+    score: number;
+    tags: string[];
+    comment: string | null;
+  } | null;
+};
+
+export type TicketContextRecentOrder = {
+  id: string;
+  number: number;
+  status: string;
+  isDelivery: boolean;
+  totalKop: bigint;
+  createdAt: Date;
+};
+
+export type TicketContext = {
+  siteLink: TicketContextLink | null;
+  customer: TicketContextCustomer | null;
+  order: TicketContextOrder | null;
+  recentOrders: TicketContextRecentOrder[];
+};
+
+const ORDER_CONTEXT_SELECT = {
+  id: true,
+  number: true,
+  status: true,
+  paymentStatus: true,
+  source: true,
+  isDelivery: true,
+  deliverySimulation: true,
+  address: true,
+  recipientName: true,
+  recipientPhone: true,
+  comment: true,
+  totalKop: true,
+  discountKop: true,
+  deliveryFeeKop: true,
+  bonusRedeemed: true,
+  prepaidKop: true,
+  createdAt: true,
+  updatedAt: true,
+  dueAt: true,
+  customerId: true,
+  outlet: { select: { name: true } },
+  delivery: { select: { status: true, comment: true } },
+  lines: {
+    select: { name: true, qtyMilli: true, packedQtyMilli: true, amountKop: true },
+  },
+  payments: {
+    select: { kind: true, amountKop: true, cashKop: true, cardKop: true, sbpKop: true },
+  },
+  review: {
+    select: { score: true, tags: true, comment: true },
+  },
+} as const;
+
+async function fetchOrderContext(
+  orderId: string | null,
+  orderNumber: number | null,
+): Promise<TicketContextOrder | null> {
+  const row = orderId
+    ? await db.order.findUnique({ where: { id: orderId }, select: ORDER_CONTEXT_SELECT })
+    : orderNumber
+      ? await db.order.findUnique({ where: { number: orderNumber }, select: ORDER_CONTEXT_SELECT })
+      : null;
+  if (!row || row.deliverySimulation) return null;
+  return {
+    id: row.id,
+    number: row.number,
+    status: row.status,
+    paymentStatus: row.paymentStatus,
+    source: row.source,
+    isDelivery: row.isDelivery,
+    address: row.address,
+    recipientName: row.recipientName,
+    recipientPhone: row.recipientPhone,
+    comment: row.comment,
+    totalKop: row.totalKop,
+    discountKop: row.discountKop,
+    deliveryFeeKop: row.deliveryFeeKop,
+    bonusRedeemed: row.bonusRedeemed,
+    prepaidKop: row.prepaidKop,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    dueAt: row.dueAt,
+    outletName: row.outlet?.name ?? null,
+    customerId: row.customerId,
+    deliveryStatus: row.delivery?.status ?? null,
+    deliveryComment: row.delivery?.comment ?? null,
+    lines: row.lines,
+    payments: row.payments,
+    review: row.review,
+  };
+}
+
+async function findCustomerByPhone(phone: string | null | undefined) {
+  const digits = normalizePhoneDigits(phone);
+  if (!digits) return null;
+  const tail = digits.slice(-10);
+  const candidates = await db.customer.findMany({
+    where: {
+      OR: [
+        { phone: { contains: tail } },
+        { phone: { contains: tail.slice(-7) } },
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      email: true,
+      bonusBalance: true,
+      totalSpentKop: true,
+      storefront: { select: { cardNumber: true } },
+    },
+    take: 15,
+  });
+  return candidates.find((c) => samePhone(c.phone, phone)) ?? null;
+}
+
+async function loadCustomerStats(customer: {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  bonusBalance: number;
+  totalSpentKop: bigint;
+  storefront: { cardNumber: string } | null;
+}): Promise<TicketContextCustomer> {
+  const [allAgg, doneAgg] = await Promise.all([
+    db.order.aggregate({
+      where: { customerId: customer.id, deliverySimulation: false },
+      _count: { _all: true },
+      _min: { createdAt: true },
+      _max: { createdAt: true },
+    }),
+    db.order.aggregate({
+      where: { customerId: customer.id, status: "DONE", deliverySimulation: false },
+      _sum: { totalKop: true },
+    }),
+  ]);
+  return {
+    id: customer.id,
+    name: customer.name,
+    phone: customer.phone,
+    email: customer.email,
+    bonusBalance: customer.bonusBalance,
+    totalSpentKop: customer.totalSpentKop,
+    cardNumber: customer.storefront?.cardNumber ?? null,
+    ordersCount: allAgg._count._all,
+    completedSpentKop: doneAgg._sum.totalKop ?? customer.totalSpentKop,
+    firstOrderAt: allAgg._min.createdAt ?? null,
+    lastOrderAt: allAgg._max.createdAt ?? null,
+  };
+}
+
+export async function loadTicketContext(
+  ticket: Pick<TicketRecord, "guestChatId" | "guestPhone" | "orderId" | "orderNumber">,
+): Promise<TicketContext> {
+  let siteLink: TicketContextLink | null = null;
+  let order: TicketContextOrder | null = null;
+  let customer: TicketContextCustomer | null = null;
+  let recentOrders: TicketContextRecentOrder[] = [];
+
+  try {
+    const linkRow = await db.siteTelegramLink.findUnique({
+      where: { telegramChatId: ticket.guestChatId },
+      select: {
+        phone: true,
+        telegramUsername: true,
+        telegramFirstName: true,
+        createdAt: true,
+      },
+    });
+    if (linkRow) {
+      siteLink = linkRow;
+    } else if (ticket.guestPhone) {
+      const digits = normalizePhoneDigits(ticket.guestPhone);
+      if (digits) {
+        const byPhone = await db.siteTelegramLink.findFirst({
+          where: { phone: { contains: digits.slice(-10) } },
+          select: {
+            phone: true,
+            telegramUsername: true,
+            telegramFirstName: true,
+            createdAt: true,
+          },
+        });
+        if (byPhone && samePhone(byPhone.phone, ticket.guestPhone)) {
+          siteLink = byPhone;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[support-bot] loadTicketContext siteLink failed:", err instanceof Error ? err.message : err);
+  }
+
+  try {
+    order = await fetchOrderContext(ticket.orderId, ticket.orderNumber);
+  } catch (err) {
+    console.warn("[support-bot] loadTicketContext order failed:", err instanceof Error ? err.message : err);
+  }
+
+  try {
+    let rawCustomer: {
+      id: string;
+      name: string;
+      phone: string | null;
+      email: string | null;
+      bonusBalance: number;
+      totalSpentKop: bigint;
+      storefront: { cardNumber: string } | null;
+    } | null = null;
+
+    if (order?.customerId) {
+      rawCustomer = await db.customer.findUnique({
+        where: { id: order.customerId },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          email: true,
+          bonusBalance: true,
+          totalSpentKop: true,
+          storefront: { select: { cardNumber: true } },
+        },
+      });
+    }
+    if (!rawCustomer) {
+      const lookupPhone = ticket.guestPhone ?? siteLink?.phone ?? order?.recipientPhone ?? null;
+      rawCustomer = await findCustomerByPhone(lookupPhone);
+    }
+    if (rawCustomer) {
+      customer = await loadCustomerStats(rawCustomer);
+    }
+  } catch (err) {
+    console.warn("[support-bot] loadTicketContext customer failed:", err instanceof Error ? err.message : err);
+  }
+
+  if (!order) {
+    try {
+      const lookupPhone = siteLink?.phone ?? ticket.guestPhone ?? customer?.phone ?? null;
+      const digits = normalizePhoneDigits(lookupPhone);
+      const orClauses: Record<string, unknown>[] = [];
+      if (customer?.id) orClauses.push({ customerId: customer.id });
+      if (digits) orClauses.push({ recipientPhone: { contains: digits.slice(-10) } });
+
+      if (orClauses.length > 0) {
+        const candidates = await db.order.findMany({
+          where: {
+            deliverySimulation: false,
+            OR: orClauses,
+          },
+          select: {
+            id: true,
+            number: true,
+            status: true,
+            isDelivery: true,
+            totalKop: true,
+            createdAt: true,
+            customerId: true,
+            recipientPhone: true,
+          },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+        });
+
+        recentOrders = candidates
+          .filter(
+            (o) =>
+              (customer?.id && o.customerId === customer.id) ||
+              samePhone(o.recipientPhone, lookupPhone),
+          )
+          .slice(0, 3)
+          .map(({ id, number, status, isDelivery, totalKop, createdAt }) => ({
+            id,
+            number,
+            status,
+            isDelivery,
+            totalKop,
+            createdAt,
+          }));
+      }
+    } catch (err) {
+      console.warn("[support-bot] loadTicketContext recentOrders failed:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  return { siteLink, customer, order, recentOrders };
+}
+
+function summarizePaymentMethods(order: TicketContextOrder): string {
+  const statusLabel =
+    ORDER_PAYMENT_LABELS[order.paymentStatus as keyof typeof ORDER_PAYMENT_LABELS] ??
+    order.paymentStatus;
+  if (!order.payments.length) {
+    return order.prepaidKop > BigInt(0)
+      ? `${statusLabel} (предоплата ${rub(order.prepaidKop)})`
+      : statusLabel;
+  }
+  const methods = new Set<string>();
+  for (const p of order.payments) {
+    if (p.cashKop > BigInt(0)) methods.add("Наличные");
+    if (p.sbpKop > BigInt(0)) methods.add("СБП");
+    if (p.cardKop > p.sbpKop) methods.add("Карта");
+  }
+  const methodStr = methods.size ? ` · ${[...methods].join(" + ")}` : "";
+  return `${statusLabel}${methodStr}`;
+}
+
+function profilesDiffer(
+  ticket: Pick<TicketRecord, "guestName" | "guestUsername" | "guestPhone">,
+  ctx: TicketContext,
+): boolean {
+  if (!ctx.customer) return false;
+  const tgPhone = ctx.siteLink?.phone ?? ticket.guestPhone;
+  if (tgPhone && ctx.customer.phone && !samePhone(tgPhone, ctx.customer.phone)) {
+    return true;
+  }
+  const tgName = (ticket.guestName || ctx.siteLink?.telegramFirstName || "").trim().toLowerCase();
+  const custName = ctx.customer.name.trim().toLowerCase();
+  if (tgName && custName && !samePhone(tgPhone, ctx.customer.phone) && tgName !== custName) {
+    return true;
+  }
+  return false;
+}
+
+function fitTelegramHtml(lines: string[], maxLen = TG_MAX_HTML_LEN): string {
+  const joined = lines.join("\n");
+  if (joined.length <= maxLen) return joined;
+
+  // Укорачиваем сначала длинные строки комментариев и состава, сохраняя целые HTML-теги.
+  const copy = [...lines];
+  const footer = copy.pop() ?? "";
+  while (copy.join("\n").length + footer.length + 2 > maxLen && copy.length > 3) {
+    // Ищем самую длинную строку без ссылок и тегов в середине (например, позицию состава или комментарий)
+    const idx = copy.findIndex((l) => l.startsWith("• ") || l.startsWith("Комментарий"));
+    if (idx !== -1) {
+      copy.splice(idx, 1);
+    } else {
+      copy.pop();
+    }
+  }
+  const trimmed = [...copy, "…", footer].join("\n");
+  if (trimmed.length <= maxLen) return trimmed;
+  // Последний рубеж: убрать теги и обрезать, чтобы не сломать HTML-разметку Telegram.
+  return trimmed.replace(/<[^>]+>/g, "").slice(0, maxLen - 1) + "…";
+}
+
+export function formatTicketHeaderText(
+  ticket: TicketRecord,
+  ctx?: TicketContext | null,
+  appUrl?: string,
+): string {
+  const baseUrl = (appUrl ?? getSupportOsBaseUrl()).replace(/\/+$/, "");
   const lines: string[] = [`<b>Обращение #${ticket.number}</b>`];
 
   if (ticket.status === "CLOSED") {
@@ -266,72 +747,208 @@ function formatTicketHeaderText(ticket: TicketRecord, order?: OrderSummary | nul
     lines.push("Статус: <b>Новое</b>");
   }
 
-  const guestParts: string[] = [];
-  if (ticket.guestName) guestParts.push(esc(ticket.guestName));
-  if (ticket.guestUsername) {
-    guestParts.push(ticket.guestName ? `(@${esc(ticket.guestUsername)})` : `@${esc(ticket.guestUsername)}`);
-  }
-  if (!guestParts.length) guestParts.push("Гость");
-  if (ticket.guestPhone) guestParts.push(`· ${esc(ticket.guestPhone)}`);
-  lines.push(`Гость: ${guestParts.join(" ")}`);
+  const tgUsername = ticket.guestUsername || ctx?.siteLink?.telegramUsername || null;
+  const tgName = ticket.guestName || ctx?.siteLink?.telegramFirstName || null;
+  const tgPhone = ctx?.siteLink?.phone ?? ticket.guestPhone ?? null;
 
-  if (order) {
-    const matched = samePhone(ticket.guestPhone, order.recipientPhone);
-    const phoneNote = matched ? "(телефон привязан)" : "(проверить владельца)";
+  const tgParts: string[] = [];
+  if (tgName) tgParts.push(esc(tgName));
+  if (tgUsername) tgParts.push(tgName ? `(@${esc(tgUsername)})` : `@${esc(tgUsername)}`);
+  if (!tgParts.length) tgParts.push("Гость");
+  if (tgPhone) tgParts.push(`· ${esc(tgPhone)}`);
+
+  const customer = ctx?.customer ?? null;
+  if (customer) {
+    if (profilesDiffer(ticket, ctx!)) {
+      lines.push(`Пишет в TG: ${tgParts.join(" ")}`);
+      const custParts = [`<b>${esc(customer.name)}</b>`];
+      if (customer.phone) custParts.push(`· ${esc(customer.phone)}`);
+      if (customer.email) custParts.push(`· ${esc(customer.email)}`);
+      lines.push(`Профиль заказа: ${custParts.join(" ")}`);
+    } else {
+      const merged: string[] = [`<b>${esc(customer.name)}</b>`];
+      if (tgUsername) merged.push(`(@${esc(tgUsername)})`);
+      const phone = customer.phone ?? tgPhone;
+      if (phone) merged.push(`· ${esc(phone)}`);
+      if (customer.email) merged.push(`· ${esc(customer.email)}`);
+      lines.push(`Гость: ${merged.join(" ")}`);
+    }
+
+    const tier = loyaltyTierLabel(customer.totalSpentKop);
+    const cardSuffix = customer.cardNumber ? ` (${esc(customer.cardNumber)})` : "";
+    const ltv = customer.completedSpentKop > BigInt(0) ? customer.completedSpentKop : customer.totalSpentKop;
     lines.push(
-      `Заказ <b>№${order.number}</b> · ${esc(orderStatusLabel(order.status, order.isDelivery))} · ${rub(order.totalKop)} ${phoneNote}`,
+      `Карта: ${tier}${cardSuffix} · Бонусы: ${customer.bonusBalance} ₽ · Заказов: ${customer.ordersCount} (выкуплено ${rub(ltv)})`,
     );
+    if (customer.firstOrderAt && customer.lastOrderAt) {
+      const first = formatMskDate(customer.firstOrderAt);
+      const last = formatMskDate(customer.lastOrderAt);
+      lines.push(first === last ? `Заказ от ${first}` : `Заказы: первый ${first}, последний ${last}`);
+    }
+  } else {
+    lines.push(`Гость: ${tgParts.join(" ")}`);
+  }
+
+  if (ctx?.siteLink) {
+    lines.push(
+      `TG привязан: ${formatMskDate(ctx.siteLink.createdAt)}${ctx.siteLink.phone ? ` (${esc(ctx.siteLink.phone)})` : ""}`,
+    );
+  }
+
+  const order = ctx?.order ?? null;
+  if (order) {
+    const matched = samePhone(tgPhone, order.recipientPhone ?? customer?.phone);
+    const phoneNote = matched ? "телефон совпадает" : "проверить владельца";
+    lines.push("");
+    lines.push(
+      `Заказ <a href="${baseUrl}/orders/${order.id}"><b>№${order.number}</b></a> · ${esc(orderStatusLabel(order.status, order.isDelivery))} (${phoneNote})`,
+    );
+    lines.push(
+      `Создан: ${formatMskDateTime(order.createdAt)} MSK · Обновлён: ${formatMskDateTime(order.updatedAt)} MSK`,
+    );
+    const fulfillment = order.isDelivery ? "Доставка" : "Самовывоз";
+    const outletPart = order.outletName ? `Точка: ${esc(order.outletName)} · ` : "";
+    lines.push(`${outletPart}${fulfillment}`);
+    if (order.isDelivery && order.address) {
+      lines.push(`Адрес: ${esc(truncateText(order.address, 180))}`);
+    }
+    if (order.deliveryComment) {
+      lines.push(`Доставка: ${esc(truncateText(order.deliveryComment, 160))}`);
+    }
+    if (order.comment) {
+      lines.push(`Комментарий гостя: ${esc(truncateText(order.comment, 180))}`);
+    }
+
+    if (order.lines.length > 0) {
+      lines.push("Состав:");
+      const visible = order.lines.slice(0, 8);
+      for (const l of visible) {
+        const qty = formatLineQty(l.packedQtyMilli ?? l.qtyMilli);
+        lines.push(`• ${esc(truncateText(l.name, 70))} × ${qty}`);
+      }
+      if (order.lines.length > 8) {
+        lines.push(`• …и ещё ${order.lines.length - 8}`);
+      }
+    }
+
+    const totalParts = [`Итого: <b>${rub(order.totalKop)}</b>`];
+    if (order.discountKop > BigInt(0)) totalParts.push(`скидка ${rub(order.discountKop)}`);
+    if (order.bonusRedeemed > 0) totalParts.push(`бонусами ${order.bonusRedeemed} ₽`);
+    if (order.deliveryFeeKop > BigInt(0)) totalParts.push(`доставка ${rub(order.deliveryFeeKop)}`);
+    lines.push(totalParts.join(" · "));
+    lines.push(`Оплата: ${esc(summarizePaymentMethods(order))}`);
+
+    if (order.review) {
+      const score = Math.max(1, Math.min(5, order.review.score));
+      const stars = "★".repeat(score) + "☆".repeat(5 - score);
+      const tags = order.review.tags.length ? ` · ${esc(order.review.tags.join(", "))}` : "";
+      const comment = order.review.comment ? ` — «${esc(truncateText(order.review.comment, 140))}»` : "";
+      lines.push(`Отзыв: ${stars} (${score}/5)${tags}${comment}`);
+    }
   } else if (ticket.orderNumber) {
+    lines.push("");
     lines.push(`Заказ <b>№${ticket.orderNumber}</b> (не найден в ОС)`);
+  } else {
+    lines.push("");
+    const recent = ctx?.recentOrders ?? [];
+    if (recent.length > 0) {
+      lines.push("Последние заказы гостя:");
+      for (const ro of recent.slice(0, 3)) {
+        lines.push(
+          `• №${ro.number} · ${esc(orderStatusLabel(ro.status, ro.isDelivery))} · ${rub(ro.totalKop)} · ${formatMskDateTime(ro.createdAt)} MSK — <a href="${baseUrl}/orders/${ro.id}">открыть</a>`,
+        );
+      }
+    }
+    lines.push("Привязать к заказу: <code>/order N</code>");
   }
 
   lines.push(
     "",
-    "<i>Ответы в этой ветке уходят гостю. Сообщения с ! в начале — внутренние заметки.</i>",
+    "<i>Ответы в этой ветке уходят гостю. Сообщения с ! в начале — внутренние заметки. Команды: /order N, /info, /close.</i>",
   );
-  return lines.join("\n");
+  return fitTelegramHtml(lines);
 }
 
-function buildHeaderKeyboard(ticket: Pick<TicketRecord, "id" | "status">) {
+type InlineButton =
+  | { text: string; callback_data: string }
+  | { text: string; url: string };
+
+export function buildHeaderKeyboard(
+  ticket: Pick<TicketRecord, "id" | "status" | "guestPhone" | "guestName">,
+  ctx?: TicketContext | null,
+  appUrl?: string,
+) {
+  const baseUrl = (appUrl ?? getSupportOsBaseUrl()).replace(/\/+$/, "");
+  const rows: InlineButton[][] = [];
+
   if (ticket.status === "CLOSED") {
-    return {
-      inline_keyboard: [[{ text: "Открыть снова", callback_data: `sup:reopen:${ticket.id}` }]],
-    };
+    rows.push([
+      { text: "Открыть снова", callback_data: `sup:reopen:${ticket.id}` },
+      { text: "Обновить", callback_data: `sup:refresh:${ticket.id}` },
+    ]);
+  } else {
+    const claimLabel = ticket.status === "IN_PROGRESS" ? "Перехватить" : "Взять в работу";
+    rows.push([
+      { text: claimLabel, callback_data: `sup:claim:${ticket.id}` },
+      { text: "Закрыть", callback_data: `sup:close:${ticket.id}` },
+      { text: "Обновить", callback_data: `sup:refresh:${ticket.id}` },
+    ]);
   }
-  const claimLabel = ticket.status === "IN_PROGRESS" ? "Перехватить" : "Взять в работу";
-  return {
-    inline_keyboard: [
-      [
-        { text: claimLabel, callback_data: `sup:claim:${ticket.id}` },
-        { text: "Закрыть", callback_data: `sup:close:${ticket.id}` },
-      ],
-    ],
-  };
-}
 
-async function fetchOrderSummary(orderId: string | null, orderNumber: number | null): Promise<OrderSummary | null> {
-  if (orderId) {
-    const o = await db.order.findUnique({
-      where: { id: orderId },
-      select: { id: true, number: true, status: true, isDelivery: true, totalKop: true, recipientPhone: true, deliverySimulation: true },
+  const linkRow: InlineButton[] = [];
+  if (ctx?.order) {
+    linkRow.push({
+      text: `Открыть заказ №${ctx.order.number}`,
+      url: `${baseUrl}/orders/${ctx.order.id}`,
     });
-    if (o && !o.deliverySimulation) return o;
   }
-  if (orderNumber) {
-    const o = await db.order.findUnique({
-      where: { number: orderNumber },
-      select: { id: true, number: true, status: true, isDelivery: true, totalKop: true, recipientPhone: true, deliverySimulation: true },
+
+  const customerQuery =
+    ctx?.customer?.phone ||
+    ctx?.customer?.name ||
+    ctx?.siteLink?.phone ||
+    ticket.guestPhone ||
+    ticket.guestName ||
+    null;
+  if (customerQuery) {
+    linkRow.push({
+      text: "Профиль клиента",
+      url: `${baseUrl}/customers?q=${encodeURIComponent(customerQuery)}`,
     });
-    if (o && !o.deliverySimulation) return o;
   }
-  return null;
+
+  if (linkRow.length > 0) {
+    rows.push(linkRow);
+  }
+
+  rows.push([{ text: "Все обращения", url: `${baseUrl}/support` }]);
+
+  return { inline_keyboard: rows };
 }
 
 async function refreshTicketHeader(ticket: TicketRecord): Promise<void> {
-  if (!ticket.headerMessageId) return;
-  const order = await fetchOrderSummary(ticket.orderId, ticket.orderNumber);
-  const text = formatTicketHeaderText(ticket, order);
-  const reply_markup = buildHeaderKeyboard(ticket);
+  const ctx = await loadTicketContext(ticket);
+  const text = formatTicketHeaderText(ticket, ctx);
+  const reply_markup = buildHeaderKeyboard(ticket, ctx);
+
+  if (!ticket.headerMessageId) {
+    const sent = await tgCall<{ message_id?: number }>("sendMessage", {
+      chat_id: ticket.groupChatId,
+      message_thread_id: ticket.topicId,
+      text,
+      parse_mode: "HTML",
+      reply_markup,
+      link_preview_options: { is_disabled: true },
+    });
+    if (sent.ok && sent.result?.message_id) {
+      await db.supportTicket.update({
+        where: { id: ticket.id },
+        data: { headerMessageId: sent.result.message_id },
+      });
+    }
+    return;
+  }
+
   const r = await tgCall("editMessageText", {
     chat_id: ticket.groupChatId,
     message_id: ticket.headerMessageId,
@@ -363,7 +980,7 @@ async function createTicketAndForward(msg: TgMessage, groupChatId: string): Prom
 
   const guestPhone = siteLink?.phone ?? null;
   const pendingOrderNumber = guestState?.pendingOrderNumber ?? null;
-  const order = pendingOrderNumber ? await fetchOrderSummary(null, pendingOrderNumber) : null;
+  const order = pendingOrderNumber ? await fetchOrderContext(null, pendingOrderNumber) : null;
 
   const topicTitle = buildTopicTitle({
     orderNumber: order?.number ?? pendingOrderNumber,
@@ -399,13 +1016,14 @@ async function createTicketAndForward(msg: TgMessage, groupChatId: string): Prom
     },
   });
 
-  const headerText = formatTicketHeaderText(ticket, order);
+  const ctx = await loadTicketContext(ticket);
+  const headerText = formatTicketHeaderText(ticket, ctx);
   const headerRes = await tgCall<{ message_id?: number }>("sendMessage", {
     chat_id: groupChatId,
     message_thread_id: topicId,
     text: headerText,
     parse_mode: "HTML",
-    reply_markup: buildHeaderKeyboard(ticket),
+    reply_markup: buildHeaderKeyboard(ticket, ctx),
     link_preview_options: { is_disabled: true },
   });
 
@@ -650,6 +1268,46 @@ async function closeTicket(
   return updated;
 }
 
+async function handleOrderBindCommand(ticket: TicketRecord, orderNumber: number): Promise<void> {
+  const order = await fetchOrderContext(null, orderNumber);
+  if (!order) {
+    await tgCall("sendMessage", {
+      chat_id: ticket.groupChatId,
+      message_thread_id: ticket.topicId,
+      text: `Заказ <b>№${orderNumber}</b> не найден в ОС. Проверьте номер и попробуйте снова.`,
+      parse_mode: "HTML",
+    });
+    return;
+  }
+
+  const updated = await db.supportTicket.update({
+    where: { id: ticket.id },
+    data: {
+      orderId: order.id,
+      orderNumber: order.number,
+    },
+  });
+
+  const newTitle = buildTopicTitle({
+    orderNumber: order.number,
+    guestName: updated.guestName,
+    guestUsername: updated.guestUsername,
+  });
+  await tgCall("editForumTopic", {
+    chat_id: updated.groupChatId,
+    message_thread_id: updated.topicId,
+    name: newTitle,
+  });
+
+  await refreshTicketHeader(updated);
+  await tgCall("sendMessage", {
+    chat_id: updated.groupChatId,
+    message_thread_id: updated.topicId,
+    text: `Привязано к заказу <b>№${order.number}</b>. Карточка обращения обновлена.`,
+    parse_mode: "HTML",
+  });
+}
+
 async function handleGroupMessage(msg: TgMessage): Promise<void> {
   if (msg.from?.is_bot) return;
 
@@ -681,6 +1339,17 @@ async function handleGroupMessage(msg: TgMessage): Promise<void> {
     if (ticket.status !== "CLOSED") {
       await closeTicket(ticket, String(msg.from?.id ?? ""), formatTgUserName(msg.from));
     }
+    return;
+  }
+
+  const bindOrderNumber = parseOrderBindCommand(msg.text);
+  if (bindOrderNumber !== null) {
+    await handleOrderBindCommand(ticket, bindOrderNumber);
+    return;
+  }
+
+  if (isInfoCommand(msg.text)) {
+    await refreshTicketHeader(ticket);
     return;
   }
 
@@ -727,7 +1396,7 @@ async function handleGroupMessage(msg: TgMessage): Promise<void> {
 
 async function handleCallbackQuery(cb: TgCallbackQuery): Promise<void> {
   const data = cb.data ?? "";
-  const match = data.match(/^sup:(claim|close|reopen):([A-Za-z0-9_-]+)$/);
+  const match = data.match(/^sup:(claim|close|reopen|refresh):([A-Za-z0-9_-]+)$/);
   if (!match) return;
 
   const [, action, ticketId] = match;
@@ -747,6 +1416,15 @@ async function handleCallbackQuery(cb: TgCallbackQuery): Promise<void> {
     await tgCall("answerCallbackQuery", {
       callback_query_id: cb.id,
       text: "Обращение не найдено",
+    });
+    return;
+  }
+
+  if (action === "refresh") {
+    await refreshTicketHeader(ticket);
+    await tgCall("answerCallbackQuery", {
+      callback_query_id: cb.id,
+      text: "Карточка обновлена",
     });
     return;
   }

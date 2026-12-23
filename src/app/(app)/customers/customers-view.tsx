@@ -35,7 +35,7 @@ export function CustomersView({ rows, canEdit, canOrder, q }: { rows: Row[]; can
         { name: "tags", label: "Сегменты / метки", type: "text", placeholder: "через запятую: опт, кафе, постоянный", wide: true },
         { name: "notes", label: "Заметки", type: "textarea", wide: true },
       ]}
-      search={(r) => `${r.name} ${r.phone ?? ""} ${r.email ?? ""} ${r.tags ?? ""}`}
+      search={(r) => `${r.name} ${r.phone ?? ""} ${(r.phone ?? "").replace(/\D/g, "")} ${r.email ?? ""} ${r.tags ?? ""} ${r.storefront?.cardNumber ?? ""}`}
       searchPlaceholder="Имя, телефон, email, метка"
       filters={[
         { key: "pd", label: "ПДн", options: [{ value: "1", label: "Есть согласие" }, { value: "0", label: "Без согласия" }], get: (r) => (r.pdConsent ? "1" : "0") },

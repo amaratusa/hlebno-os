@@ -1,11 +1,11 @@
 import {
-  Bike, ChartNoAxesCombined, FileSignature, ClipboardList, Croissant, Factory, FileText, History, IdCard, Landmark, LayoutDashboard,
+  Bike, ChartNoAxesCombined, FileSignature, ClipboardList, Croissant, Factory, FileText, Headphones, History, IdCard, Landmark, LayoutDashboard,
   Megaphone, Plug, Receipt, ScrollText, Send, Settings, ShoppingBag, Sparkles, Store, Truck, Users, Wallet, Warehouse, ListTodo, MessagesSquare, Calculator, ChefHat, Circle, BadgeRussianRuble, Trophy, Thermometer, ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 
 const ICONS: Record<string, LucideIcon> = {
-  Bike, ChartNoAxesCombined, FileSignature, ClipboardList, Croissant, Factory, FileText, History, IdCard, Landmark, LayoutDashboard,
+  Bike, ChartNoAxesCombined, FileSignature, ClipboardList, Croissant, Factory, FileText, Headphones, History, IdCard, Landmark, LayoutDashboard,
   Megaphone, Plug, Receipt, ScrollText, Send, Settings, ShoppingBag, Sparkles, Store, Truck, Users, Wallet, Warehouse, ListTodo, MessagesSquare, Calculator, ChefHat, BadgeRussianRuble, Trophy, Thermometer, ShieldCheck,
 };
 
