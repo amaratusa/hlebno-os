@@ -13,6 +13,19 @@ export function getSiteTgBotUsername(): string {
   return (process.env.SITE_TG_BOT_USERNAME ?? DEFAULT_BOT_USERNAME).trim().replace(/^@/, "") || DEFAULT_BOT_USERNAME;
 }
 
+const DEFAULT_SUPPORT_BOT_USERNAME = "ladno_support_agent";
+
+/** Бот поддержки ладно. (кнопки «Проблема с заказом» / «Поддержка»). */
+export function getSiteSupportTgBotUsername(): string {
+  return process.env.SITE_SUPPORT_TG_BOT_USERNAME?.trim().replace(/^@/, "") || DEFAULT_SUPPORT_BOT_USERNAME;
+}
+
+export function supportBotUrl(orderNumber?: number | string | null): string {
+  const base = `https://t.me/${getSiteSupportTgBotUsername()}`;
+  const n = orderNumber == null ? "" : String(orderNumber).trim();
+  return n && /^[A-Za-z0-9_-]+$/.test(n) ? `${base}?start=order_${n}` : base;
+}
+
 export function isSiteTgBotTokenConfigured(): boolean {
   return Boolean(process.env.SITE_TG_BOT_TOKEN?.trim());
 }
@@ -162,7 +175,7 @@ export async function finalizeTelegramAuthLogin(challenge: {
     await sendSiteTelegramMessage(
       chatId,
       "Готово — вы вошли на сайт <b>ладно.</b> Сюда будут приходить статусы заказов и бонусы по карте <b>ладно.</b>",
-      { inline_keyboard: [[{ text: "Открыть меню", url: SITE_CATALOG_URL }]] },
+      { inline_keyboard: [[{ text: "Открыть меню", url: SITE_CATALOG_URL }, { text: "Поддержка", url: supportBotUrl() }]] },
     );
   })();
   try {
@@ -596,7 +609,7 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
         await sendSiteTelegramMessage(
           chatId,
           "Эта ссылка для входа устарела или уже использована. Запросите новый код на сайте <b>ладно.</b>",
-          { inline_keyboard: [[{ text: "Запросить новый код на сайте", url: SITE_LOGIN_URL }]] },
+          { inline_keyboard: [[{ text: "Запросить новый код на сайте", url: SITE_LOGIN_URL }], [{ text: "Поддержка", url: supportBotUrl() }]] },
         );
         return { ok: true };
       }
@@ -652,7 +665,7 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
     await sendSiteTelegramMessage(
       chatId,
       "Привет! Это бот пекарни <b>ладно.</b> Чтобы получить код входа, сначала введите свой номер телефона на сайте — потом вернитесь сюда по кнопке.",
-      { inline_keyboard: [[{ text: "Войти на сайт ладно.", url: SITE_LOGIN_URL }]] },
+      { inline_keyboard: [[{ text: "Войти на сайт ладно.", url: SITE_LOGIN_URL }, { text: "Поддержка", url: supportBotUrl() }]] },
     );
     return { ok: true };
   }

@@ -1,4 +1,5 @@
 import { db } from "@/server/db";
+import { supportBotUrl } from "@/server/site/telegram-auth";
 
 /**
  * Живой статус заказа в @ladno_agent: одно сообщение на заказ, которое при смене статуса
@@ -82,8 +83,13 @@ export function formatOrderTelegramMessage(o: Pick<OrderForTg, "number" | "statu
   return lines.join("\n");
 }
 
-function keyboard(orderId: string) {
-  return { inline_keyboard: [[{ text: "Открыть заказ", url: `${SITE_BASE_URL}/order.html?id=${encodeURIComponent(orderId)}` }]] };
+function keyboard(orderId: string, orderNumber: number) {
+  return {
+    inline_keyboard: [
+      [{ text: "Открыть заказ", url: `${SITE_BASE_URL}/order.html?id=${encodeURIComponent(orderId)}` }],
+      [{ text: "Проблема с заказом", url: supportBotUrl(orderNumber) }],
+    ],
+  };
 }
 
 async function tg(method: string, payload: Record<string, unknown>): Promise<{ ok: boolean; description?: string; result?: { message_id?: number } }> {
@@ -121,7 +127,7 @@ export async function syncOrderTelegramStatus(orderId: string): Promise<void> {
     const o = (await db.order.findUnique({ where: { id: orderId }, select: ORDER_TG_SELECT })) as OrderForTg | null;
     if (!o || o.deliverySimulation) return;
     const text = formatOrderTelegramMessage(o);
-    const reply_markup = keyboard(o.id);
+    const reply_markup = keyboard(o.id, o.number);
 
     if (o.telegramChatId && o.telegramMessageId) {
       const r = await tg("editMessageText", { chat_id: o.telegramChatId, message_id: o.telegramMessageId, text, parse_mode: "HTML", reply_markup, link_preview_options: { is_disabled: true } });
