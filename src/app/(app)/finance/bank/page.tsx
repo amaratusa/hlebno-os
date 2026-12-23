@@ -3,7 +3,7 @@ import { requirePagePerm } from "@/server/auth/server-ctx";
 import { getBankDashboard } from "@/server/ops/bank";
 import { BankView } from "./bank-view";
 
-export const metadata: Metadata = { title: "Банк (Точка Open API) и выгрузка бухгалтеру" };
+export const metadata: Metadata = { title: "Банк (СберБизнес API) и выгрузка бухгалтеру" };
 
 export default async function FinanceBankPage() {
   const ctx = await requirePagePerm("finance.view");

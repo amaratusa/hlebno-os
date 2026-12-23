@@ -2,33 +2,41 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/server/db";
 import type { AuthCtx } from "@/server/auth/context";
-import { tochkaConfigured, tochkaSyncStatement } from "@/server/integrations/tochka";
+import { sberbankConfigured, sberbankSyncStatement } from "@/server/integrations/sberbank";
 import { parseDateOnly, todayMsk, addDays } from "@/lib/dates";
 import { primaryLegalEntityId } from "./api-auth";
 
-export interface TochkaBankConfig {
+export interface SberBankConfig {
   bankName: string;
   bik: string;
+  corrAccount: string;
   accountNumber: string;
   inn: string;
   kpp: string;
-  tochkaAccountId: string;
+  /** Номер счёта в СберБизнесе (для боевого API), формат «счёт/БИК». */
+  sberAccountId: string;
   linkedAccountId: string;
   lastSyncedAt: string | null;
 }
 
-const CONFIG_KEY = "ops.tochka.config";
+const CONFIG_KEY = "ops.sberbank.config";
+/** Старый ключ настроек (до перехода на Сбербанк): читается как запасной, чтобы не потерять связь счёта. */
+const LEGACY_CONFIG_KEY = "ops.tochka.config";
 
-export const DEFAULT_TOCHKA_CONFIG: TochkaBankConfig = {
-  bankName: "ООО «Банк Точка»",
-  bik: "044525104",
-  accountNumber: "40702810901500123456",
+export const DEFAULT_SBERBANK_CONFIG: SberBankConfig = {
+  bankName: "ПАО «СБЕРБАНК»",
+  bik: "044525225",
+  corrAccount: "30101810400000000225",
+  accountNumber: "40702810938000012345",
   inn: "7701234567",
   kpp: "770101001",
-  tochkaAccountId: "40702810901500123456/044525104",
+  sberAccountId: "40702810938000012345/044525225",
   linkedAccountId: "",
   lastSyncedAt: null,
 };
+
+/** Значения-заглушки старого конфига Точки: при чтении заменяются на реквизиты Сбербанка. */
+const LEGACY_PLACEHOLDERS = { bankName: "ООО «Банк Точка»", bik: "044525104", accountNumber: "40702810901500123456", tochkaAccountId: "40702810901500123456/044525104" };
 
 export const AUTO_CATEGORY_RULES: { label: string; kind: "INCOME" | "EXPENSE"; keywords: string[] }[] = [
   { label: "Эквайринг", kind: "INCOME", keywords: ["эквайринг", "сбп", "терминал", "возмещение по операциям", "поступление выручки"] },
@@ -48,21 +56,36 @@ export function detectBankCategory(description: string, counterparty: string | n
   return kind === "INCOME" ? "Прочие поступления" : "Прочие расходы";
 }
 
-export async function getTochkaConfig(): Promise<TochkaBankConfig> {
+export async function getSberbankConfig(): Promise<SberBankConfig> {
   const row = await db.appSetting.findUnique({ where: { key: CONFIG_KEY } });
-  const raw = (row?.value ?? {}) as Partial<TochkaBankConfig>;
-  return { ...DEFAULT_TOCHKA_CONFIG, ...raw };
+  if (row) return { ...DEFAULT_SBERBANK_CONFIG, ...((row.value ?? {}) as Partial<SberBankConfig>) };
+  const legacy = await db.appSetting.findUnique({ where: { key: LEGACY_CONFIG_KEY } });
+  if (!legacy) return { ...DEFAULT_SBERBANK_CONFIG };
+  const raw = (legacy.value ?? {}) as Partial<SberBankConfig> & { tochkaAccountId?: string };
+  const keep = (v: string | undefined, placeholder: string) => (v && v !== placeholder ? v : undefined);
+  return {
+    ...DEFAULT_SBERBANK_CONFIG,
+    bankName: keep(raw.bankName, LEGACY_PLACEHOLDERS.bankName) ?? DEFAULT_SBERBANK_CONFIG.bankName,
+    bik: keep(raw.bik, LEGACY_PLACEHOLDERS.bik) ?? DEFAULT_SBERBANK_CONFIG.bik,
+    accountNumber: keep(raw.accountNumber, LEGACY_PLACEHOLDERS.accountNumber) ?? DEFAULT_SBERBANK_CONFIG.accountNumber,
+    inn: raw.inn ?? DEFAULT_SBERBANK_CONFIG.inn,
+    kpp: raw.kpp ?? DEFAULT_SBERBANK_CONFIG.kpp,
+    sberAccountId: keep(raw.tochkaAccountId, LEGACY_PLACEHOLDERS.tochkaAccountId) ?? DEFAULT_SBERBANK_CONFIG.sberAccountId,
+    linkedAccountId: raw.linkedAccountId ?? "",
+    lastSyncedAt: raw.lastSyncedAt ?? null,
+  };
 }
 
-export async function saveTochkaConfig(patch: Partial<TochkaBankConfig>, userId: string): Promise<TochkaBankConfig> {
-  const cur = await getTochkaConfig();
-  const next: TochkaBankConfig = {
+export async function saveSberbankConfig(patch: Partial<SberBankConfig>, userId: string): Promise<SberBankConfig> {
+  const cur = await getSberbankConfig();
+  const next: SberBankConfig = {
     bankName: (patch.bankName ?? cur.bankName).trim().slice(0, 120),
     bik: (patch.bik ?? cur.bik).replace(/[^0-9]/g, "").slice(0, 9),
+    corrAccount: (patch.corrAccount ?? cur.corrAccount).replace(/[^0-9]/g, "").slice(0, 20),
     accountNumber: (patch.accountNumber ?? cur.accountNumber).replace(/[^0-9]/g, "").slice(0, 20),
     inn: (patch.inn ?? cur.inn).replace(/[^0-9]/g, "").slice(0, 12),
     kpp: (patch.kpp ?? cur.kpp).replace(/[^0-9]/g, "").slice(0, 9),
-    tochkaAccountId: (patch.tochkaAccountId ?? cur.tochkaAccountId).trim().slice(0, 80),
+    sberAccountId: (patch.sberAccountId ?? cur.sberAccountId).trim().slice(0, 80),
     linkedAccountId: (patch.linkedAccountId ?? cur.linkedAccountId).trim().slice(0, 64),
     lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : cur.lastSyncedAt,
   };
@@ -104,7 +127,7 @@ export async function getBankDashboard(ctx: AuthCtx, filters?: { from?: string; 
   const from = filters?.from && /^\d{4}-\d{2}-\d{2}$/.test(filters.from) ? filters.from : addDays(to, -30);
 
   const [config, accounts, categories, suppliers, drafts] = await Promise.all([
-    getTochkaConfig(),
+    getSberbankConfig(),
     db.account.findMany({
       where: { legalEntityId: { in: ctx.legalEntityIds }, isArchived: false },
       orderBy: [{ type: "asc" }, { name: "asc" }],
@@ -192,7 +215,7 @@ export async function getBankDashboard(ctx: AuthCtx, filters?: { from?: string; 
       categoryId: t.categoryId,
       categoryName: t.category?.name ?? detectBankCategory(t.description ?? "", t.counterparty, t.kind === "INCOME" ? "INCOME" : "EXPENSE"),
       autoDetected: !t.categoryId,
-      isTochka: (t.importHash ?? "").length > 0,
+      isBankImport: (t.importHash ?? "").length > 0,
     }))
     .filter((t) => !q || t.description.toLowerCase().includes(q) || t.counterparty.toLowerCase().includes(q) || t.categoryName.toLowerCase().includes(q));
 
@@ -206,7 +229,7 @@ export async function getBankDashboard(ctx: AuthCtx, filters?: { from?: string; 
   );
 
   return {
-    mode: tochkaConfigured() ? ("live" as const) : ("mock" as const),
+    mode: sberbankConfigured() ? ("live" as const) : ("mock" as const),
     config: { ...config, linkedAccountId: selectedAccountId },
     period: { from, to },
     accounts: accountCards,
@@ -234,9 +257,9 @@ export async function getBankDashboard(ctx: AuthCtx, filters?: { from?: string; 
   };
 }
 
-export async function syncTochkaStatementOps(ctx: AuthCtx, accountId?: string) {
+export async function syncSberbankStatementOps(ctx: AuthCtx, accountId?: string) {
   const legalEntityId = primaryLegalEntityId(ctx);
-  const config = await getTochkaConfig();
+  const config = await getSberbankConfig();
   const bankAcc = accountId
     ? await db.account.findFirst({ where: { id: accountId, legalEntityId } })
     : await db.account.findFirst({ where: { legalEntityId, type: "BANK", isArchived: false } })
@@ -247,19 +270,19 @@ export async function syncTochkaStatementOps(ctx: AuthCtx, accountId?: string) {
   const to = todayMsk();
   const from = addDays(to, -14);
 
-  if (tochkaConfigured() && config.tochkaAccountId) {
-    const res = await tochkaSyncStatement({
-      tochkaAccountId: config.tochkaAccountId,
+  if (sberbankConfigured() && config.sberAccountId) {
+    const res = await sberbankSyncStatement({
+      sberAccountId: config.sberAccountId,
       accountId: bankAcc.id,
       from,
       to,
       userId: ctx.user.id,
     });
-    await saveTochkaConfig({ linkedAccountId: bankAcc.id, lastSyncedAt: new Date().toISOString() }, ctx.user.id);
+    await saveSberbankConfig({ linkedAccountId: bankAcc.id, lastSyncedAt: new Date().toISOString() }, ctx.user.id);
     return { mode: "live" as const, ...res };
   }
 
-  // Honest Mock / Sandbox Tochka statement sync (idempotent via importHash)
+  // Честный режим «Мок / Песочница» СберБизнеса (идемпотентно через importHash)
   const categories = await ensureFinanceCategories();
   const catByName = new Map(categories.map((c) => [c.name, c.id]));
 
@@ -276,7 +299,7 @@ export async function syncTochkaStatementOps(ctx: AuthCtx, accountId?: string) {
     { key: "supplier-flour", daysAgo: 1, kind: "EXPENSE", amountRub: 18400, counterparty: "ООО «ТЕСТ QA Мельница»", description: "Оплата по счёту №412 за муку пшеничную и ржаную, без НДС" },
     { key: "supplier-dairy", daysAgo: 2, kind: "EXPENSE", amountRub: 14950, counterparty: "ООО «ТЕСТ QA Молочка»", description: "Оплата за сливки 33%, молоко и сливочное масло 82,5%" },
     { key: "rent-dec", daysAgo: 3, kind: "EXPENSE", amountRub: 85000, counterparty: "ООО «Центр Недвижимости»", description: "Аренда помещения пекарни и коммунальные услуги за декабрь" },
-    { key: "payroll-adv", daysAgo: 4, kind: "EXPENSE", amountRub: 62000, counterparty: "Зарплатный проект Точка", description: "Выплата аванса сотрудникам по ведомости ФОТ №12" },
+    { key: "payroll-adv", daysAgo: 4, kind: "EXPENSE", amountRub: 62000, counterparty: "Зарплатный проект СберБизнес", description: "Выплата аванса сотрудникам по ведомости ФОТ №12" },
     { key: "tax-ens", daysAgo: 5, kind: "EXPENSE", amountRub: 21300, counterparty: "УФК (Единый налоговый счёт ФНС)", description: "Пополнение ЕНС: страховые взносы и УСН" },
   ];
 
@@ -284,7 +307,10 @@ export async function syncTochkaStatementOps(ctx: AuthCtx, accountId?: string) {
   let skipped = 0;
   for (const row of mockRows) {
     const dateStr = addDays(to, -row.daysAgo);
-    const hash = createHash("sha256").update(`tochka-mock|${bankAcc.id}|${row.key}`).digest("hex").slice(0, 40);
+    const hash = createHash("sha256").update(`sberbank-mock|${bankAcc.id}|${row.key}`).digest("hex").slice(0, 40);
+    // Строки старого мока Точки уже в базе — не дублируем их.
+    const legacyHash = createHash("sha256").update(`tochka-mock|${bankAcc.id}|${row.key}`).digest("hex").slice(0, 40);
+    if (await db.transaction.findFirst({ where: { importHash: legacyHash }, select: { id: true } })) { skipped++; continue; }
     const autoCat = detectBankCategory(row.description, row.counterparty, row.kind);
     const categoryId = catByName.get(autoCat) ?? null;
     try {
@@ -310,7 +336,7 @@ export async function syncTochkaStatementOps(ctx: AuthCtx, accountId?: string) {
     }
   }
 
-  await saveTochkaConfig({ linkedAccountId: bankAcc.id, lastSyncedAt: new Date().toISOString() }, ctx.user.id);
+  await saveSberbankConfig({ linkedAccountId: bankAcc.id, lastSyncedAt: new Date().toISOString() }, ctx.user.id);
   return { mode: "mock" as const, created, skipped, total: mockRows.length };
 }
 
@@ -325,8 +351,8 @@ export async function generate1CClientBankExchange(ctx: AuthCtx, filters?: { fro
   const timeFormatted = now.toTimeString().slice(0, 8);
   const accNo = data.config.accountNumber || "40702810901500123456";
   const orgInn = data.config.inn || "7701234567";
-  const orgBik = data.config.bik || "044525104";
-  const orgBank = data.config.bankName || "ООО «Банк Точка»";
+  const orgBik = data.config.bik || "044525225";
+  const orgBank = data.config.bankName || "ПАО «СБЕРБАНК»";
   const primaryCard = data.accounts.find((a) => a.id === filters?.accountId) ?? data.accounts[0];
   const finalBalance = primaryCard ? (primaryCard.balanceKop / 100).toFixed(2) : "0.00";
   const totalIn = (data.totals.incomeKop / 100).toFixed(2);

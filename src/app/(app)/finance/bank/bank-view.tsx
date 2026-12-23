@@ -83,7 +83,7 @@ export function BankView({ initial }: { initial: BankData }) {
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || "Ошибка синхронизации");
-      toast.success(`Синхронизация (${j.mode === "live" ? "Точка API" : "Мок / Песочница"}): загружено ${j.created}, без дублей ${j.skipped}`);
+      toast.success(`Синхронизация (${j.mode === "live" ? "СберБизнес API" : "Мок / Песочница"}): загружено ${j.created}, без дублей ${j.skipped}`);
       await reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Ошибка синхронизации");
@@ -180,7 +180,7 @@ export function BankView({ initial }: { initial: BankData }) {
     <div className="space-y-5">
       <PageHeader
         eyebrow="Финансы · Интеграция с банком"
-        title="Точка Банк и выгрузка бухгалтеру"
+        title="Сбербанк и выгрузка бухгалтеру"
         description="Банковская выписка, авто-разметка статей, черновики платёжек поставщикам и выгрузка для 1С / Excel."
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -196,7 +196,7 @@ export function BankView({ initial }: { initial: BankData }) {
         }
       />
 
-      {/* Статус подключения Точки */}
+      {/* Статус подключения СберБизнеса */}
       <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-olive-soft text-olive">
@@ -206,9 +206,9 @@ export function BankView({ initial }: { initial: BankData }) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold">{data.config.bankName}</span>
               {data.mode === "live" ? (
-                <Pill tone="olive">Точка Open API · Боевой режим</Pill>
+                <Pill tone="olive">СберБизнес API · Боевой режим</Pill>
               ) : (
-                <Pill tone="warning">Мок / Песочница Точки</Pill>
+                <Pill tone="warning">Мок / Песочница</Pill>
               )}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -225,7 +225,7 @@ export function BankView({ initial }: { initial: BankData }) {
             </a>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <a href={`/api/ops/bank/export/csv?${exportQuery}`} download="tochka_statement.csv">
+            <a href={`/api/ops/bank/export/csv?${exportQuery}`} download="sberbank_statement.csv">
               <FileSpreadsheet className="mr-1.5 size-4" />
               Выгрузка CSV (Excel)
             </a>
@@ -351,7 +351,7 @@ export function BankView({ initial }: { initial: BankData }) {
       {/* Черновики платёжек поставщикам */}
       <Section
         title="Черновики платёжек поставщикам"
-        description="Подготовка платёжных поручений для отправки в Точка Банк."
+        description="Подготовка платёжных поручений для отправки в СберБизнес."
         actions={
           <Button size="sm" onClick={() => setDraftOpen(true)}>
             <Plus className="mr-1.5 size-4" />
@@ -363,7 +363,7 @@ export function BankView({ initial }: { initial: BankData }) {
           <EmptyState
             icon={<Send />}
             title="Черновиков платёжек пока нет"
-            description="Создайте платёжку поставщику — её можно отправить на подпись в Точка Банк."
+            description="Создайте платёжку поставщику — её можно отправить на подпись в СберБизнес."
             action={<Button size="sm" variant="outline" onClick={() => setDraftOpen(true)}>Создать черновик</Button>}
           />
         ) : (
@@ -414,9 +414,9 @@ export function BankView({ initial }: { initial: BankData }) {
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Реквизиты расчётного счёта и Точка Open API</DialogTitle>
+            <DialogTitle>Реквизиты расчётного счёта и СберБизнес API</DialogTitle>
             <DialogDescription>
-              Реквизиты используются при формировании файла 1CClientBankExchange. Для боевого подключения задайте переменную окружения TOCHKA_API_TOKEN.
+              Реквизиты используются при формировании файла 1CClientBankExchange. Сейчас работает режим «Мок / Песочница». Для боевого подключения СберБизнес API нужны переменные окружения SBERBANK_CLIENT_ID, SBERBANK_CLIENT_SECRET, SBERBANK_ACCESS_TOKEN и mTLS-сертификат организации (SBERBANK_CERT_PEM, SBERBANK_KEY_PEM).
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2">
@@ -444,9 +444,15 @@ export function BankView({ initial }: { initial: BankData }) {
                 <Input value={cfg.kpp} onChange={(e) => setCfg({ ...cfg, kpp: e.target.value })} />
               </div>
             </div>
-            <div>
-              <Label>Account ID в Точке (для боевого API)</Label>
-              <Input value={cfg.tochkaAccountId} onChange={(e) => setCfg({ ...cfg, tochkaAccountId: e.target.value })} />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Корр. счёт банка</Label>
+                <Input value={cfg.corrAccount} onChange={(e) => setCfg({ ...cfg, corrAccount: e.target.value })} />
+              </div>
+              <div>
+                <Label>Счёт в СберБизнесе (для API)</Label>
+                <Input value={cfg.sberAccountId} onChange={(e) => setCfg({ ...cfg, sberAccountId: e.target.value })} />
+              </div>
             </div>
           </div>
           <DialogFooter>

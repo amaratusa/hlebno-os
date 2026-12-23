@@ -4,7 +4,7 @@ import { assertPerm, type AuthCtx } from "../auth/context";
 import { badRequest, notFound } from "../errors";
 import { logSync, setState } from "./http";
 import { getSetting } from "../services/settings";
-import { tochkaBalances, tochkaCheck, tochkaConfigured, tochkaSyncStatement } from "./tochka";
+import { SBERBANK_ENV, sberbankCheck, sberbankConfigured, sberbankSyncStatement } from "./sberbank";
 import { iikoCheck, iikoConfigured, iikoSyncCatalog } from "./iiko";
 import { aiCheck, aiConfigured, onecCheck, onecConfigured, sabyCheck, sabyConfigured, siteConfigured, telegramCheck, telegramConfigured, telegramSend } from "./others";
 
@@ -23,11 +23,11 @@ export interface IntegrationDef {
 /** Реестр адаптеров. Статус «подключено» — только после успешной проверки реальным запросом. */
 export const INTEGRATIONS: IntegrationDef[] = [
   {
-    key: "tochka", title: "Точка Банк", description: "Счета, остатки и выписки по API банка; операции попадают в «Финансы» без дублей.",
-    env: ["TOCHKA_API_TOKEN", "TOCHKA_API_BASE (необязательно)"], docs: "https://developers.tochka.com/docs/tochka-api/",
-    configured: tochkaConfigured, check: tochkaCheck,
-    capabilities: ["Проверка подключения и список счетов", "Остатки по счетам", "Загрузка выписки в выбранный счёт"],
-    notes: "JWT-ключ выпускается в интернет-банке Точки с разрешениями ReadAccountsBasic, ReadBalances, ReadStatements. Платежи из системы не отправляются.",
+    key: "sberbank", title: "Сбербанк (СберБизнес API)", description: "Выписки по расчётному счёту через СберБизнес API; операции попадают в «Финансы» без дублей. До выдачи ключей — режим «Мок / Песочница».",
+    env: SBERBANK_ENV, docs: "https://developers.sber.ru/docs/ru/sber-api/overview",
+    configured: sberbankConfigured, check: sberbankCheck,
+    capabilities: ["Загрузка выписки в выбранный счёт", "Черновики платёжек и выгрузка 1С в разделе «Банк»"],
+    notes: "Доступ: OAuth2 (СберБизнес ID, scope GET_STATEMENT_ACCOUNT) + mTLS-сертификат организации из СберБизнеса. Платежи из системы не отправляются.",
   },
   {
     key: "iiko", title: "iiko", description: "Организации и номенклатура iiko Cloud; создание недостающих товаров в ассортименте.",
@@ -126,13 +126,12 @@ export async function runIntegrationAction(ctx: AuthCtx, key: string, action: st
   requireConnected(key);
   try {
     let result: unknown;
-    if (key === "tochka" && action === "balances") result = await tochkaBalances();
-    else if (key === "tochka" && action === "statement") {
-      const { tochkaAccountId, accountId, from, to } = body as Record<string, string>;
-      if (!tochkaAccountId || !accountId || !/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "")) throw badRequest("Укажите счёт Точки, счёт ладно. OS и период");
+    if (key === "sberbank" && action === "statement") {
+      const { sberAccountId, accountId, from, to } = body as Record<string, string>;
+      if (!sberAccountId || !accountId || !/^\d{4}-\d{2}-\d{2}$/.test(from ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? "")) throw badRequest("Укажите счёт в СберБизнесе, счёт ладно. OS и период");
       const acc = await db.account.findUnique({ where: { id: accountId } });
       if (!acc || !ctx.legalEntityIds.includes(acc.legalEntityId)) throw badRequest("Счёт недоступен");
-      result = await tochkaSyncStatement({ tochkaAccountId, accountId, from, to, userId: ctx.user.id });
+      result = await sberbankSyncStatement({ sberAccountId, accountId, from, to, userId: ctx.user.id });
     } else if (key === "iiko" && action === "catalog") {
       const organizationId = String(body.organizationId ?? "");
       if (!organizationId) throw badRequest("Укажите организацию iiko");

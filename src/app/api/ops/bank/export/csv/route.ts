@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
     status: 200,
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="tochka_statement.csv"',
+      "Content-Disposition": 'attachment; filename="sberbank_statement.csv"',
       "Cache-Control": "no-store",
     },
   });

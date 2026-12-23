@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/server/db";
 import { requireApiAuth, toJsonSafe } from "@/server/ops/api-auth";
-import { tochkaConfigured } from "@/server/integrations/tochka";
+import { sberbankConfigured } from "@/server/integrations/sberbank";
 
 export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireApiAuth("finance.view");
@@ -12,12 +12,12 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     where: { id, legalEntityId: { in: auth.ctx.legalEntityIds } },
   });
   if (!draft) return NextResponse.json({ error: "Черновик не найден" }, { status: 404 });
-  const isLive = tochkaConfigured();
+  const isLive = sberbankConfigured();
   const updated = await db.bankPaymentDraft.update({
     where: { id },
     data: {
       status: isLive ? "SENT" : "SENT_MOCK",
-      externalId: `${isLive ? "TOCHKA" : "MOCK"}-${Date.now().toString(36).toUpperCase()}`,
+      externalId: `${isLive ? "SBER" : "MOCK"}-${Date.now().toString(36).toUpperCase()}`,
       sentAt: new Date(),
     },
   });

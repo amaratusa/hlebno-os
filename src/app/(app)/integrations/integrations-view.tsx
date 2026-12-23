@@ -30,10 +30,10 @@ export function IntegrationsView({ items, logs, accounts, atol }: { items: Item[
   const [dialog, setDialog] = useState<{ item: Item; action: Action } | null>(null);
 
   const ACTIONS: Record<string, Action[]> = {
-    tochka: [
+    sberbank: [
       { key: "balances", label: "Остатки" },
       { key: "statement", label: "Загрузить выписку", fields: [
-        { name: "tochkaAccountId", label: "Счёт в Точке (accountId)", type: "text", required: true, wide: true, hint: "Формат: номер счёта/БИК, как в списке счетов после проверки" },
+        { name: "sberAccountId", label: "Расчётный счёт в СберБизнесе", type: "text", required: true, wide: true, hint: "20 цифр номера счёта (можно в формате «счёт/БИК»)" },
         { name: "accountId", label: "Счёт в ладно. OS", type: "select", required: true, options: accounts, wide: true },
         { name: "from", label: "С", type: "date", required: true }, { name: "to", label: "По", type: "date", required: true },
       ], initial: { from: addDays(todayMsk(), -30), to: todayMsk(), accountId: accounts[0]?.value } },

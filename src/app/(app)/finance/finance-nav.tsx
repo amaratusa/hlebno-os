@@ -10,7 +10,7 @@ const TABS = [
   { href: "/finance/calendar", label: "Платёжный календарь" },
   { href: "/finance/budget", label: "Бюджет" },
   { href: "/finance/balance", label: "Баланс" },
-  { href: "/finance/bank", label: "Банк (Точка)" },
+  { href: "/finance/bank", label: "Банк (Сбербанк)" },
   { href: "/finance/accounts", label: "Счета" },
   { href: "/finance/pos-revenue", label: "Выручка кассы" },
   { href: "/finance/import", label: "Импорт выписки" },
