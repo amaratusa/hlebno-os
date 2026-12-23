@@ -12,6 +12,7 @@ import { hitStorefrontLimit } from "./storefront-rate-limit";
 import { computeBalances } from "./ops/stock";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { buildSiteOrderTracking } from "@/lib/delivery/site-tracking";
+import { parseAndValidateSiteOrder } from "@/lib/delivery/site-order-validation";
 
 const SITE_SESSION_TTL_SEC = 30 * 86400;
 const WELCOME_BONUS = 200;
@@ -694,25 +695,6 @@ export function formatSiteOrder(o: LoadedOrder) {
   };
 }
 
-const createOrderSchema = z.object({
-  items: z.array(z.object({
-    slug: z.string().trim().min(1).optional(),
-    productId: z.string().trim().min(1).optional(),
-    qty: z.number().int().min(1).max(99),
-  })).min(1, "Корзина пуста").max(50),
-  method: z.enum(["delivery", "pickup"]).default("delivery"),
-  name: z.string().trim().min(1, "Укажите имя").max(100),
-  phone: z.string().trim().min(5, "Укажите телефон").max(32),
-  email: z.string().trim().max(254).optional().nullable(),
-  address: z.string().trim().max(300).optional().nullable(),
-  addressLat: z.number().finite().min(-90).max(90).optional().nullable(),
-  addressLng: z.number().finite().min(-180).max(180).optional().nullable(),
-  comment: z.string().trim().max(500).optional().nullable(),
-  dueAt: z.string().trim().max(64).optional().nullable(),
-  paymentMethod: z.enum(["card", "sbp", "cash"]).default("card"),
-  useBonuses: z.boolean().default(false),
-  bonusAmount: z.number().int().min(0).optional(),
-});
 
 const PAY_LABELS: Record<string, string> = {
   card: "Оплата картой при получении",
@@ -721,13 +703,10 @@ const PAY_LABELS: Record<string, string> = {
 };
 
 export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown) {
-  const input = createOrderSchema.parse(raw);
+  const input = parseAndValidateSiteOrder(raw);
   const outlet = await resolveSiteOutlet();
   const phone = normalizePhone(input.phone);
-  const isDelivery = input.method === "delivery";
-  if (isDelivery && (!input.address || input.address.trim().length < 4)) {
-    throw badRequest("Укажите адрес доставки");
-  }
+  const isDelivery = input.isDelivery;
 
   // Merge duplicate keys safely
   const merged = new Map<string, { slug?: string; productId?: string; qty: number }>();
@@ -881,7 +860,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
         lines: { create: lines },
         // Заказ с доставкой сразу попадает в раздел «Доставка»; наложенный платёж — только при оплате наличными.
         ...(isDelivery
-          ? { delivery: { create: { carrier: "OWN", status: "PLANNED", cashToCollectKop: input.paymentMethod === "cash" ? totalKop : BigInt(0) } } }
+          ? { delivery: { create: { carrier: "OWN", status: "PLANNED", cashToCollectKop: BigInt(0) } } }
           : {}),
       },
       select: orderSelect,
