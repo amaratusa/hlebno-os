@@ -167,7 +167,7 @@ export function BankView({ initial }: { initial: BankData }) {
       const res = await fetch(`/api/ops/bank/drafts/${id}/send`, { method: "POST" });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || "Не удалось отправить платёжку");
-      toast.success(j.status === "SENT" ? "Платёжка отправлена в Точку" : "Платёжка отправлена в Точку (Мок / Песочница)");
+      toast.success(j.status === "SENT" ? "Платёжка отправлена в СберБизнес" : "Платёжка отправлена в СберБизнес (Мок / Песочница)");
       await reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Ошибка");
@@ -287,7 +287,7 @@ export function BankView({ initial }: { initial: BankData }) {
           <EmptyState
             icon={<Building2 />}
             title="Операций за выбранный период нет"
-            description="Нажмите «Синхронизировать выписку», чтобы загрузить операции из Точки (в песочнице подтянутся реалистичные демо-операции)."
+            description="Нажмите «Синхронизировать выписку», чтобы загрузить операции из СберБизнеса (в песочнице подтянутся реалистичные демо-операции)."
             action={<Button size="sm" onClick={handleSync}>Синхронизировать выписку</Button>}
           />
         ) : (
@@ -389,14 +389,14 @@ export function BankView({ initial }: { initial: BankData }) {
                     <td className="num whitespace-nowrap px-4 py-2.5 text-right font-medium">{formatRub(d.amountKop)}</td>
                     <td className="px-4 py-2.5">
                       {d.status === "DRAFT" && <Pill tone="neutral">Черновик</Pill>}
-                      {d.status === "SENT_MOCK" && <Pill tone="warning">Отправлено в Точку (Мок)</Pill>}
-                      {d.status === "SENT" && <Pill tone="olive">Отправлено в Точку</Pill>}
+                      {d.status === "SENT_MOCK" && <Pill tone="warning">Отправлено в СберБизнес (Мок)</Pill>}
+                      {d.status === "SENT" && <Pill tone="olive">Отправлено в СберБизнес</Pill>}
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       {d.status === "DRAFT" ? (
                         <Button size="sm" variant="outline" onClick={() => void handleSendDraft(d.id)}>
                           <Send className="mr-1.5 size-3.5" />
-                          Отправить в Точку
+                          Отправить в СберБизнес
                         </Button>
                       ) : (
                         <span className="num text-xs text-muted-foreground">{d.externalId ?? "—"}</span>
@@ -414,7 +414,7 @@ export function BankView({ initial }: { initial: BankData }) {
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Реквизиты расчётного счёта и СберБизнес API</DialogTitle>
+            <DialogTitle className="pr-8">Реквизиты и СберБизнес API</DialogTitle>
             <DialogDescription>
               Реквизиты используются при формировании файла 1CClientBankExchange. Сейчас работает режим «Мок / Песочница». Для боевого подключения СберБизнес API нужны переменные окружения SBERBANK_CLIENT_ID, SBERBANK_CLIENT_SECRET, SBERBANK_ACCESS_TOKEN и mTLS-сертификат организации (SBERBANK_CERT_PEM, SBERBANK_KEY_PEM).
             </DialogDescription>
