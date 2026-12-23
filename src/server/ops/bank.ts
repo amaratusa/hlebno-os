@@ -20,8 +20,6 @@ export interface SberBankConfig {
 }
 
 const CONFIG_KEY = "ops.sberbank.config";
-/** Старый ключ настроек (до перехода на Сбербанк): читается как запасной, чтобы не потерять связь счёта. */
-const LEGACY_CONFIG_KEY = "ops.tochka.config";
 
 export const DEFAULT_SBERBANK_CONFIG: SberBankConfig = {
   bankName: "ПАО «СБЕРБАНК»",
@@ -35,8 +33,6 @@ export const DEFAULT_SBERBANK_CONFIG: SberBankConfig = {
   lastSyncedAt: null,
 };
 
-/** Значения-заглушки старого конфига Точки: при чтении заменяются на реквизиты Сбербанка. */
-const LEGACY_PLACEHOLDERS = { bankName: "ООО «Банк Точка»", bik: "044525104", accountNumber: "40702810901500123456", tochkaAccountId: "40702810901500123456/044525104" };
 
 export const AUTO_CATEGORY_RULES: { label: string; kind: "INCOME" | "EXPENSE"; keywords: string[] }[] = [
   { label: "Эквайринг", kind: "INCOME", keywords: ["эквайринг", "сбп", "терминал", "возмещение по операциям", "поступление выручки"] },
@@ -58,22 +54,8 @@ export function detectBankCategory(description: string, counterparty: string | n
 
 export async function getSberbankConfig(): Promise<SberBankConfig> {
   const row = await db.appSetting.findUnique({ where: { key: CONFIG_KEY } });
-  if (row) return { ...DEFAULT_SBERBANK_CONFIG, ...((row.value ?? {}) as Partial<SberBankConfig>) };
-  const legacy = await db.appSetting.findUnique({ where: { key: LEGACY_CONFIG_KEY } });
-  if (!legacy) return { ...DEFAULT_SBERBANK_CONFIG };
-  const raw = (legacy.value ?? {}) as Partial<SberBankConfig> & { tochkaAccountId?: string };
-  const keep = (v: string | undefined, placeholder: string) => (v && v !== placeholder ? v : undefined);
-  return {
-    ...DEFAULT_SBERBANK_CONFIG,
-    bankName: keep(raw.bankName, LEGACY_PLACEHOLDERS.bankName) ?? DEFAULT_SBERBANK_CONFIG.bankName,
-    bik: keep(raw.bik, LEGACY_PLACEHOLDERS.bik) ?? DEFAULT_SBERBANK_CONFIG.bik,
-    accountNumber: keep(raw.accountNumber, LEGACY_PLACEHOLDERS.accountNumber) ?? DEFAULT_SBERBANK_CONFIG.accountNumber,
-    inn: raw.inn ?? DEFAULT_SBERBANK_CONFIG.inn,
-    kpp: raw.kpp ?? DEFAULT_SBERBANK_CONFIG.kpp,
-    sberAccountId: keep(raw.tochkaAccountId, LEGACY_PLACEHOLDERS.tochkaAccountId) ?? DEFAULT_SBERBANK_CONFIG.sberAccountId,
-    linkedAccountId: raw.linkedAccountId ?? "",
-    lastSyncedAt: raw.lastSyncedAt ?? null,
-  };
+  if (!row) return { ...DEFAULT_SBERBANK_CONFIG };
+  return { ...DEFAULT_SBERBANK_CONFIG, ...((row.value ?? {}) as Partial<SberBankConfig>) };
 }
 
 export async function saveSberbankConfig(patch: Partial<SberBankConfig>, userId: string): Promise<SberBankConfig> {
@@ -308,9 +290,6 @@ export async function syncSberbankStatementOps(ctx: AuthCtx, accountId?: string)
   for (const row of mockRows) {
     const dateStr = addDays(to, -row.daysAgo);
     const hash = createHash("sha256").update(`sberbank-mock|${bankAcc.id}|${row.key}`).digest("hex").slice(0, 40);
-    // Строки старого мока Точки уже в базе — не дублируем их.
-    const legacyHash = createHash("sha256").update(`tochka-mock|${bankAcc.id}|${row.key}`).digest("hex").slice(0, 40);
-    if (await db.transaction.findFirst({ where: { importHash: legacyHash }, select: { id: true } })) { skipped++; continue; }
     const autoCat = detectBankCategory(row.description, row.counterparty, row.kind);
     const categoryId = catByName.get(autoCat) ?? null;
     try {

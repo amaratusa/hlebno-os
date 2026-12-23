@@ -2573,7 +2573,7 @@ model OutletPaymentConfig {
   outlet          Outlet    @relation(fields: [outletId], references: [id], onDelete: Cascade)
   /// manual | emulator | sber-arcus | inpas | tbank-terminal …
   cardProvider    String    @default("manual")
-  /// none | emulator | tbank | tochka | alfa
+  /// none | emulator | tbank | alfa
   sbpProvider     String    @default("none")
   /// Руководитель может подтвердить карту вручную, если терминал не отвечает.
   allowManualCard Boolean   @default(true)
