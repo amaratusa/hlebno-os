@@ -37,9 +37,12 @@ type Cabinet = { shift: { id: string; outletId: string; startedAt: string; outle
 
 type Act = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 
-/** Активная доставка, на которой курьер сейчас «в пути», иначе первая — для отправки геопозиции. */
+const CLOSED_DELIVERY_STATUSES = new Set<DeliveryRow["status"]>(["DELIVERED", "CANCELLED", "FAILED"]);
+
+/** Активная доставка, на которой курьер сейчас «в пути», иначе первая незавершённая — для отправки геопозиции. */
 function trackedDelivery(active: DeliveryRow[]): DeliveryRow | null {
-  return active.find((d) => d.status === "IN_TRANSIT") ?? active.find((d) => d.status === "PICKED_UP") ?? active[0] ?? null;
+  const open = active.filter((d) => !CLOSED_DELIVERY_STATUSES.has(d.status));
+  return open.find((d) => d.status === "IN_TRANSIT") ?? open.find((d) => d.status === "PICKED_UP") ?? open[0] ?? null;
 }
 
 export function CourierCabinet({ outlets, initial }: { outlets: { value: string; label: string }[]; initial: Cabinet }) {
@@ -54,13 +57,39 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
     return c;
   }, []);
 
-  // Геолокация только пока кабинет открыт на экране.
+  type GeoStatus = "idle" | "waiting" | "active" | "denied" | "unsupported";
+  const [geoStatus, setGeoStatus] = useState<GeoStatus>("idle");
+
+  // Геолокация передаётся с телефона курьера только пока есть активная доставка и открыт кабинет.
   const activeId = trackedDelivery(data.active)?.id;
   useEffect(() => {
-    if (!activeId || !navigator.geolocation) return;
-    const send = (lat: number, lng: number) => { void api("POST", "/courier/location", { lat, lng, deliveryId: activeId }).catch(() => undefined); };
-    const watch = navigator.geolocation.watchPosition((p) => send(p.coords.latitude, p.coords.longitude), () => undefined, { enableHighAccuracy: true, maximumAge: 10_000 });
-    return () => { navigator.geolocation.clearWatch(watch); };
+    if (!activeId) {
+      setGeoStatus("idle");
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setGeoStatus("unsupported");
+      return;
+    }
+    let alive = true;
+    setGeoStatus("waiting");
+    const send = (lat: number, lng: number) => {
+      void api("POST", "/courier/location", { lat, lng, deliveryId: activeId })
+        .then(() => { if (alive) setGeoStatus("active"); })
+        .catch(() => undefined);
+    };
+    const watch = navigator.geolocation.watchPosition(
+      (p) => { if (alive) send(p.coords.latitude, p.coords.longitude); },
+      (err) => {
+        if (!alive) return;
+        if (err && err.code === 1) setGeoStatus("denied");
+      },
+      { enableHighAccuracy: true, maximumAge: 10_000 },
+    );
+    return () => {
+      alive = false;
+      navigator.geolocation.clearWatch(watch);
+    };
   }, [activeId]);
 
   const act: Act = async (fn, ok) => {
@@ -105,6 +134,31 @@ export function CourierCabinet({ outlets, initial }: { outlets: { value: string;
           <Button size="sm" variant="outline" asChild><Link href="/messenger"><MessageCircle className="size-4" /> Чат с точкой</Link></Button>
         </div>
       </Section>
+
+      {activeId && geoStatus !== "idle" && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-card px-3 py-2 text-xs">
+          <span
+            aria-hidden="true"
+            className={
+              geoStatus === "active"
+                ? "size-2 shrink-0 rounded-full bg-olive"
+                : geoStatus === "denied"
+                  ? "size-2 shrink-0 rounded-full bg-destructive"
+                  : "size-2 shrink-0 rounded-full bg-amber-500"
+            }
+          />
+          <span className="font-medium">
+            {geoStatus === "active"
+              ? "Геолокация телефона передаётся клиенту"
+              : geoStatus === "denied"
+                ? "Разрешите геолокацию, чтобы клиент видел вас на карте"
+                : geoStatus === "unsupported"
+                  ? "Геолокация недоступна в этом браузере"
+                  : "Ожидаем доступ к геолокации…"}
+          </span>
+          <span className="text-muted-foreground">· После завершения заказа точка курьера скрывается</span>
+        </div>
+      )}
 
       {data.active.length > 0 ? (
         <>

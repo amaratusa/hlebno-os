@@ -11,6 +11,7 @@ import { normalizeContact, normalizePhone, tokenHash } from "./storefront-accoun
 import { hitStorefrontLimit } from "./storefront-rate-limit";
 import { computeBalances } from "./ops/stock";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
+import { buildSiteOrderTracking } from "@/lib/delivery/site-tracking";
 
 const SITE_SESSION_TTL_SEC = 30 * 86400;
 const WELCOME_BONUS = 200;
@@ -580,6 +581,25 @@ const orderSelect = {
   dueAt: true,
   isDelivery: true,
   address: true,
+  addressLat: true,
+  addressLng: true,
+  outlet: {
+    select: {
+      name: true,
+      address: true,
+      lat: true,
+      lng: true,
+    },
+  },
+  delivery: {
+    select: {
+      status: true,
+      carrier: true,
+      lastLat: true,
+      lastLng: true,
+      lastLocatedAt: true,
+    },
+  },
   recipientName: true,
   recipientPhone: true,
   deliveryFeeKop: true,
@@ -658,6 +678,7 @@ export function formatSiteOrder(o: LoadedOrder) {
     bonusEarned: o.bonusEarned,
     bonusCredited: o.bonusCredited,
     trackingToken: o.trackingToken,
+    tracking: buildSiteOrderTracking(o),
     dueAt: o.dueAt ? o.dueAt.toISOString() : null,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
@@ -684,6 +705,8 @@ const createOrderSchema = z.object({
   phone: z.string().trim().min(5, "Укажите телефон").max(32),
   email: z.string().trim().max(254).optional().nullable(),
   address: z.string().trim().max(300).optional().nullable(),
+  addressLat: z.number().finite().min(-90).max(90).optional().nullable(),
+  addressLng: z.number().finite().min(-180).max(180).optional().nullable(),
   comment: z.string().trim().max(500).optional().nullable(),
   dueAt: z.string().trim().max(64).optional().nullable(),
   paymentMethod: z.enum(["card", "sbp", "cash"]).default("card"),
@@ -844,6 +867,8 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
         recipientPhone: phone,
         isDelivery,
         address: isDelivery ? input.address?.trim() ?? null : (outlet.address ?? "Самовывоз — ладно."),
+        addressLat: isDelivery && input.addressLat != null && input.addressLng != null ? input.addressLat : null,
+        addressLng: isDelivery && input.addressLat != null && input.addressLng != null ? input.addressLng : null,
         deliveryFeeKop,
         discountKop,
         totalKop,
