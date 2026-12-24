@@ -135,7 +135,7 @@ export function IntelligenceView({ initial, perms }: { initial: Overview; perms:
         {/* ── Сводка ── */}
         <TabsContent value="overview" className="min-w-0 space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Metric label="Прогноз выручки на 7 дн." value={revenue7 !== null ? formatRub(revenue7) : "—"} empty={data.revenueForecast === null} hint="Погода и календарь учтены" tone="olive" />
+            <Metric label="Прогноз выручки на 7 дн." value={revenue7 !== null ? formatRub(revenue7) : "—"} empty={data.revenueForecast === null} hint="с учётом погоды" tone="olive" />
             <Metric label={`К выпечке на ${dm(data.targetDate)}`} value={totalPlan !== null ? `${q(totalPlan)} шт` : "—"} empty={totalPlan === null} hint={plan ? `${plan.weekdayLabel}, позиций: ${plan.rows.length}` : undefined} />
             <Metric label="Дефициты сырья (7 дн.)" value={data.purchaseRecommendations ? data.purchaseRecommendations.length : "—"} empty={data.purchaseRecommendations === null} hint="В топе рекомендаций" tone={data.purchaseRecommendations?.length ? "warning" : "default"} />
             <Metric label="Активные сигналы" value={data.signals ? data.signals.signals.length : "—"} empty={data.signals === null} hint={data.signals ? `Критичных: ${data.signals.signals.filter((s) => s.level === "critical").length}` : undefined} tone={data.signals?.signals.some((s) => s.level === "critical") ? "danger" : "default"} />
