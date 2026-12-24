@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ChartNoAxesCombined, MessageSquareHeart } from "lucide-react";
 import { EmptyState, Metric, PageHeader, Pill, Section } from "@/components/kit/page";
@@ -53,12 +53,16 @@ interface Data {
   reviews?: ReviewsData;
 }
 
-export function AnalyticsView({ data }: { data: Data }) {
-  const [tab, setTab] = useState<"overview" | "reviews">("overview");
-  useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "reviews") setTab("reviews");
-  }, []);
+export function AnalyticsView({
+  data,
+  embedded = false,
+  initialSubTab = "overview",
+}: {
+  data: Data;
+  embedded?: boolean;
+  initialSubTab?: "overview" | "reviews";
+}) {
+  const [tab, setTab] = useState<"overview" | "reviews">(initialSubTab);
 
   const s = data.sales;
   const rev = data.reviews;
@@ -67,10 +71,16 @@ export function AnalyticsView({ data }: { data: Data }) {
 
   return (
     <>
-      <PageHeader
-        title="Аналитика сети"
-        description={`Факт за ${formatDate(data.period.from)} — ${formatDate(data.period.to)} по данным системы. Прогноз отмечен отдельно и рассчитан как скользящее среднее трёх последних полных месяцев.`}
-      />
+      {embedded ? (
+        <p className="text-xs text-muted-foreground">
+          Факт за {formatDate(data.period.from)} — {formatDate(data.period.to)} по данным системы. Прогноз отмечен отдельно и рассчитан как скользящее среднее трёх последних полных месяцев.
+        </p>
+      ) : (
+        <PageHeader
+          title="Аналитика сети"
+          description={`Факт за ${formatDate(data.period.from)} — ${formatDate(data.period.to)} по данным системы. Прогноз отмечен отдельно и рассчитан как скользящее среднее трёх последних полных месяцев.`}
+        />
+      )}
       <Tabs value={tab} onValueChange={(v) => setTab(v as "overview" | "reviews")} className="space-y-4">
         <TabsList>
           <TabsTrigger value="overview">Обзор</TabsTrigger>

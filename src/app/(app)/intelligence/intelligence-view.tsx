@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useState, type ComponentProps, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { ArrowRight, ChefHat, Loader2, RefreshCw, Sparkles } from "lucide-react";
@@ -14,6 +14,8 @@ import { BakeRiskBadges, ContextFactorBanner, factorLabel } from "@/components/o
 import { formatRub } from "@/lib/money";
 import { formatQtyHuman } from "@/lib/labels";
 import { SignalsPanel, WhatIfPanel } from "../ai/ai-panels";
+import { AiView } from "../ai/ai-view";
+import { AnalyticsView } from "../analytics/analytics-view";
 import type { getIntelligenceOverview } from "@/server/ops/intelligence";
 
 type Overview = Awaited<ReturnType<typeof getIntelligenceOverview>>;
@@ -39,15 +41,92 @@ const TABS = [
   { id: "weather", label: "Погода и выручка" },
   { id: "purchases", label: "Закупки" },
   { id: "signals", label: "Сигналы и «что если»" },
+  { id: "analytics", label: "Аналитика" },
+  { id: "assistant", label: "AI-чат" },
 ] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+const VALID_TABS = new Set<string>(TABS.map((t) => t.id));
+
+type AnalyticsDataProp = ComponentProps<typeof AnalyticsView>["data"];
+interface AiDataProp {
+  status: ComponentProps<typeof AiView>["status"];
+  history: ComponentProps<typeof AiView>["history"];
+  summary: ComponentProps<typeof AiView>["summary"];
+  canManage: boolean;
+}
+
+function canAccessTab(id: TabId, perms: IntelligencePerms, hasSignals: boolean): boolean {
+  switch (id) {
+    case "overview":
+    case "weather":
+      return true;
+    case "bake":
+      return perms.production;
+    case "purchases":
+      return perms.purchasing;
+    case "signals":
+      return perms.ai || hasSignals;
+    case "analytics":
+      return perms.analytics;
+    case "assistant":
+      return perms.ai;
+  }
+}
+
+function resolveInitialTab(rawTab: string | undefined, perms: IntelligencePerms, hasSignals: boolean): TabId {
+  if (rawTab && VALID_TABS.has(rawTab) && canAccessTab(rawTab as TabId, perms, hasSignals)) {
+    return rawTab as TabId;
+  }
+  if (perms.production || perms.sales || perms.purchasing) return "overview";
+  if (perms.analytics) return "analytics";
+  if (perms.ai) return "assistant";
+  return "overview";
+}
 
 function NoAccess({ what }: { what: string }) {
   return <Section padded><EmptyState title="Нет доступа" description={`Для раздела «${what}» у вашей роли недостаточно прав.`} /></Section>;
 }
 
-export function IntelligenceView({ initial, perms }: { initial: Overview; perms: IntelligencePerms }) {
+export function IntelligenceView({
+  initial,
+  analyticsData,
+  aiData,
+  initialTab,
+  analyticsSection = "overview",
+  perms,
+}: {
+  initial: Overview;
+  analyticsData: AnalyticsDataProp | null;
+  aiData: AiDataProp | null;
+  initialTab?: string;
+  analyticsSection?: "overview" | "reviews";
+  perms: IntelligencePerms;
+}) {
   const [data, setData] = useState<Overview>(initial);
-  const [tab, setTab] = useState<string>("overview");
+  const hasSignals = Boolean(initial.signals);
+  const [tab, setTab] = useState<TabId>(() => resolveInitialTab(initialTab, perms, hasSignals));
+
+  const selectTab = useCallback((next: string) => {
+    if (!VALID_TABS.has(next)) return;
+    const nextTab = next as TabId;
+    setTab(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", nextTab);
+      if (nextTab !== "analytics") url.searchParams.delete("section");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const sp = new URLSearchParams(window.location.search);
+      setTab(resolveInitialTab(sp.get("tab") ?? undefined, perms, hasSignals));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [perms, hasSignals]);
   const [date, setDate] = useState(initial.targetDate);
   const [bufferPct, setBufferPct] = useState(String(initial.bakePlan?.bufferPct ?? 10));
   const [planned, setPlanned] = useState<Record<string, number>>(() =>
@@ -123,11 +202,11 @@ export function IntelligenceView({ initial, perms }: { initial: Overview; perms:
         }
       />
 
-      <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
+      <Tabs value={tab} onValueChange={selectTab} className="min-w-0 gap-4">
         <div className="max-w-full">
-          <TabsList aria-label="Разделы ладно. Intelligence" className="h-auto w-max max-w-full flex-wrap justify-start gap-y-1">
+          <TabsList aria-label="Разделы ладно. Intelligence" className="group-data-horizontal/tabs:h-auto min-h-9 w-full sm:w-fit max-w-full flex-wrap justify-start gap-1 p-1">
             {TABS.map((t) => (
-              <TabsTrigger key={t.id} value={t.id} className="flex-none px-2.5">{t.label}</TabsTrigger>
+              <TabsTrigger key={t.id} value={t.id} className="h-7 flex-none px-2.5">{t.label}</TabsTrigger>
             ))}
           </TabsList>
         </div>
@@ -162,20 +241,42 @@ export function IntelligenceView({ initial, perms }: { initial: Overview; perms:
 
           <Section padded title="Связанные разделы">
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                { href: "/ai", label: "AI-ассистент", show: perms.ai, hint: "Вопросы простым языком" },
-                { href: "/production/forecast", label: "Умный план выпечки", show: perms.production, hint: "Задания в цех" },
-                { href: "/purchasing/recommendations", label: "Рекомендации по закупкам", show: perms.purchasing, hint: "Заявки поставщикам" },
-                { href: "/analytics", label: "Аналитика", show: perms.analytics, hint: "Выручка, маржа, списания" },
-              ].filter((l) => l.show).map((l) => (
-                <Link key={l.href} href={l.href} className="group flex items-center justify-between gap-2 rounded-lg border px-3 py-2 hover:bg-muted/50">
+              {perms.ai && (
+                <button type="button" onClick={() => selectTab("assistant")} className="group flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/50">
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">{l.label}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{l.hint}</span>
+                    <span className="block truncate text-sm font-medium">AI-чат</span>
+                    <span className="block truncate text-xs text-muted-foreground">Вопросы простым языком</span>
+                  </span>
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
+                </button>
+              )}
+              {perms.production && (
+                <Link href="/production/forecast" className="group flex items-center justify-between gap-2 rounded-lg border px-3 py-2 hover:bg-muted/50">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">Умный план выпечки</span>
+                    <span className="block truncate text-xs text-muted-foreground">Задания в цех</span>
                   </span>
                   <ArrowRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
                 </Link>
-              ))}
+              )}
+              {perms.purchasing && (
+                <Link href="/purchasing/recommendations" className="group flex items-center justify-between gap-2 rounded-lg border px-3 py-2 hover:bg-muted/50">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">Рекомендации по закупкам</span>
+                    <span className="block truncate text-xs text-muted-foreground">Заявки поставщикам</span>
+                  </span>
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
+                </Link>
+              )}
+              {perms.analytics && (
+                <button type="button" onClick={() => selectTab("analytics")} className="group flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/50">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">Аналитика сети</span>
+                    <span className="block truncate text-xs text-muted-foreground">Выручка, точки, отзывы</span>
+                  </span>
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
+                </button>
+              )}
             </div>
           </Section>
         </TabsContent>
@@ -334,9 +435,33 @@ export function IntelligenceView({ initial, perms }: { initial: Overview; perms:
             <Section padded>
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="text-muted-foreground">Задайте вопрос простым языком в чате AI-ассистента — числа посчитает система, ИИ объяснит.</span>
-                <Button variant="outline" size="sm" asChild><Link href="/ai"><Sparkles className="mr-1 size-3.5" /> Открыть AI-ассистента</Link></Button>
+                <Button variant="outline" size="sm" onClick={() => selectTab("assistant")}><Sparkles className="mr-1 size-3.5" /> Открыть AI-чат</Button>
               </div>
             </Section>
+          )}
+        </TabsContent>
+
+        {/* ── Аналитика ── */}
+        <TabsContent value="analytics" className="min-w-0 space-y-4">
+          {perms.analytics && analyticsData ? (
+            <AnalyticsView data={analyticsData} embedded initialSubTab={analyticsSection} />
+          ) : (
+            <NoAccess what="Аналитика" />
+          )}
+        </TabsContent>
+
+        {/* ── AI-чат ── */}
+        <TabsContent value="assistant" className="min-w-0 space-y-4">
+          {perms.ai && aiData ? (
+            <AiView
+              status={aiData.status}
+              history={aiData.history}
+              summary={aiData.summary}
+              canManage={aiData.canManage}
+              embedded
+            />
+          ) : (
+            <NoAccess what="AI-чат" />
           )}
         </TabsContent>
       </Tabs>

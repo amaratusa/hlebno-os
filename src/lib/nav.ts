@@ -50,8 +50,6 @@ export const MODULES: NavModule[] = [
   { slug: "motivation", title: "Мотивация", href: "/motivation", icon: "Trophy", status: "active", permission: "earnings.manage", group: "people" },
   { slug: "documents", title: "Документы", href: "/documents", icon: "FileText", status: "active", permission: "documents.view", group: "people" },
   { slug: "intelligence", title: "ладно. Intelligence", href: "/intelligence", icon: "BrainCircuit", status: "active", permission: "analytics.view", anyOf: ["production.view", "ai.use"], group: "system" },
-  { slug: "analytics", title: "Аналитика", href: "/analytics", icon: "ChartNoAxesCombined", status: "active", permission: "analytics.view", group: "system" },
-  { slug: "ai", title: "AI-ассистент", href: "/ai", icon: "Sparkles", status: "active", permission: "ai.use", group: "system" },
   { slug: "integrations", title: "Интеграции", href: "/integrations", icon: "Plug", status: "active", permission: "integrations.manage", group: "system" },
   { slug: "settings", title: "Настройки", href: "/settings", icon: "Settings", status: "active", group: "system", hotkey: "g ," },
   { slug: "audit", title: "Журнал действий", href: "/audit", icon: "History", status: "active", permission: "audit.view", group: "system" },
