@@ -3,11 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Calendar, ChefHat, RefreshCw, Sparkles, ArrowRight } from "lucide-react";
+import { ChefHat, RefreshCw, Sparkles, ArrowRight } from "lucide-react";
 import { PageHeader, Section, Metric, Pill } from "@/components/kit/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { BakeRiskBadges, ContextFactorBanner } from "@/components/ops/bake-risk-badges";
 import type { getSmartBakePlan } from "@/server/ops/forecast";
 
 type PlanData = Awaited<ReturnType<typeof getSmartBakePlan>>;
@@ -104,6 +105,8 @@ export function ForecastView({ initial }: { initial: PlanData }) {
         <Metric label="Заданий уже в цеху" value={data.existingTasksCount} hint={`На дату ${data.targetDate}`} />
       </div>
 
+      <ContextFactorBanner context={data.contextFactors} weatherAvailable={data.weather.available} />
+
       {createdCount !== null && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-olive/40 bg-olive-soft/40 px-4 py-3 text-sm">
           <span>Создано заданий на производство: <strong>{createdCount}</strong> на дату {data.targetDate}.</span>
@@ -159,7 +162,41 @@ export function ForecastView({ initial }: { initial: PlanData }) {
         title={`Рекомендации на ${data.targetDate} (${data.weekdayLabel})`}
         description="Если за последние 28 дней по позиции мало продаж в этот день недели, система честно показывает «Базовый минимум» — количество можно скорректировать вручную."
       >
-        <div className="overflow-x-auto">
+        <ul className="divide-y md:hidden">
+          {data.rows.map((r) => (
+            <li key={r.productId} className="space-y-2 px-4 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="break-words text-sm font-medium">{r.productName}</div>
+                  <div className="break-words text-xs text-muted-foreground">{r.recipeName ?? `Без отдельной техкарты · ${r.categoryName}`}</div>
+                </div>
+                <label className="flex shrink-0 flex-col items-end gap-0.5 text-[11px] text-muted-foreground">
+                  План, шт
+                  <Input
+                    type="number"
+                    min={0}
+                    max={9999}
+                    value={planned[r.productId] ?? 0}
+                    onChange={(e) =>
+                      setPlanned((prev) => ({ ...prev, [r.productId]: Math.max(0, Number(e.target.value) || 0) }))
+                    }
+                    className="num h-8 w-20 text-right"
+                    aria-label={`План, шт: ${r.productName}`}
+                  />
+                </label>
+              </div>
+              <dl className="grid grid-cols-3 gap-2 text-xs">
+                <div><dt className="text-muted-foreground">Среднее</dt><dd className="num">{r.isBaseMinimum ? "баз. мин." : `${r.weekdayAvg} шт`}</dd></div>
+                <div><dt className="text-muted-foreground">Остаток</dt><dd className="num">{r.onHand} шт</dd></div>
+                <div><dt className="text-muted-foreground">Рекомендуем</dt><dd className="num font-medium text-olive">{r.recommendedQty} шт</dd></div>
+              </dl>
+              <BakeRiskBadges row={r} />
+              <p className="break-words text-xs text-muted-foreground">{r.explanation}</p>
+              {r.surplusRiskLevel !== "low" && <p className="break-words text-xs text-muted-foreground">{r.surplusRiskNote}</p>}
+            </li>
+          ))}
+        </ul>
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
@@ -182,6 +219,9 @@ export function ForecastView({ initial }: { initial: PlanData }) {
                         <span>Без отдельной техкарты · {r.categoryName}</span>
                       )}
                     </div>
+                    <BakeRiskBadges row={r} className="mt-1.5" />
+                    <p className="mt-1 max-w-md text-xs text-muted-foreground">{r.explanation}</p>
+                    {r.surplusRiskLevel !== "low" && <p className="mt-0.5 max-w-md text-xs text-muted-foreground">{r.surplusRiskNote}</p>}
                   </td>
                   <td className="px-4 py-2.5">
                     {r.isBaseMinimum ? (
