@@ -63,6 +63,6 @@ export function matchingTotpStep(secretB32: string, code: string, timeMs: number
   return null;
 }
 
-export function otpauthUri(secretB32: string, account: string, issuer = "ХЛЕБНО OS"): string {
+export function otpauthUri(secretB32: string, account: string, issuer = "ладно. OS"): string {
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(account)}?secret=${secretB32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }

@@ -793,6 +793,8 @@ model Product {
   name            String
   /// Артикул: ПРЕФИКС-0001, присваивается автоматически, не меняется при переименовании и смене категории.
   sku             String?          @unique
+  /// Слаг товара на витрине сайта ладно. (для синхронизации цен и остатков).
+  siteSlug        String?          @unique
   /// Прежний код товара (до перехода на артикулы категорий или до переприсвоения).
   prevSku         String?
   /// Код PLU для весов и весовых этикеток (только цифры).
@@ -816,6 +818,8 @@ model Product {
   requiresMarking Boolean          @default(false)
   isActive        Boolean          @default(true)
   showOnSite      Boolean          @default(false)
+  /// Готовится на кухне: позиция показывается на экране кухни (KDS).
+  needsKitchen    Boolean          @default(false)
   outletIds       String[]         @default([])
   /// Цвет плитки на кассе (ключ палитры) и порядок внутри группы.
   posColor        String?
@@ -1280,10 +1284,15 @@ model Customer {
   marketingConsent Boolean   @default(false)
   tags             String?
   notes            String?
+  /// Баланс бонусов программы «карта ладно.» (1 бонус = 1 ₽).
+  bonusBalance     Int       @default(0)
+  /// Сумма завершённых покупок в копейках для расчёта уровня карты.
+  totalSpentKop    BigInt    @default(0)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
   orders Order[]
+  reviews OrderReview[]
   storefront StorefrontAccount?
 
   @@index([phone])
@@ -1338,6 +1347,9 @@ model Order {
   deliveryFeeKop BigInt        @default(0)
   discountKop    BigInt        @default(0)
   totalKop       BigInt        @default(0)
+  bonusRedeemed  Int           @default(0)
+  bonusEarned    Int           @default(0)
+  bonusCredited  Boolean       @default(false)
   promoCodeId    String?
   promoCode      PromoCode?    @relation(fields: [promoCodeId], references: [id])
   externalId     String?       @unique
@@ -1354,6 +1366,9 @@ model Order {
   /// Сумма заказа до сборки по фактическому весу (заполняется при первой сборке).
   orderedTotalKop BigInt?
   assembledAt    DateTime?
+  /// Живой статус заказа в @ladno_agent: чат и сообщение, которое редактируется при смене статуса.
+  telegramChatId    String?
+  telegramMessageId Int?
   assembledById  String?
   /// Окончательный расчёт проведён (выручка признана).
   settledAt      DateTime?
@@ -1364,12 +1379,33 @@ model Order {
   delivery Delivery?
   payments OrderPayment[]
   receipts PosReceipt[]
+  review   OrderReview?
 
   @@unique([number])
   @@index([status])
   @@index([outletId, createdAt])
   @@index([customerId])
   @@index([createdAt])
+}
+
+
+/// Отзыв клиента с сайта о доставленном заказе (однократный, без редактирования).
+model OrderReview {
+  id         String    @id @default(cuid())
+  orderId    String    @unique
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  /// Оценка от 1 до 5.
+  score      Int
+  /// Выбранные теги («что понравилось» / «что пошло не так»).
+  tags       String[]  @default([])
+  comment    String?
+  createdAt  DateTime  @default(now())
+
+  @@index([customerId])
+  @@index([createdAt])
+  @@index([score])
 }
 
 model OrderLine {
@@ -2537,7 +2573,7 @@ model OutletPaymentConfig {
   outlet          Outlet    @relation(fields: [outletId], references: [id], onDelete: Cascade)
   /// manual | emulator | sber-arcus | inpas | tbank-terminal …
   cardProvider    String    @default("manual")
-  /// none | emulator | tbank | tochka | alfa
+  /// none | emulator | tbank | alfa
   sbpProvider     String    @default("none")
   /// Руководитель может подтвердить карту вручную, если терминал не отвечает.
   allowManualCard Boolean   @default(true)
@@ -2798,6 +2834,7 @@ model StorefrontAccount {
   customer       Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   email          String?  @unique
   phone          String?  @unique
+  passwordHash   String?
   cardNumber     String   @unique
   consentVersion String
   createdAt      DateTime @default(now())
@@ -2814,16 +2851,38 @@ model StorefrontSession {
 }
 
 model StorefrontChallenge {
-  id             String   @id
+  id             String    @id
   channel        String
   contact        String
   accountId      String?
   codeHash       String
   consentVersion String?
+  linkToken      String?   @unique
+  sentAt         DateTime?
   expiresAt      DateTime
-  attempts       Int      @default(0)
-  used           Boolean  @default(false)
+  attempts       Int       @default(0)
+  used           Boolean   @default(false)
+  telegramChatId          String?
+  telegramMessageId       Int?
+  telegramPromptMessageId Int?
   @@index([expiresAt])
+  @@index([channel, contact, used])
+}
+
+model SiteTelegramLink {
+  id                String   @id @default(cuid())
+  phone             String?  @unique
+  telegramChatId    String   @unique
+  telegramUserId    String
+  telegramUsername  String?
+  telegramFirstName String?
+  pendingLinkToken  String?
+  marketingOptOut   Boolean   @default(false)
+  marketingOptOutAt DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([pendingLinkToken])
 }
 
 model StorefrontRateLimitBucket {
@@ -2832,4 +2891,250 @@ model StorefrontRateLimitBucket {
   resetAt DateTime
 
   @@index([resetAt])
+}
+
+// ───────────────────────── Операционные блоки (Точка, ХАССП, Меркурий/ЧЗ, Алерты) ─────────────────────────
+
+model BankPaymentDraft {
+  id               String    @id @default(cuid())
+  legalEntityId    String
+  accountId        String?
+  supplierId       String?
+  recipientName    String
+  recipientInn     String?
+  recipientKpp     String?
+  recipientAccount String?
+  recipientBik     String?
+  recipientBank    String?
+  amountKop        BigInt
+  purpose          String
+  status           String    @default("DRAFT")
+  externalId       String?
+  createdById      String?
+  sentAt           DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([legalEntityId, createdAt])
+}
+
+model HaccpEquipment {
+  id            String         @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  name          String
+  kind          String         @default("FRIDGE")
+  minTempC      Float
+  maxTempC      Float
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  logs          HaccpTempLog[]
+
+  @@index([legalEntityId])
+}
+
+model HaccpTempLog {
+  id             String         @id @default(cuid())
+  legalEntityId  String
+  equipmentId    String
+  equipment      HaccpEquipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  date           DateTime       @db.Date
+  period         String
+  tempC          Float
+  isAlert        Boolean        @default(false)
+  comment        String?
+  recordedById   String?
+  recordedByName String?
+  createdAt      DateTime       @default(now())
+
+  @@index([legalEntityId, date])
+  @@index([equipmentId, date])
+}
+
+model HaccpHealthLog {
+  id            String   @id @default(cuid())
+  legalEntityId String
+  outletId      String?
+  employeeId    String
+  employeeName  String
+  date          DateTime @db.Date
+  status        String   @default("ADMITTED")
+  noSymptoms    Boolean  @default(true)
+  noSkinIssues  Boolean  @default(true)
+  signedBy      String
+  comment       String?
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  @@index([legalEntityId, date])
+}
+
+model HaccpChecklistTemplate {
+  id            String            @id @default(cuid())
+  legalEntityId String
+  kind          String
+  title         String
+  items         Json
+  isActive      Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  runs          HaccpChecklistRun[]
+
+  @@index([legalEntityId])
+}
+
+model HaccpChecklistRun {
+  id              String                 @id @default(cuid())
+  legalEntityId   String
+  templateId      String
+  template        HaccpChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  date            DateTime               @db.Date
+  kind            String
+  title           String
+  items           Json
+  completedCount  Int                    @default(0)
+  totalCount      Int                    @default(0)
+  completedAt     DateTime?
+  completedById   String?
+  completedByName String?
+  createdAt       DateTime               @default(now())
+
+  @@index([legalEntityId, date])
+}
+
+model MercuryVsd {
+  id                 String    @id @default(cuid())
+  legalEntityId      String
+  uuid               String    @unique
+  supplierName       String
+  supplierInn        String?
+  productName        String
+  volume             String
+  batchCode          String?
+  productionDate     DateTime? @db.Date
+  expiryDate         DateTime? @db.Date
+  status             String    @default("PENDING")
+  extinguishedAt     DateTime?
+  extinguishedById   String?
+  extinguishedByName String?
+  comment            String?
+  isMock             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+
+  @@index([legalEntityId, status])
+}
+
+model ChestnyZnakCode {
+  id            String    @id @default(cuid())
+  legalEntityId String
+  gtin          String
+  serial        String
+  rawCode       String    @unique
+  productName   String
+  category      String    @default("DAIRY")
+  productId     String?
+  status        String    @default("IN_STOCK")
+  receiptId     String?
+  soldAt        DateTime?
+  retiredAt     DateTime?
+  retiredReason String?
+  retiredById   String?
+  isMock        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+
+  @@index([legalEntityId, status])
+}
+
+model OwnerAlertLog {
+  id             String   @id @default(cuid())
+  legalEntityId  String
+  eventType      String
+  chatId         String?
+  message        String
+  deliveryStatus String
+  errorText      String?
+  createdAt      DateTime @default(now())
+
+  @@index([legalEntityId, createdAt])
+}
+
+// ───────────────────────── Telegram-рассылки (@ladno_agent) ─────────────────────────
+
+model TelegramBroadcast {
+  id              String                      @id @default(cuid())
+  title           String
+  body            String
+  imageUrl        String?
+  buttonLabel     String?
+  buttonUrl       String?
+  audienceType    String                      @default("ALL")
+  audienceFilter  Json?
+  status          String                      @default("DRAFT")
+  totalRecipients Int                         @default(0)
+  sentCount       Int                         @default(0)
+  failedCount     Int                         @default(0)
+  createdById     String?
+  sentAt          DateTime?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  deliveries TelegramBroadcastDelivery[]
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+model TelegramBroadcastDelivery {
+  id          String            @id @default(cuid())
+  broadcastId String
+  broadcast   TelegramBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  chatId      String
+  phone       String?
+  status      String
+  error       String?
+  sentAt      DateTime          @default(now())
+
+  @@index([broadcastId, sentAt])
+  @@index([chatId])
+}
+
+// ───────────────────────── Поддержка гостей (@ladno_support_agent, Forum Topics) ─────────────────────────
+
+model SupportBotConfig {
+  id          String   @id @default("default")
+  groupChatId String
+  groupTitle  String?
+  boundByTgId String?
+  boundByName String?
+  boundAt     DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model SupportGuestState {
+  guestChatId        String   @id
+  pendingOrderNumber Int?
+  updatedAt          DateTime @updatedAt
+}
+
+model SupportTicket {
+  id              String    @id @default(cuid())
+  number          Int       @unique @default(autoincrement())
+  guestChatId     String
+  guestUsername   String?
+  guestName       String?
+  guestPhone      String?
+  orderId         String?
+  orderNumber     Int?
+  groupChatId     String
+  topicId         Int
+  headerMessageId Int?
+  status          String    @default("OPEN")
+  assignedByTgId  String?
+  assignedByName  String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  closedAt        DateTime?
+
+  @@unique([groupChatId, topicId])
+  @@index([guestChatId, status])
+  @@index([groupChatId, topicId])
 }

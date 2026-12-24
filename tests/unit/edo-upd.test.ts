@@ -4,7 +4,7 @@ import { decodeXmlBytes, parseXml } from "@/lib/edo/xml";
 import { compareDocument, lineKeys, normalizeName, suggestItems, toItemUnits, unitFactor } from "@/lib/edo/match";
 
 const seller = { name: "ООО «Мельница «Северная»», тест & Ко", inn: "7801234567", kpp: "780101001" };
-const buyer = { name: "ООО «Хлебно»", inn: "7812345678", kpp: "781201001" };
+const buyer = { name: "ООО «ладно.»", inn: "7812345678", kpp: "781201001" };
 
 describe("XML", () => {
   it("разбирает атрибуты, текст, сущности, CDATA и комментарии", () => {

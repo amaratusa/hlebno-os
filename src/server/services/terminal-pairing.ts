@@ -9,7 +9,7 @@ import { hitShared } from "../rate-limit";
 import { DEFAULT_IDLE_LOCK_MIN } from "@/lib/pos/terminal";
 
 /**
- * Привязка программы «Хлебно Касса» по одноразовому коду.
+ * Привязка программы «ладно. Касса» по одноразовому коду.
  * Руководитель в кабинете выбирает точку и имя, получает 6 цифр (живут PAIRING_TTL_MS, один раз). Программа меняет код на ключ кассы —
  * тот же секрет, что cookie `hos_terminal` у браузерной кассы (в БД только хэш). Дальше вход кассиров по PIN как обычно.
  */
@@ -117,7 +117,7 @@ export async function exchangePairing(input: { code: string; deviceName?: string
   });
   await db.posTerminalPairing.update({ where: { id: p.id }, data: { terminalId: t.id } });
   await audit(p.createdById ? { user: { id: p.createdById } as AuthCtx["user"], ip: meta.ip } : null, "pos.terminal.paired", "posTerminal", t.id, {
-    summary: `Программа «Хлебно Касса» привязана: ${t.name}${input.deviceName ? ` (${input.deviceName.slice(0, 60)})` : ""}`,
+    summary: `Программа «ладно. Касса» привязана: ${t.name}${input.deviceName ? ` (${input.deviceName.slice(0, 60)})` : ""}`,
   });
   return { token, terminal: { id: t.id, name: t.name, outletName: t.outlet.name } };
 }

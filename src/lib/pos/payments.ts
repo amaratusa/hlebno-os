@@ -23,7 +23,7 @@ export const POLL_MS = 1500;
 export const DEFAULT_CARD_TIMEOUT_SEC = 90;
 export const DEFAULT_SBP_TIMEOUT_SEC = 300;
 
-export type ProviderId = "manual" | "emulator" | "sber-smartpos" | "arcus2" | "inpas-dc" | "tbank-sbp" | "tochka-sbp" | "alfa-sbp";
+export type ProviderId = "manual" | "emulator" | "sber-smartpos" | "arcus2" | "inpas-dc" | "tbank-sbp" | "alfa-sbp";
 
 export interface ProviderField {
   key: string;
@@ -119,18 +119,6 @@ export const PROVIDERS: ProviderInfo[] = [
       { key: "terminalKey", label: "TerminalKey", required: true, hint: "ЛК → Интернет-эквайринг → Магазины → Терминалы", verified: true },
       { key: "password", label: "Пароль терминала (SecretKey)", secret: true, required: true, verified: true },
       { key: "notificationUrl", label: "Адрес уведомлений (NotificationURL)", type: "url", placeholder: "https://…/api/v1/payments/webhook/tbank", hint: "Вебхука в системе пока нет: статус опрашивается", verified: true },
-    ],
-  },
-  {
-    id: "tochka-sbp", title: "Точка: СБП, динамический QR", channels: ["SBP"], kind: "skeleton", implemented: false, transport: "server",
-    summary: "Точка.API: регистрация QR (qrcType 02 — динамический, сумма в копейках, ttl в минутах), получение статуса и возврат по СБП. Нужны права ReadSBPData и EditSBPData.",
-    needs: "Счёт в Точке, зарегистрированное в СБП юрлицо и торговая точка (merchantId), JWT-токен или OAuth, accountId вида «номер счёта/БИК».",
-    docsUrl: "https://developers.tochka.com/docs/tochka-api/opisanie-metodov/sbp-sistema-bystryh-platezhej",
-    fields: [
-      { key: "jwtToken", label: "JWT-токен Точка.API", secret: true, required: true, verified: true },
-      { key: "customerCode", label: "customerCode", required: true, verified: true },
-      { key: "merchantId", label: "merchantId (ТСП в СБП)", required: true, verified: true },
-      { key: "accountId", label: "accountId", required: true, placeholder: "40802810…/044525104", hint: "Номер счёта и БИК через слеш", verified: true },
     ],
   },
   {

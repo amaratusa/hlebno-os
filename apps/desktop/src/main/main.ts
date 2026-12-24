@@ -112,7 +112,7 @@ function lockDown(w: BrowserWindow, allowOrigin: () => string) {
 function kioskWindow(display = screen.getPrimaryDisplay(), preload?: string) {
   const w = new BrowserWindow({
     x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height,
-    kiosk: !smoke, fullscreen: !smoke, frame: false, autoHideMenuBar: true, show: false, backgroundColor: "#f7f2ea", title: "Хлебно Касса",
+    kiosk: !smoke, fullscreen: !smoke, frame: false, autoHideMenuBar: true, show: false, backgroundColor: "#f7f2ea", title: "ладно. Касса",
     webPreferences: {
       partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: !app.isPackaged || smoke,
       preload, additionalArguments: [`--kassa-origin=${origin()}`, `--kassa-version=${app.getVersion()}`],
@@ -160,7 +160,7 @@ function openPanel(mode: "setup" | "menu") {
   if (panel && !panel.isDestroyed()) { panel.focus(); return; }
   panel = new BrowserWindow({
     parent: mode === "setup" ? undefined : main ?? undefined, modal: mode !== "setup" && !!main,
-    width: 520, height: 520, resizable: false, minimizable: false, frame: true, autoHideMenuBar: true, alwaysOnTop: true, title: "Хлебно Касса",
+    width: 520, height: 520, resizable: false, minimizable: false, frame: true, autoHideMenuBar: true, alwaysOnTop: true, title: "ладно. Касса",
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, preload: join(__dirname, "../preload/panel.js") },
   });
   panel.removeMenu();
@@ -339,7 +339,7 @@ app.whenReady().then(async () => {
   try {
     journal = new Journal(join(dir, "queue-journal.json"), journalCrypter);
   } catch (error) {
-    dialog.showErrorBox("Хлебно Касса", error instanceof Error ? error.message : "Не удалось открыть журнал офлайн-чеков");
+    dialog.showErrorBox("ладно. Касса", error instanceof Error ? error.message : "Не удалось открыть журнал офлайн-чеков");
     app.quit();
     return;
   }
@@ -352,5 +352,5 @@ app.whenReady().then(async () => {
     else { openPanel("setup"); return; }
   }
   applyAutostart();
-  await start().catch((e) => dialog.showErrorBox("Хлебно Касса", String(e)));
+  await start().catch((e) => dialog.showErrorBox("ладно. Касса", String(e)));
 });

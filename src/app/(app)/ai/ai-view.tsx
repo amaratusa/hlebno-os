@@ -35,7 +35,7 @@ function usageLine(model: string | null | undefined, u: Usage | null | undefined
   return bits.join(" · ");
 }
 
-export function AiView({ status, history, summary: initial, canManage }: { status: Status; history: Hist[]; summary: Summary; canManage: boolean }) {
+export function AiView({ status, history, summary: initial, canManage, embedded = false }: { status: Status; history: Hist[]; summary: Summary; canManage: boolean; embedded?: boolean }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,11 +84,13 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
 
   return (
     <>
-      <PageHeader
-        title="AI-ассистент"
-        description="Сводка дня, прогноз выручки и рекомендации выпечки считаются системой; модель только объясняет эти числа. Ассистент ничего не оплачивает и не отправляет."
-        eyebrow={st.mode === "model" ? <Pill tone="olive">Модель: {st.model ?? "подключена"}</Pill> : <Pill>Локальный режим</Pill>}
-      />
+      {!embedded && (
+        <PageHeader
+          title="AI-ассистент"
+          description="Сводка дня, прогноз выручки и рекомендации выпечки считаются системой; модель только объясняет эти числа. Ассистент ничего не оплачивает и не отправляет."
+          eyebrow={st.mode === "model" ? <Pill tone="olive">Модель: {st.model ?? "подключена"}</Pill> : <Pill>Локальный режим</Pill>}
+        />
+      )}
       {st.mode !== "model" && (
         <div className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
           {st.providerConfigured
@@ -100,7 +102,7 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
         <p className="mb-3 text-xs text-muted-foreground">Расход токенов сегодня: {st.usage.today.calls} запр. · вход {tok(st.usage.today.promptTokens)} · выход {tok(st.usage.today.completionTokens)} · всего {tok(st.usage.today.totalTokens)}. За 7 дней: {tok(st.usage.week.totalTokens)} токенов.</p>
       )}
 
-      <div className="mb-4"><SignalsPanel /></div>
+      {!embedded && <div className="mb-4"><SignalsPanel /></div>}
 
       <Section
         padded
@@ -165,7 +167,7 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
               </div>
             </form>
           </Section>
-          <WhatIfPanel />
+          {!embedded && <WhatIfPanel />}
           {replies.length === 0 && (
             <Section padded><div className="flex items-center gap-3 text-sm text-muted-foreground"><Sparkles className="size-5" /> Задайте вопрос или выберите пример выше.</div></Section>
           )}

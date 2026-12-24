@@ -1,5 +1,14 @@
 "use client";
 import { SubNav } from "@/components/kit/sub-nav";
 export function MarketingNav() {
-  return <SubNav label="Маркетинг" tabs={[{ href: "/marketing", label: "Кампании", exact: true }, { href: "/marketing/promo-codes", label: "Промокоды" }]} />;
+  return (
+    <SubNav
+      label="Маркетинг"
+      tabs={[
+        { href: "/marketing", label: "Кампании", exact: true },
+        { href: "/marketing/broadcasts", label: "Рассылки Telegram" },
+        { href: "/marketing/promo-codes", label: "Промокоды" },
+      ]}
+    />
+  );
 }

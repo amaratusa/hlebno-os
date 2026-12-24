@@ -35,7 +35,8 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       expenseCats={categories.filter((c) => c.kind === "EXPENSE" && !c.isArchived).map((c) => ({ value: c.id, label: c.name }))}
       outlets={outlets.map((o) => ({ value: o.id, label: o.name }))}
       suppliers={suppliers.map((s) => ({ value: s.id, label: s.name }))}
-      perms={{ view: can(ctx, "finance.view"), edit: can(ctx, "finance.edit"), approve: can(ctx, "finance.approve"), export: can(ctx, "finance.export"), request: can(ctx, "finance.request") }}
+      perms={{ view: can(ctx, "finance.view"), edit: can(ctx, "finance.edit"), approve: can(ctx, "finance.approve"), export: can(ctx, "finance.export"), request: can(ctx, "finance.request"), approveOwn: ctx.user.role === "OWNER" || ctx.user.role === "CEO" }}
+      me={ctx.user.id}
     />
   );
 }

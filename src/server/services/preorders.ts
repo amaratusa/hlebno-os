@@ -1,3 +1,5 @@
+import { creditOrderBonusesTx } from "./site-api";
+import { syncOrderTelegramStatus } from "@/server/site/telegram-order-status";
 import { assertOutlet } from "../auth/outlet-scope";
 import { db } from "../db";
 import { audit } from "../audit";
@@ -25,7 +27,7 @@ const FULL_INCLUDE = {
   customer: { select: { id: true, name: true, phone: true } },
   zone: true,
   promoCode: { select: { id: true, code: true, discountBp: true } },
-  lines: { include: { product: { select: { isWeighted: true, unit: true } } }, orderBy: { id: "asc" } },
+  lines: { include: { product: { select: { isWeighted: true, unit: true, needsKitchen: true } } }, orderBy: { id: "asc" } },
   delivery: true,
   ...orderPayInclude,
 } satisfies Prisma.OrderInclude;
@@ -42,11 +44,13 @@ function posOrderDto(o: OrderFull) {
   const { zone, promoCode, ...rest } = o;
   return {
     ...orderView({ ...rest }),
+    needsKitchen: o.lines.some((l) => !!l.product?.needsKitchen),
     zone: zone ? { id: zone.id, name: zone.name, priceKop: Number(zone.priceKop), freeFromKop: zone.freeFromKop == null ? null : Number(zone.freeFromKop) } : null,
     promoCode: promoCode ? { id: promoCode.id, code: promoCode.code, discountBp: promoCode.discountBp ?? null } : null,
     lines: o.lines.map((l) => ({
       id: l.id, productId: l.productId, name: l.name, qtyMilli: l.qtyMilli, packedQtyMilli: l.packedQtyMilli, priceKop: Number(l.priceKop), amountKop: Number(l.amountKop),
       isWeighted: !!(l.product?.isWeighted || l.product?.unit === "кг"),
+      needsKitchen: !!l.product?.needsKitchen,
     })),
   };
 }
@@ -397,6 +401,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
         out.push(ref.id);
       }
       await tx.order.update({ where: { id: order.id }, data: { status: "DONE", settledAt: now } });
+      await creditOrderBonusesTx(tx, order.id);
       if (order.delivery && order.delivery.status !== "DELIVERED") await tx.delivery.update({ where: { orderId: order.id }, data: { status: "DELIVERED", deliveredAt: now } });
       await recomputeOrderPay(tx, order.id);
       return out;
@@ -408,6 +413,7 @@ export async function settleOrder(actor: PosActor, orderId: string, input: z.inf
     }
     throw e;
   }
+  await syncOrderTelegramStatus(order.id);
   await audit(ctx, "order.settled", "order", order.id, {
     summary: `Заказ №${order.number}: расчёт ${total / 100} ₽, зачтено предоплаты ${plan.offsetKop / 100} ₽, принято ${plan.dueKop / 100} ₽${plan.refundKop ? `, возврат переплаты ${plan.refundKop / 100} ₽` : ""}`,
   });
@@ -436,6 +442,7 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
   };
   if (state.prepaidKop <= 0) {
     await db.$transaction(cancelData);
+    await syncOrderTelegramStatus(order.id);
     await audit(ctx, "order.cancelled", "order", order.id, { summary: `Заказ №${order.number} отменён: ${input.reason}` });
     return { receipts: [], order: await orderDtoById(orderId), duplicate: false };
   }
@@ -475,6 +482,7 @@ export async function cancelOrderWithRefund(actor: PosActor, orderId: string, in
     }
     throw e;
   }
+  await syncOrderTelegramStatus(order.id);
   await audit(ctx, "order.cancelled", "order", order.id, { summary: `Заказ №${order.number} отменён, возврат предоплаты ${refund / 100} ₽: ${input.reason}` });
   const receipts = await finalize(actor, [id]);
   return { receipts, order: await orderDtoById(orderId), duplicate: false };

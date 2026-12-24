@@ -30,7 +30,7 @@ it("настраивает только указанный бот и загру�
   }));
   await import(script);
   expect(configured).toBe(true);
-  expect(JSON.parse(calls.get("setMyName")!.body as string)).toEqual({ name: "ХЛЕБНО ОС" });
+  expect(JSON.parse(calls.get("setMyName")!.body as string)).toEqual({ name: "ладно. OS" });
   expect(JSON.parse(calls.get("setMyCommands")!.body as string).commands.map((command: { command: string }) => command.command)).toContain("done");
   const form = calls.get("setMyProfilePhoto")!.body as FormData;
   expect(form.get("photo")).toBe('{"type":"static","photo":"attach://avatar"}');

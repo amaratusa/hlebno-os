@@ -13,7 +13,7 @@ export const emulatorAdapter: EdoAdapter = {
   emulated: true,
   async status() {
     const n = await db.edoEmulatorDoc.count();
-    return { state: "READY", message: `Эмулятор работает внутри ХЛЕБНО OS. Документов в «ящике»: ${n}. Реальный обмен не выполняется, подписи юридической силы не имеют.` };
+    return { state: "READY", message: `Эмулятор работает внутри ладно. OS. Документов в «ящике»: ${n}. Реальный обмен не выполняется, подписи юридической силы не имеют.` };
   },
   async listIncoming(opts) {
     const rows = await db.edoEmulatorDoc.findMany({ where: opts?.since ? { receivedAt: { gt: opts.since } } : {}, orderBy: { receivedAt: "asc" } });

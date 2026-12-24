@@ -60,5 +60,55 @@ export async function networkAnalytics(ctx: AuthCtx) {
     }
     out.production = [...by.values()].map((r) => ({ ...r, defectBp: r.actual + r.defect > 0 ? Math.round((r.defect * 10000) / (r.actual + r.defect)) : null, planBp: r.planned > 0 ? Math.round((r.actual * 10000) / r.planned) : null })).sort((a, b) => b.actual - a.actual);
   }
+  const reviewRows = await db.orderReview.findMany({
+    where: {
+      order: {
+        legalEntityId: { in: ctx.legalEntityIds },
+        ...(point ? { outletId: point.id } : {}),
+        deliverySimulation: false,
+      },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+    include: {
+      order: { select: { id: true, number: true, recipientName: true, isDelivery: true } },
+      customer: { select: { id: true, name: true } },
+    },
+  });
+  const totalReviews = reviewRows.length;
+  const sumScore = reviewRows.reduce((acc, r) => acc + r.score, 0);
+  const avgScore = totalReviews > 0 ? Math.round((sumScore / totalReviews) * 100) / 100 : null;
+  const positiveCount = reviewRows.filter((r) => r.score >= 4).length;
+  const negativeCount = totalReviews - positiveCount;
+  const positivePct = totalReviews > 0 ? Math.round((positiveCount / totalReviews) * 100) : null;
+  const distMap = new Map<number, number>([[5, 0], [4, 0], [3, 0], [2, 0], [1, 0]]);
+  const posTags = new Map<string, number>();
+  const negTags = new Map<string, number>();
+  for (const r of reviewRows) {
+    distMap.set(r.score, (distMap.get(r.score) ?? 0) + 1);
+    const bag = r.score >= 4 ? posTags : negTags;
+    for (const t of r.tags) bag.set(t, (bag.get(t) ?? 0) + 1);
+  }
+  out.reviews = {
+    total: totalReviews,
+    avgScore,
+    positiveCount,
+    positivePct,
+    negativeCount,
+    distribution: [5, 4, 3, 2, 1].map((score) => ({ score, count: distMap.get(score) ?? 0 })),
+    topPositiveTags: [...posTags.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count).slice(0, 10),
+    topNegativeTags: [...negTags.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count).slice(0, 10),
+    items: reviewRows.slice(0, 100).map((r) => ({
+      id: r.id,
+      orderId: r.order.id,
+      orderNumber: r.order.number,
+      isDelivery: r.order.isDelivery,
+      customerName: r.customer?.name ?? r.order.recipientName ?? "Гость сайта",
+      score: r.score,
+      tags: r.tags,
+      comment: r.comment,
+      createdAt: r.createdAt.toISOString(),
+    })),
+  };
   return out;
 }

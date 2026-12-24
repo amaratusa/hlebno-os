@@ -4,16 +4,20 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, Ban, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, ExternalLink, Headphones, Pencil, Trash2 } from "lucide-react";
+import type { OrderSupportTicketSummary } from "@/server/ops/support";
 import { Button } from "@/components/ui/button";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { useConfirm } from "@/components/kit/confirm";
 import { api } from "@/lib/api-client";
+import { humanizeApiError } from "@/lib/validation-messages";
+import { CashConfirm, cashPending } from "@/components/delivery/cash-confirm";
 import { OrderPayPanel, PayPills, useOrderCtx, type PosOrder } from "@/app/pos/parts/preorders";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, formatQty, ORDER_PAYMENT_LABELS, ORDER_SOURCE_LABELS, ORDER_STATUS_LABELS } from "@/lib/labels";
 import { CarrierBadge, SourceBadge } from "@/components/delivery/source-badge";
+import { DueTimeBadge } from "@/components/orders/due-time-badge";
 import { OrderForm, type OrderOpts } from "../order-form";
 import { NEXT, ORDER_TONE } from "../shared";
 
@@ -26,7 +30,8 @@ interface Order {
   lines: { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli?: number | null; priceKop: number; amountKop: number }[];
   prepaidKop?: number; orderedTotalKop?: number | null; assembledAt?: string | null;
   trackingToken?: string | null; cancelReason?: string | null;
-  delivery: { status: keyof typeof DELIVERY_STATUS_LABELS; carrier?: string; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
+  review?: { id: string; score: number; tags: string[]; comment: string | null; createdAt: string } | null;
+  delivery: { id: string; status: keyof typeof DELIVERY_STATUS_LABELS; carrier?: string; cashToCollectKop?: number; cashCollectedKop?: number | null; cashCollectedAt?: string | null; scheduledAt: string | null; deliveredAt: string | null; courier: { name: string } | null } | null;
 }
 
 /** «Оплата и расчёт»: предоплата, сборка по факту, выдача и отмена с возвратом — те же операции, что на кассе. */
@@ -48,14 +53,14 @@ function OrderPaySection({ orderId, outletId, onChanged }: { orderId: string; ou
   );
 }
 
-export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean }) {
+export function OrderView({ order: o, opts, canEdit, canPos, canDeliveryEdit, supportTickets = [] }: { order: Order; opts: OrderOpts | null; canEdit: boolean; canPos: boolean; canDeliveryEdit?: boolean; supportTickets?: OrderSupportTicketSummary[] }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
   const closed = o.status === "DONE" || o.status === "CANCELLED";
   const aggregator = o.delivery?.carrier === "AGGREGATOR";
   const setStatus = async (status: string, msg: string, reason?: string) => {
-    try { await api("POST", `/orders/${o.id}/status`, { status, reason }); toast.success(msg); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Ошибка"); }
+    try { await api("POST", `/orders/${o.id}/status`, { status, reason }); toast.success(msg); router.refresh(); } catch (e) { toast.error(humanizeApiError(e, "Ошибка")); }
   };
   const subtotal = o.lines.reduce((s, l) => s + l.amountKop, 0);
 
@@ -78,6 +83,7 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
           </>
         )}
       />
+      {o.dueAt && <DueTimeBadge dueAt={o.dueAt} status={o.status} isDelivery={o.isDelivery} variant="banner" />}
       {edit && opts ? (
         <OrderForm initial={o} opts={opts} onDone={() => setEdit(false)} />
       ) : (
@@ -108,6 +114,19 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
               {o.outlet && <p className="mt-2 text-sm text-muted-foreground">Точка: {o.outlet.name}</p>}
               {o.comment && <p className="mt-3 border-t pt-3 text-sm">{o.comment}</p>}
             </Section>
+            {o.review && (
+              <Section padded title="Отзыв клиента" actions={<Pill tone={o.review.score >= 4 ? "olive" : o.review.score === 3 ? "warning" : "danger"}>{["", "😣", "😕", "😐", "🙂", "😍"][o.review.score] ?? "⭐"} {o.review.score}/5</Pill>}>
+                <div className="space-y-2 text-sm">
+                  <div className="text-xs text-muted-foreground">Оставлен {formatDateTime(o.review.createdAt)}</div>
+                  {o.review.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {o.review.tags.map((t) => <Pill key={t} tone="neutral">{t}</Pill>)}
+                    </div>
+                  )}
+                  {o.review.comment && <p className="border-t pt-2">{o.review.comment}</p>}
+                </div>
+              </Section>
+            )}
             {o.isDelivery && (
               <Section padded title="Доставка" actions={o.delivery && <Pill tone={o.delivery.status === "DELIVERED" ? "olive" : o.delivery.status === "FAILED" ? "danger" : "info"}>{DELIVERY_STATUS_LABELS[o.delivery.status]}</Pill>}>
                 <div className="space-y-1 text-sm">
@@ -119,7 +138,57 @@ export function OrderView({ order: o, opts, canEdit, canPos }: { order: Order; o
                   {o.trackingToken && <div>Ссылка для гостя: <a className="text-olive break-all hover:underline" href={`/t/${o.trackingToken}`}>/t/{o.trackingToken.slice(0, 8)}…</a></div>}
                   {o.cancelReason && <div className="text-destructive">Отмена: {o.cancelReason}</div>}
                 </div>
+                {canDeliveryEdit && o.delivery && cashPending(o.delivery) && (
+                  <CashConfirm deliveryId={o.delivery.id} dueKop={Number(o.delivery.cashToCollectKop ?? 0)} collectedKop={o.delivery.cashCollectedAt ? o.delivery.cashCollectedKop ?? null : null} onDone={() => router.refresh()} />
+                )}
                 <Button size="sm" variant="outline" className="mt-3" asChild><Link href="/delivery">Управление доставкой</Link></Button>
+              </Section>
+            )}
+            {supportTickets.length > 0 ? (
+              <Section
+                padded
+                title="Обращения в поддержку"
+                actions={<Pill tone="info">{supportTickets.length}</Pill>}
+              >
+                <div className="space-y-2.5 text-sm">
+                  {supportTickets.map((t) => (
+                    <div key={t.id} className="rounded-md border border-border/60 bg-muted/20 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-medium">Обращение #{t.number}</span>
+                        <Pill tone={t.status === "OPEN" ? "warning" : t.status === "IN_PROGRESS" ? "info" : "olive"}>
+                          {t.status === "OPEN" ? "Новое" : t.status === "IN_PROGRESS" ? "В работе" : "Закрыто"}
+                        </Pill>
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {t.assignedByName ? `Ответственный: ${t.assignedByName} · ` : ""}
+                        {formatDateTime(t.updatedAt)}
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" asChild>
+                          <Link href={`/support?q=${encodeURIComponent(String(t.number))}`}>
+                            <Headphones className="size-3.5" /> В поддержке
+                          </Link>
+                        </Button>
+                        {t.topicUrl && (
+                          <Button size="sm" variant="outline" asChild>
+                            <a href={t.topicUrl} target="_blank" rel="noopener noreferrer">
+                              Тема в Telegram <ExternalLink className="size-3.5" />
+                            </a>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Section>
+            ) : (
+              <Section padded title="Поддержка">
+                <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+                  <span>Обращений по заказу нет</span>
+                  <Link href="/support" className="text-xs font-medium text-foreground hover:underline">
+                    Все обращения
+                  </Link>
+                </div>
               </Section>
             )}
           </div>

@@ -87,6 +87,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   FINANCE_MANAGER: [
     "dashboard.view", ...FINANCE_FULL, "opening.view", "opening.edit",
     "investments.view", "suppliers.view", "suppliers.edit", "audit.view",
+    "finance.approve",
     "sales.view", "analytics.view", "purchasing.view", "purchasing.approve", "warehouse.view", "assortment.view", "edo.view", "edo.edit", "edo.sign",
     "documents.view", "documents.edit", "staff.view", "staff.pay", "marketing.view", "ai.use", ...TASKS, ...CHAT, ...EARN, "earnings.manage",
   ],
@@ -133,7 +134,9 @@ export function resolvePermissions(role: RoleCode, overrides: { permission: stri
 /** These boundaries are not delegable by an individual override. */
 export function roleCanHoldPermission(role: RoleCode, p: Permission): boolean {
   if (p === "users.manage" && role !== "OWNER" && role !== "ADMIN") return false;
-  if (["finance.accounts.manage", "finance.approve", "opening.payments.confirm"].includes(p) && role !== "OWNER" && role !== "CEO") return false;
+  if (["finance.accounts.manage", "opening.payments.confirm"].includes(p) && role !== "OWNER" && role !== "CEO") return false;
+  // Согласование расходов: собственник, гендиректор и финансовый менеджер (штатно). Индивидуально другим ролям не выдаётся.
+  if (p === "finance.approve" && role !== "OWNER" && role !== "CEO" && role !== "FINANCE_MANAGER") return false;
   if (role === "ADMIN") {
     if (/^(finance|investments|opening|analytics|ai|sales|documents|edo)\./.test(p) ||
         ["audit.view", "staff.pay", "earnings.manage", "pos.outletStats", "integrations.manage"].includes(p)) return false;

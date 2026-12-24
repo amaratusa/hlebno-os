@@ -12,7 +12,7 @@ const fail = async (): Promise<never> => { throw new EdoAdapterError(NOT_READY, 
  *  2. listIncoming → список входящих документов ящика организации; downloadXml → содержимое титула продавца (УПД 5.03).
  *  3. accept / reject / requestClarification → подписание титула покупателя КЭП (Подписание: developer.kontur.ru/docs/diadoc-api/api-catalog/signing.html)
  *     либо отказ с причиной / запрос уточнения. Подпись создаёт не API, а КЭП на стороне клиента или облачная подпись (DssSign).
- *  4. Роуминг с СБИС и другими операторами обеспечивает сам Диадок: отдельной настройки в ХЛЕБНО OS не требуется.
+ *  4. Роуминг с СБИС и другими операторами обеспечивает сам Диадок: отдельной настройки в ладно. OS не требуется.
  */
 export const diadocAdapter: EdoAdapter = {
   id: "DIADOC",

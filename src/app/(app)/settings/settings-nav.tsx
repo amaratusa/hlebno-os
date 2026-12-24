@@ -13,6 +13,7 @@ export function SettingsNav({ users, company, payments }: { users: boolean; comp
     { href: "/settings/terminals", label: "Кассы точек", show: company },
     { href: "/settings/display", label: "Экран покупателя", show: company },
     { href: "/settings/payments", label: "Платежи: карта и СБП", show: payments },
+    { href: "/settings/alerts", label: "Алерты владельцу", show: true },
     { href: "/settings/system", label: "Система", show: company },
   ].filter((t) => t.show);
   return (

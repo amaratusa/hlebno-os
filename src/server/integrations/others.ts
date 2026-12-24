@@ -38,7 +38,7 @@ export async function telegramSend(text: string) {
   if (!r.ok) throw new Error(r.description ?? "Сообщение не отправлено");
 }
 
-/** Сайт ХЛЕБНО: входящий ключ для каталога и заказов. Проверить можно только наличие ключа. */
+/** Сайт ладно.: входящий ключ для каталога и заказов. Проверить можно только наличие ключа. */
 export const siteConfigured = () => !!process.env.SITE_API_KEY && process.env.SITE_API_KEY.length >= 24;
 
 /** AI-провайдер, совместимый с OpenAI Chat Completions. */

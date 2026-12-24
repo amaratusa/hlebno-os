@@ -53,7 +53,7 @@ describe("каталог провайдеров", () => {
     expect(PROVIDER_BY_ID.get("emulator")).toMatchObject({ kind: "emulator", implemented: true });
     expect(PROVIDER_BY_ID.get("manual")).toMatchObject({ kind: "manual" });
     const skeletons = PROVIDERS.filter((p) => p.kind === "skeleton");
-    expect(skeletons.length).toBeGreaterThanOrEqual(6);
+    expect(skeletons.length).toBeGreaterThanOrEqual(5);
     for (const p of skeletons) {
       expect(p.implemented).toBe(false);
       expect(p.fields.length).toBeGreaterThan(0);
@@ -66,7 +66,7 @@ describe("каталог провайдеров", () => {
 
   it("у каждого канала есть провайдеры: карта и СБП", () => {
     expect(providersFor("CARD").map((p) => p.id)).toEqual(expect.arrayContaining(["manual", "emulator", "sber-smartpos", "inpas-dc"]));
-    expect(providersFor("SBP").map((p) => p.id)).toEqual(expect.arrayContaining(["emulator", "tbank-sbp", "tochka-sbp", "alfa-sbp"]));
+    expect(providersFor("SBP").map((p) => p.id)).toEqual(expect.arrayContaining(["emulator", "tbank-sbp", "alfa-sbp"]));
   });
 
   it("effectiveChannel: заготовка на кассе — «не подключено», карта остаётся ручной, СБП недоступен", () => {
