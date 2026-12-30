@@ -36,6 +36,12 @@ export interface Insight {
   href?: string;
 }
 
+function isTomorrowProductionQuestion(question: string) {
+  const tomorrow = /(?<![а-яё])завтра(?![а-яё])/i.test(question);
+  const production = /испеч|испек|выпеч|выпек|выпечк|испечём|печ[ьие]|выпуск|производств|приготовить/i.test(question);
+  return tomorrow && production && !/выходн/i.test(question);
+}
+
 const fmtDate = (s: string) => s.split("-").reverse().join(".");
 const pct = (bp: number | null) => (bp === null ? "—" : `${(bp / 100).toFixed(1).replace(".", ",")}%`);
 
@@ -360,6 +366,27 @@ export async function askAi(ctx: AuthCtx, question: string) {
   const matched = [...TOOL_INTENTS, ...INTENTS].filter((i) => i.match.test(question));
   const insights: Insight[] = [];
   const denied: string[] = [];
+  const tomorrowProduction = isTomorrowProductionQuestion(question);
+  let bundle: AnalyticsBundle | null = null;
+  let bundleLoaded = false;
+  if (tomorrowProduction) {
+    // Вопрос о завтрашней выпечке не должен выбирать план выпуска на выходные.
+    for (let n = matched.length - 1; n >= 0; n--) if (matched[n].key === "weekend_plan") matched.splice(n, 1);
+    if (!can(ctx, "sales.view")) {
+      denied.push("Нет доступа к продажам для расчёта выпечки на завтра");
+    } else {
+      try { bundle = await collectAnalytics(ctx); } catch { bundle = null; }
+      bundleLoaded = true;
+      const bake = (bundle?.bake ?? []).filter((b) => b.recommendQty > 0).slice(0, 12);
+      insights.push({
+        intent: "tomorrow_plan", title: "Рекомендации по выпечке на завтра", period: fmtDate(addDays(todayMsk(), 1)),
+        source: "Прогноз системы", method: "Прогноз продаж по дням недели с учётом остатков", forecast: true,
+        facts: bake.map((b) => ({ label: b.name, value: String(Math.round(b.recommendQty * 10) / 10).replace(".", ",") + " шт — " + b.reason })),
+        empty: !bundle || bundle.bake.length === 0,
+        href: "/production/forecast",
+      });
+    }
+  }
   for (const i of matched.slice(0, 3)) {
     if (point && COMPANY_ONLY.has(i.key)) { denied.push("этот расчёт ведётся по всей компании и доступен собственнику"); continue; }
     try {
@@ -375,8 +402,9 @@ export async function askAi(ctx: AuthCtx, question: string) {
     if (sg.signals.length) signalsText = "Сигналы системы:\n" + sg.signals.map((x) => `- ${x.title}: ${x.detail} (${x.period}; что сделать: ${x.action})`).join("\n");
   } catch { /* сигналы необязательны */ }
   const status = await aiStatus(ctx);
-  let bundle: AnalyticsBundle | null = null;
-  try { bundle = await collectAnalytics(ctx); } catch { bundle = null; }
+  if (!bundleLoaded) {
+    try { bundle = await collectAnalytics(ctx); } catch { bundle = null; }
+  }
   let answer: string;
   let usedModel = false;
   let model: string | null = null;
@@ -402,6 +430,15 @@ export async function askAi(ctx: AuthCtx, question: string) {
     answer = `Лимит вопросов к модели на сегодня исчерпан (${status.caps.chatLimit}). Ниже — расчёт системы без новой генерации.`;
     if (insights.length) answer += " " + insights.map((s) => (s.empty ? `${s.title}: данных пока нет.` : `${s.title} (${s.period ?? ""}).`)).join(" ");
     else if (bundle) answer += " " + bundle.templateText;
+  } else if (tomorrowProduction && insights.some((s) => s.intent === "tomorrow_plan")) {
+    const t = insights.find((s) => s.intent === "tomorrow_plan")!;
+    if (t.empty) answer = "Рекомендаций по выпечке на завтра (" + t.period + "): данных пока нет.";
+    else if (!t.facts.length) answer = "Дополнительная выпечка на завтра (" + t.period + ") по расчёту не требуется.";
+    else answer = "Прогноз на завтра (" + t.period + "), рекомендуется испечь: " +
+      t.facts.slice(0, 8).map((f) => f.label + " — " + f.value.replace(/\.+$/, "")).join("; ") +
+      ". Подробности — в разделе «Производство → Умный план выпечки».";
+    const rest = insights.filter((s) => s !== t);
+    if (rest.length) answer += " " + rest.map((s) => (s.empty ? s.title + ": данных пока нет." : s.title + " (" + (s.period ?? "") + ").")).join(" ");
   } else if (insights.length) {
     answer = insights.map((s) => (s.empty ? `${s.title}: данных пока нет.` : `${s.title} (${s.period ?? ""}).`)).join(" ");
   } else if (bundle) {
