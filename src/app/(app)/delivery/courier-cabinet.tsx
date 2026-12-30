@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Banknote, Bike, Camera, MapPin, MessageCircle, Navigation, Phone, Wallet } from "lucide-react";
+import { Banknote, Bike, Camera, MapPin, MessageCircle, Phone, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, PageHeader, Pill, Section } from "@/components/kit/page";
@@ -13,7 +13,7 @@ import { humanizeApiError } from "@/lib/validation-messages";
 import { formatRub } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { DELIVERY_STATUS_LABELS, ORDER_PAYMENT_LABELS } from "@/lib/labels";
-import { yandexMapsRouteUrl, yandexNavigatorUrl } from "@/lib/delivery/nav-link";
+import { RouteLauncher } from "@/components/delivery/route-launcher";
 import { DemoMap, MapCaption, demoRoute, type MapPoint } from "@/components/delivery/demo-map";
 
 type Pay = { shiftEnabled: boolean; shiftKop: number; perOrderEnabled: boolean; perOrderKop: number; perKmEnabled: boolean; perKmKop: number; tipsEnabled: boolean; bonusesEnabled: boolean };
@@ -246,13 +246,14 @@ function ActiveDelivery({ d, busy, act, tipsEnabled }: { d: DeliveryRow; busy: b
         {d.order.comment && <div className="text-muted-foreground">{d.order.comment}</div>}
         {!!d.order.lines?.length && <div className="text-muted-foreground">{d.order.lines.map((l) => l.name).join(", ")}</div>}
       </div>
-      {points.length > 0 && <DemoMap className="relative mt-3 h-56 overflow-hidden rounded-xl border" points={points} route={route?.key === routeKey ? route.points : null} />}
+      {points.length > 0 && <DemoMap className="relative isolate mt-3 h-56 overflow-hidden rounded-xl border" points={points} route={route?.key === routeKey ? route.points : null} />}
       <MapCaption />
       {dest && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" asChild><a href={yandexNavigatorUrl(dest)}><Navigation className="size-4" /> Яндекс Навигатор</a></Button>
-          <Button size="sm" variant="outline" asChild><a href={yandexMapsRouteUrl(dest)} target="_blank" rel="noreferrer">Маршрут на сайте Яндекс Карт</a></Button>
-        </div>
+        <RouteLauncher
+          dest={dest}
+          origin={d.lastLat != null && d.lastLng != null ? { lat: d.lastLat, lng: d.lastLng } : null}
+          label={d.order.address}
+        />
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         {can("PICKED_UP") && <Button size="sm" disabled={busy} onClick={() => setStatus("PICKED_UP", "Заказ забран")}>{d.status === "PROBLEM" ? "Продолжить: забрал" : "Забрал"}</Button>}
