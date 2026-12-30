@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Loader2, RefreshCw, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { AiMarkdown } from "@/components/kit/ai-markdown";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/dates";
@@ -118,7 +119,7 @@ export function AiView({ status, history, summary: initial, canManage, embedded 
         }
       >
         <p className="text-xs text-muted-foreground">{usageLine(summary.model, summary.usage, summary.usedModel)}</p>
-        <p className="mt-2 whitespace-pre-line text-sm leading-relaxed">{summary.text}</p>
+        <AiMarkdown text={summary.text} />
         {!!summary.revenueForecast?.length && (
           <div className="mt-3">
             <div className="mb-1.5 text-xs font-medium text-muted-foreground">Прогноз выручки</div>
@@ -174,7 +175,7 @@ export function AiView({ status, history, summary: initial, canManage, embedded 
           {replies.map((r, i) => (
             <Section key={i} padded title={r.question} actions={<Pill tone={r.usedModel ? "olive" : "neutral"}>{r.usedModel ? "Текст: ИИ" : "расчёт системы"}</Pill>}>
               <p className="text-xs text-muted-foreground">{usageLine(r.model, r.usage, r.usedModel)}</p>
-              <p className="mt-2 text-sm whitespace-pre-line">{r.answer}</p>
+              <AiMarkdown text={r.answer} />
               {r.insights.map((ins) => (
                 <div key={ins.intent} className="mt-3 rounded-lg border p-3">
                   <div className="flex flex-wrap items-center gap-2 text-sm font-medium">{ins.title}{ins.forecast && <Pill tone="warning">прогноз / рекомендация</Pill>}</div>
