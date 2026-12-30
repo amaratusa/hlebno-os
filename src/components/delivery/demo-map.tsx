@@ -99,6 +99,7 @@ export function DemoMap({
       await import("maplibre-gl/dist/maplibre-gl.css");
       if (cancelled || !ref.current) return;
 
+      maplibregl.setWorkerUrl("/maplibre-gl-worker.js");
       if (!pmtilesProtocolReady) {
         const protocol = new pmtilesMod.Protocol();
         maplibregl.addProtocol("pmtiles", protocol.tile);
@@ -216,7 +217,7 @@ export function DemoMap({
 
   return (
     <div className={className ?? "relative overflow-hidden rounded-xl border"}>
-      <div ref={ref} className="h-full min-h-[220px] w-full bg-[#F7F4EE]" />
+      <div ref={ref} className="h-full min-h-[180px] w-full bg-[#F7F4EE]" />
       <div className="absolute left-2 top-2 z-10 flex overflow-hidden rounded-md bg-background/90 text-[11px] font-medium shadow">
         <button type="button" className={`px-2 py-1 ${style === "schema" ? "bg-foreground text-background" : "text-foreground"}`} onClick={() => writeMapStyle("schema")}>Схема</button>
         <button type="button" className={`px-2 py-1 ${style === "satellite" ? "bg-foreground text-background" : "text-foreground"}`} onClick={() => writeMapStyle("satellite")}>Спутник</button>
