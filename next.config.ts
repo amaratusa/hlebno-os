@@ -6,9 +6,11 @@ const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://api.maptiler.com https://*.maptiler.com https://tiles.api-maps.yandex.ru",
+  "img-src https://ladno-maps.motezz6801.workers.dev 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://api.maptiler.com https://*.maptiler.com https://tiles.api-maps.yandex.ru",
   "font-src 'self' data:",
-  "connect-src 'self' https://router.project-osrm.org https://api.maptiler.com https://tiles.api-maps.yandex.ru",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "connect-src 'self' https://ladno-maps.motezz6801.workers.dev https://router.project-osrm.org https://api.maptiler.com https://tiles.api-maps.yandex.ru",
   "frame-src 'self'",
   "frame-ancestors 'self'", // только свои страницы: разделы во фрейме поверх кассы
   "base-uri 'self'",
