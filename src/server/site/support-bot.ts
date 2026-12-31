@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { db } from "@/server/db";
 import { ORDER_PAYMENT_LABELS } from "@/lib/labels";
 import { orderStatusLabel } from "@/server/site/telegram-order-status";
+import { handleJobsGroupCallback } from "@/server/site/jobs-bot";
 
 /**
  * Многопользовательская поддержка гостей через @ladno_support_agent
@@ -1396,6 +1397,10 @@ async function handleGroupMessage(msg: TgMessage): Promise<void> {
 
 async function handleCallbackQuery(cb: TgCallbackQuery): Promise<void> {
   const data = cb.data ?? "";
+  if (data.startsWith("job:")) {
+    await handleJobsGroupCallback(cb, "support");
+    return;
+  }
   const match = data.match(/^sup:(claim|close|reopen|refresh):([A-Za-z0-9_-]+)$/);
   if (!match) return;
 

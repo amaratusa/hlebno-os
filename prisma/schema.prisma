@@ -3138,3 +3138,51 @@ model SupportTicket {
   @@index([guestChatId, status])
   @@index([groupChatId, topicId])
 }
+
+// ───────────────────────── Вакансии и кандидаты (@ladno_jobs_bot) ─────────────────────────
+
+model JobsBotConfig {
+  id          String   @id @default("default")
+  groupChatId String?
+  topicId     Int?
+  topicName   String?  @default("Вакансии")
+  updatedAt   DateTime @updatedAt
+}
+
+model JobCandidate {
+  id             String    @id @default(cuid())
+  number         Int       @unique @default(autoincrement())
+  tgChatId       String    @unique
+  tgUsername     String?
+  tgFirstName    String?
+  source         String?
+  vacancy        String?
+  name           String?
+  phone          String?
+  experience     String?
+  schedule       String?
+  startWhen      String?
+  about          String?
+  resumeFileId   String?
+  resumeFileKind String?
+  consentGiven   Boolean   @default(false)
+  consentAt      DateTime?
+  step           String    @default("VACANCY")
+  status         String    @default("DRAFT")
+  interviewAt    DateTime?
+  interviewNote  String?
+  notes          String?
+  groupChatId    String?
+  groupTopicId   Int?
+  groupMessageId Int?
+  groupSenderBot String?
+  decidedByName  String?
+  decidedAt      DateTime?
+  submittedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, submittedAt])
+  @@index([vacancy])
+  @@index([source])
+}

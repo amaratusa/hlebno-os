@@ -64,6 +64,8 @@ export const PERMISSIONS = {
   "pos.outletStats": "Касса: общие итоги точки в помощнике продавца (выручка за день и неделю, план дня)",
   "earnings.own": "Мой заработок: свои начисления, норма и цели коуча",
   "earnings.manage": "Мотивация: условия оплаты, нормы, цели коуча, подтверждение бонусов",
+  "candidates.view": "Кандидаты: просмотр анкет и статистики по источникам",
+  "candidates.edit": "Кандидаты: статусы, заметки, приглашения и отказы",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -99,7 +101,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
   OUTLET_MANAGER: [
     "dashboard.view", "opening.view", "opening.edit", "finance.request", "suppliers.view", "suppliers.edit",
     "sales.view", "sales.edit", "orders.view", "orders.edit", "delivery.view", "delivery.edit", "customers.view", "customers.edit",
-    "staff.view", "staff.edit", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "warehouse.writeoff.approve", "purchasing.view", "purchasing.edit", "production.view",
+    "staff.view", "staff.edit", "candidates.view", "candidates.edit", "warehouse.view", "warehouse.edit", "warehouse.writeoff", "warehouse.writeoff.approve", "purchasing.view", "purchasing.edit", "production.view",
     "edo.view", "edo.edit", "edo.sign", "assortment.view", "documents.view", "analytics.view", "ai.use", "marketing.view", ...TASKS, ...CHAT, "pos.use", "pos.approve", "pos.outletStats", ...EARN, "earnings.manage",
   ],
   TECHNOLOGIST: [
@@ -138,7 +140,7 @@ export function roleCanHoldPermission(role: RoleCode, p: Permission): boolean {
   // Согласование расходов: собственник, гендиректор и финансовый менеджер (штатно). Индивидуально другим ролям не выдаётся.
   if (p === "finance.approve" && role !== "OWNER" && role !== "CEO" && role !== "FINANCE_MANAGER") return false;
   if (role === "ADMIN") {
-    if (/^(finance|investments|opening|analytics|ai|sales|documents|edo)\./.test(p) ||
+    if (/^(finance|investments|opening|analytics|ai|sales|documents|edo|candidates)\./.test(p) ||
         ["audit.view", "staff.pay", "earnings.manage", "pos.outletStats", "integrations.manage"].includes(p)) return false;
   }
   return true;

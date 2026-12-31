@@ -7,7 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(req: NextRequest) {
   const hasSession = req.cookies.has("hos_session");
   const { pathname } = req.nextUrl;
-  const publicPage = ["/maplibre-gl-worker.js", "/login", "/forgot-password", "/reset-password", "/terminal"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/") || pathname.startsWith("/t/");
+  const publicPage = ["/maplibre-gl-worker.js", "/login", "/forgot-password", "/reset-password", "/terminal"].includes(pathname) || pathname === "/pos/d" || pathname.startsWith("/pos/d/") || pathname.startsWith("/t/") || pathname === "/privacy" || pathname.startsWith("/privacy/");
   if (!hasSession && !publicPage) {
     const url = req.nextUrl.clone();
     // Кассовый компьютер точки: вместо формы входа — экран «Добро пожаловать» со списком кассиров.
@@ -22,5 +22,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons|offline.html|login|forgot-password|reset-password|forbidden).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons|offline.html|login|forgot-password|reset-password|forbidden|privacy).*)"],
 };
