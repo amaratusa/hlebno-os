@@ -60,3 +60,12 @@ CREATE INDEX "JobCandidate_vacancy_idx" ON "JobCandidate"("vacancy");
 
 -- CreateIndex
 CREATE INDEX "JobCandidate_source_idx" ON "JobCandidate"("source");
+
+-- Grant runtime privileges to prisma role when present
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'prisma') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "JobCandidate", "JobsBotConfig" TO prisma;
+    GRANT USAGE, SELECT ON SEQUENCE "JobCandidate_number_seq" TO prisma;
+  END IF;
+END $$;
