@@ -429,7 +429,7 @@ export function CandidatesView({
 
       {/* Карточка кандидата */}
       <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelectedId(null)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+        <SheetContent className="w-[92vw] max-w-none overflow-y-auto p-5 sm:max-w-lg sm:p-6">
           {selected && (
             <div className="space-y-5 pb-6">
               <SheetHeader>
