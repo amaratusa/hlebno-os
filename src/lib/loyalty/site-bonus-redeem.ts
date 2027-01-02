@@ -2,9 +2,9 @@ import { badRequest } from "@/server/errors";
 
 /**
  * Действующее правило OS для заказов с сайта: списать можно не больше баланса
- * и не больше 50% стоимости товаров (без доставки). 1 бонус = 1 ₽.
+ * и не больше 25% стоимости товаров (без доставки). 1 бонус = 1 ₽.
  */
-export const SITE_BONUS_REDEEM_SHARE = 0.5;
+export const SITE_BONUS_REDEEM_SHARE = 0.25;
 
 export const BONUS_LOGIN_REQUIRED_MESSAGE = "Войдите, чтобы списать бонусы";
 export const BONUS_OVER_LIMIT_MESSAGE = "Нельзя списать больше допустимого количества бонусов";

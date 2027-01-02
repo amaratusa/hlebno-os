@@ -20,10 +20,11 @@ function msg(fn: () => unknown): string {
 }
 
 describe("resolveSiteBonusRedeem", () => {
-  it("max is min(balance, 50% of goods)", () => {
+  it("max is min(balance, 25% of goods)", () => {
     expect(maxSiteBonusRedeem(200, 1000)).toBe(200);
-    expect(maxSiteBonusRedeem(900, 1000)).toBe(500);
+    expect(maxSiteBonusRedeem(900, 1000)).toBe(250);
     expect(maxSiteBonusRedeem(0, 1000)).toBe(0);
+    expect(maxSiteBonusRedeem(900, 101)).toBe(25);
   });
 
   it("returns 0 when nothing requested", () => {
@@ -33,15 +34,15 @@ describe("resolveSiteBonusRedeem", () => {
 
   it("accepts an amount within the limit", () => {
     expect(resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, bonusAmount: 120, balance: 200, subtotalRub: 1000 })).toBe(120);
-    expect(resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, bonusAmount: 500, balance: 900, subtotalRub: 1000 })).toBe(500);
+    expect(resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, bonusAmount: 250, balance: 900, subtotalRub: 1000 })).toBe(250);
   });
 
   it("legacy client without amount redeems the maximum", () => {
-    expect(resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, balance: 900, subtotalRub: 1000 })).toBe(500);
+    expect(resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, balance: 900, subtotalRub: 1000 })).toBe(250);
   });
 
   it("rejects an amount above the limit instead of trusting the client", () => {
-    expect(msg(() => resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, bonusAmount: 501, balance: 900, subtotalRub: 1000 }))).toBe(BONUS_OVER_LIMIT_MESSAGE);
+    expect(msg(() => resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, bonusAmount: 251, balance: 900, subtotalRub: 1000 }))).toBe(BONUS_OVER_LIMIT_MESSAGE);
     expect(msg(() => resolveSiteBonusRedeem({ loggedIn: true, useBonuses: true, bonusAmount: 201, balance: 200, subtotalRub: 1000 }))).toBe(BONUS_OVER_LIMIT_MESSAGE);
     expect(msg(() => resolveSiteBonusRedeem({ loggedIn: true, useBonuses: false, bonusAmount: 50, balance: 0, subtotalRub: 1000 }))).toBe(BONUS_OVER_LIMIT_MESSAGE);
   });
