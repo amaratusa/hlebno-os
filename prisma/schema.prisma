@@ -1337,6 +1337,8 @@ model Order {
   status         OrderStatus   @default(NEW)
   paymentStatus  PaymentStatus @default(UNPAID)
   dueAt          DateTime?
+  /// Конец выбранного интервала доставки с сайта (dueAt — начало интервала).
+  dueEndAt       DateTime?
   isDelivery     Boolean       @default(false)
   deliverySimulation Boolean    @default(false)
   address        String?

@@ -13,6 +13,9 @@ import { computeBalances } from "./ops/stock";
 import { newTrackingToken } from "@/lib/delivery/nav-link";
 import { buildSiteOrderTracking } from "@/lib/delivery/site-tracking";
 import { parseAndValidateSiteOrder } from "@/lib/delivery/site-order-validation";
+import { validateDeliverySlot } from "@/lib/delivery/site-slot-validation";
+import { resolveSiteBonusRedeem } from "@/lib/loyalty/site-bonus-redeem";
+import { siteCardQrPayload, siteCardShortCode } from "@/lib/loyalty/site-card-code";
 
 const SITE_SESSION_TTL_SEC = 30 * 86400;
 const WELCOME_BONUS = 200;
@@ -621,6 +624,7 @@ const orderSelect = {
   status: true,
   paymentStatus: true,
   dueAt: true,
+  dueEndAt: true,
   isDelivery: true,
   address: true,
   addressLat: true,
@@ -722,6 +726,7 @@ export function formatSiteOrder(o: LoadedOrder) {
     trackingToken: o.trackingToken,
     tracking: buildSiteOrderTracking(o),
     dueAt: o.dueAt ? o.dueAt.toISOString() : null,
+    dueEndAt: o.dueEndAt ? o.dueEndAt.toISOString() : null,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
     review: o.review ? formatSiteReview(o.review) : null,
@@ -806,6 +811,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
     : BigInt(0);
 
   let dueAt: Date | null = null;
+  let dueEndAt: Date | null = null;
   if (input.dueAt) {
     const parsed = new Date(input.dueAt);
     if (Number.isNaN(parsed.getTime())) throw badRequest("Некорректное время выдачи");
@@ -813,6 +819,12 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
     if (parsed.getTime() < nowMs - 5 * 60_000) throw badRequest("Выбранное время уже прошло — выберите более поздний слот");
     if (parsed.getTime() > nowMs + 7 * 86400_000) throw badRequest("Можно выбрать время в пределах 7 дней");
     dueAt = parsed;
+    if (isDelivery) {
+      // Интервал доставки: проверяем сетку 2-часовых интервалов, день и запас времени.
+      const slot = validateDeliverySlot(input.dueAt, input.dueEndAt ?? null, new Date(nowMs));
+      dueAt = slot.start;
+      dueEndAt = slot.end;
+    }
   }
 
   const payNote = PAY_LABELS[input.paymentMethod] ?? PAY_LABELS.card;
@@ -822,6 +834,10 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
     let customerId: string;
     let bonusRedeemed = 0;
     let bonusEarned = 0;
+    const wantsBonuses = !!input.useBonuses || (input.bonusAmount != null && input.bonusAmount > 0);
+    if (!buyer && wantsBonuses) {
+      resolveSiteBonusRedeem({ loggedIn: false, useBonuses: !!input.useBonuses, bonusAmount: input.bonusAmount, balance: 0, subtotalRub: 0 });
+    }
 
     if (buyer) {
       customerId = buyer.customerId;
@@ -835,10 +851,15 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
       }
       const tier = computeLoyaltyTier(freshCust.totalSpentKop);
       const subtotalRub = Math.floor(Number(subtotalKop) / 100);
-      if (input.useBonuses && freshCust.bonusBalance > 0) {
-        const maxRedeem = Math.min(freshCust.bonusBalance, Math.floor(subtotalRub * 0.5));
-        const requested = input.bonusAmount != null ? Math.min(input.bonusAmount, maxRedeem) : maxRedeem;
-        bonusRedeemed = Math.max(0, Math.floor(requested));
+      if (wantsBonuses) {
+        // Сервер сам считает допустимый максимум и отклоняет завышенную сумму от клиента.
+        bonusRedeemed = resolveSiteBonusRedeem({
+          loggedIn: true,
+          useBonuses: !!input.useBonuses,
+          bonusAmount: input.bonusAmount ?? null,
+          balance: freshCust.bonusBalance,
+          subtotalRub,
+        });
         if (bonusRedeemed > 0) {
           const dec = await tx.customer.updateMany({
             where: { id: customerId, bonusBalance: { gte: bonusRedeemed } },
@@ -896,6 +917,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
         bonusEarned,
         bonusCredited: false,
         dueAt,
+        dueEndAt,
         trackingToken: newTrackingToken(),
         comment: fullComment,
         lines: { create: lines },
@@ -1095,4 +1117,19 @@ export async function submitSiteOrderReview(
     }
     throw err;
   }
+}
+
+/** Карта ладно. для показа на кассе: непрозрачный идентификатор без персональных данных. */
+export async function getSiteLoyaltyCard(buyer: LoadedAccount) {
+  const tier = computeLoyaltyTier(buyer.customer.totalSpentKop);
+  return {
+    ok: true,
+    card: {
+      cardId: buyer.cardNumber,
+      qrPayload: siteCardQrPayload(buyer.cardNumber),
+      shortCode: siteCardShortCode(buyer.cardNumber),
+      bonusBalance: buyer.customer.bonusBalance,
+      tier: { id: tier.id, name: tier.name, pct: tier.pct },
+    },
+  };
 }

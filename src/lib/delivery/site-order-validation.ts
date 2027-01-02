@@ -39,6 +39,7 @@ export const createSiteOrderSchema = z.object({
   addressLng: z.unknown().optional().nullable(),
   comment: z.string().trim().max(500).optional().nullable(),
   dueAt: z.string().trim().max(64).optional().nullable(),
+  dueEndAt: z.string().trim().max(64).optional().nullable(),
   paymentMethod: z.preprocess(
     (v) => (typeof v === "string" ? v.trim().toLowerCase() : v),
     z.enum(["card", "sbp", "cash"]).default("card"),
