@@ -51,7 +51,10 @@ function match(pattern: string, path: string): Record<string, string> | null {
   const params: Record<string, string> = {};
   for (let i = 0; i < p.length; i++) {
     if (p[i].startsWith(":")) {
-      if (!/^[\w-]{1,64}$/.test(s[i])) return null;
+      // Точка допустима только в ключах системных настроек (например, ai.allowExternal).
+      const valid = /^[\w-]{1,64}$/.test(s[i]) ||
+        (pattern === "/settings/:key" && s[i].length <= 64 && /^[a-z][a-zA-Z]*\.[a-zA-Z][a-zA-Z]*$/.test(s[i]));
+      if (!valid) return null;
       params[p[i].slice(1)] = s[i];
     } else if (p[i] !== s[i]) return null;
   }

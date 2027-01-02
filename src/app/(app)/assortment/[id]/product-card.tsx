@@ -19,7 +19,7 @@ import type { ProductRow } from "../products-view";
 
 type Opt = { value: string; label: string };
 interface Data {
-  product: ProductRow & { description: string | null; composition: string | null; allergens: string | null; nutrition: string | null; storage: string | null; shelfLifeHours: number | null; barcode: string | null; outletIds: string[]; supplier: { id: string; name: string } | null; requiresMarking: boolean; isWeighted: boolean; writeOffMode: keyof typeof WRITE_OFF_MODE_LABELS };
+  product: ProductRow & { description: string | null; composition: string | null; allergens: string | null; nutrition: string | null; storage: string | null; shelfLifeHours: number | null; barcode: string | null; outletIds: string[]; supplier: { id: string; name: string } | null; requiresMarking: boolean; needsKitchen?: boolean; isWeighted: boolean; writeOffMode: keyof typeof WRITE_OFF_MODE_LABELS };
   recipes: { id: string; name: string; version: number; status: keyof typeof RECIPE_STATUS_LABELS }[];
   stockItem: { id: string; name: string; unit: string } | null;
   modifierGroups?: { id: string; name: string; required: boolean; isActive: boolean; options: string[] }[];
@@ -40,7 +40,7 @@ export function ProductCard({ data, attachments, covers, options, canEdit, canRe
   const info: [string, string | null][] = [
     ["Категория", p.category?.name ?? null], ["Артикул", p.sku], ["Штрихкод", p.barcode], ["Код PLU (весы)", (p.pluCode as string | null) ?? null], ["Прежний код", (p.prevSku as string | null) ?? null], ["Единица", p.unit + (p.isWeighted ? " (весовой)" : "")],
     ["Вес / выход", p.weightGrams ? `${p.weightGrams} г` : null], ["Срок годности", p.shelfLifeHours ? `${p.shelfLifeHours} ч` : null], ["Хранение", p.storage],
-    ["Списание при продаже", WRITE_OFF_MODE_LABELS[p.writeOffMode] ?? null], ["Поставщик", p.supplier?.name ?? "Собственное производство"], ["Точки продаж", outlets], ["Маркировка", p.requiresMarking ? "Требуется" : "Не требуется"],
+    ["Списание при продаже", WRITE_OFF_MODE_LABELS[p.writeOffMode] ?? null], ["Поставщик", p.supplier?.name ?? "Собственное производство"], ["Точки продаж", outlets], ["Маркировка", p.requiresMarking ? "Требуется" : "Не требуется"], ["Кухня (KDS)", p.needsKitchen ? "Готовится на кухне — показывается на KDS" : "Не готовится на кухне"],
   ];
 
   return (
@@ -48,7 +48,7 @@ export function ProductCard({ data, attachments, covers, options, canEdit, canRe
       <Link href="/assortment" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Ассортимент</Link>
       <PageHeader
         title={p.name}
-        eyebrow={<div className="flex flex-wrap gap-1"><Pill tone="info"><span className="num font-semibold" data-testid="card-sku">{p.sku ?? "без артикула"}</span></Pill>{p.isActive ? <Pill tone="olive">В продаже</Pill> : <Pill>Снят с продажи</Pill>}{p.showOnSite && <Pill tone="info">На сайте</Pill>}</div>}
+        eyebrow={<div className="flex flex-wrap gap-1"><Pill tone="info"><span className="num font-semibold" data-testid="card-sku">{p.sku ?? "без артикула"}</span></Pill>{p.isActive ? <Pill tone="olive">В продаже</Pill> : <Pill>Снят с продажи</Pill>}{p.showOnSite && <Pill tone="info">На сайте</Pill>}{p.needsKitchen && <Pill tone="olive">Кухня</Pill>}</div>}
         actions={canEdit && (
           <>
             <Button size="sm" variant="outline" onClick={async () => {

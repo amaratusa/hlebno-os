@@ -7,7 +7,7 @@ import { PosRevenueView } from "./pos-revenue-view";
 export const metadata: Metadata = { title: "Выручка кассы" };
 
 export default async function PosRevenuePage() {
-  const ctx = await requirePageAny("finance.view", "finance.edit", "settings.manage");
+  const ctx = await requirePageAny("finance.view", "finance.edit");
   const data = await posFinanceStatus(ctx);
-  return <PosRevenueView data={data as never} canEdit={can(ctx, "finance.edit") || can(ctx, "settings.manage")} />;
+  return <PosRevenueView data={data as never} canEdit={can(ctx, "finance.edit")} />;
 }

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Loader2, RefreshCw, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { AiMarkdown } from "@/components/kit/ai-markdown";
 import { PageHeader, Pill, Section } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/dates";
@@ -35,7 +36,7 @@ function usageLine(model: string | null | undefined, u: Usage | null | undefined
   return bits.join(" · ");
 }
 
-export function AiView({ status, history, summary: initial, canManage }: { status: Status; history: Hist[]; summary: Summary; canManage: boolean }) {
+export function AiView({ status, history, summary: initial, canManage, embedded = false }: { status: Status; history: Hist[]; summary: Summary; canManage: boolean; embedded?: boolean }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,11 +85,13 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
 
   return (
     <>
-      <PageHeader
-        title="AI-ассистент"
-        description="Сводка дня, прогноз выручки и рекомендации выпечки считаются системой; модель только объясняет эти числа. Ассистент ничего не оплачивает и не отправляет."
-        eyebrow={st.mode === "model" ? <Pill tone="olive">Модель: {st.model ?? "подключена"}</Pill> : <Pill>Локальный режим</Pill>}
-      />
+      {!embedded && (
+        <PageHeader
+          title="AI-ассистент"
+          description="Сводка дня, прогноз выручки и рекомендации выпечки считаются системой; модель только объясняет эти числа. Ассистент ничего не оплачивает и не отправляет."
+          eyebrow={st.mode === "model" ? <Pill tone="olive">Модель: {st.model ?? "подключена"}</Pill> : <Pill>Локальный режим</Pill>}
+        />
+      )}
       {st.mode !== "model" && (
         <div className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
           {st.providerConfigured
@@ -100,7 +103,7 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
         <p className="mb-3 text-xs text-muted-foreground">Расход токенов сегодня: {st.usage.today.calls} запр. · вход {tok(st.usage.today.promptTokens)} · выход {tok(st.usage.today.completionTokens)} · всего {tok(st.usage.today.totalTokens)}. За 7 дней: {tok(st.usage.week.totalTokens)} токенов.</p>
       )}
 
-      <div className="mb-4"><SignalsPanel /></div>
+      {!embedded && <div className="mb-4"><SignalsPanel /></div>}
 
       <Section
         padded
@@ -116,7 +119,7 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
         }
       >
         <p className="text-xs text-muted-foreground">{usageLine(summary.model, summary.usage, summary.usedModel)}</p>
-        <p className="mt-2 whitespace-pre-line text-sm leading-relaxed">{summary.text}</p>
+        <AiMarkdown text={summary.text} />
         {!!summary.revenueForecast?.length && (
           <div className="mt-3">
             <div className="mb-1.5 text-xs font-medium text-muted-foreground">Прогноз выручки</div>
@@ -165,14 +168,14 @@ export function AiView({ status, history, summary: initial, canManage }: { statu
               </div>
             </form>
           </Section>
-          <WhatIfPanel />
+          {!embedded && <WhatIfPanel />}
           {replies.length === 0 && (
             <Section padded><div className="flex items-center gap-3 text-sm text-muted-foreground"><Sparkles className="size-5" /> Задайте вопрос или выберите пример выше.</div></Section>
           )}
           {replies.map((r, i) => (
             <Section key={i} padded title={r.question} actions={<Pill tone={r.usedModel ? "olive" : "neutral"}>{r.usedModel ? "Текст: ИИ" : "расчёт системы"}</Pill>}>
               <p className="text-xs text-muted-foreground">{usageLine(r.model, r.usage, r.usedModel)}</p>
-              <p className="mt-2 text-sm whitespace-pre-line">{r.answer}</p>
+              <AiMarkdown text={r.answer} />
               {r.insights.map((ins) => (
                 <div key={ins.intent} className="mt-3 rounded-lg border p-3">
                   <div className="flex flex-wrap items-center gap-2 text-sm font-medium">{ins.title}{ins.forecast && <Pill tone="warning">прогноз / рекомендация</Pill>}</div>

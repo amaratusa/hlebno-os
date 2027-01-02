@@ -1,3 +1,4 @@
+import { notifyOwnerRefund, notifyOwnerZReport } from "@/server/ops/owner-alerts";
 import { PUBLIC_PRODUCT_COVER } from "@/lib/catalog/product-cover";
 import { assignedOutlet, assertOutlet } from "../auth/outlet-scope";
 import { assertUserDelegation } from "../auth/delegation";
@@ -186,13 +187,18 @@ export async function checkPin(userId: string, pin: string, now = Date.now()) {
   return u;
 }
 
+/** Кто может стоять за кассой этой точки (без учёта PIN): активный, с доступом к юрлицу, на точке руководителя — её сотрудник. */
+async function cashierWhere(ctx: AuthCtx, outletId: string) {
+  const o = await outletOf(ctx, outletId);
+  const point = await assignedOutlet(ctx);
+  return { isActive: true, ...(point ? { employee: { is: { status: "ACTIVE" as const, legalEntityId: point.legalEntityId, outletId: point.id } } } : {}), OR: [{ role: { in: ALL_ENTITIES_ROLES } }, { memberships: { some: { legalEntityId: o.legalEntityId } } }] };
+}
+
 /** Сотрудники, которые могут войти на кассу по PIN в этом юрлице. */
 export async function listCashiers(ctx: AuthCtx, outletId: string) {
   assertPerm(ctx, "pos.use");
-  const o = await outletOf(ctx, outletId);
-  const point = await assignedOutlet(ctx);
   const users = await db.user.findMany({
-    where: { isActive: true, posPinHash: { not: null }, ...(point ? { employee: { is: { status: "ACTIVE", legalEntityId: point.legalEntityId, outletId: point.id } } } : {}), OR: [{ role: { in: ALL_ENTITIES_ROLES } }, { memberships: { some: { legalEntityId: o.legalEntityId } } }] },
+    where: { ...(await cashierWhere(ctx, outletId)), posPinHash: { not: null } },
     include: { permissions: true },
     orderBy: { name: "asc" },
   });
@@ -451,6 +457,7 @@ export async function closeShift(actor: PosActor, shiftId: string, countedCashKo
   } catch {
     console.error("[pos.recap] не удалось подвести итоги смены", done.id);
   }
+  void notifyOwnerZReport({ legalEntityId: sh.legalEntityId, shiftNumber: sh.number, netKop: totals.netKop, salesCount: totals.salesCount, diffKop: zReport.diffKop, cashierName: actor.cashier.user.name });
   return { shift: { ...shiftDto(done), consumption }, task: f.status === "PENDING" ? f.task : null, finance, recap };
 }
 
@@ -790,6 +797,7 @@ export async function cancelReceipt(actor: PosActor, id: string, input: z.infer<
     if (r.saleId) await tx.sale.delete({ where: { id: r.saleId } });
   });
   await audit(actor.cashier, "pos.receipt.cancelled", "posReceipt", id, { summary: `Аннулирован чек ${r.number} на ${Number(r.totalKop) / 100} ₽: ${input.reason}` });
+  void notifyOwnerRefund({ legalEntityId: r.legalEntityId, kind: "CANCEL", receiptNumber: r.number, amountKop: Number(r.totalKop), reason: input.reason, cashierName: actor.cashier.user.name });
   return receiptDto((await getReceiptFull(id))!);
 }
 
@@ -908,6 +916,7 @@ export async function posBootstrap(actor: PosActor, outletId: string | null) {
     sessionUser: { id: ctx.user.id, name: ctx.user.name, canManageUsers: ctx.permissions.has("users.manage"), canSettings: ctx.permissions.has("integrations.manage") },
     settings: { mode: s.mode, baseUrl: s.mode === "browser" ? s.baseUrl : null, maxDiscountPercent: s.maxDiscountPercent, printPaper: s.printPaper, timeoutMs: s.timeoutMs, taxationType: s.taxationType, vat: s.vat, ffd: s.ffd, operatorInn: s.operatorInn, refundNoApprovalKop: s.refundNoApprovalKop },
     cashierAuthenticated: actor.cashierAuthenticated,
+    gate: actor.cashierAuthenticated || !oid ? null : await cashierGate(ctx, oid, cashiers.length, !!me?.posPinHash && actor.cashier.user.id === ctx.user.id),
     payments: oid ? await paymentsForPos(oid) : null,
     demo: isDemo(),
     /** Касса точки: вход с экрана «Добро пожаловать», выход после Z-отчёта, блокировка при простое. */
@@ -915,6 +924,21 @@ export async function posBootstrap(actor: PosActor, outletId: string | null) {
     canTerminals: canManageTerminal(ctx),
     /** Разделы поверх кассы: по правам сессии (мессенджер и разделы открываются под ней). */
     nav: posNav(ctx.permissions),
+  };
+}
+
+/**
+ * Почему касса в кабинете закрыта экраном «Кто за кассой?» и что может сделать текущий пользователь (QA11-BUG-2).
+ * no_cashiers_with_pin — на точке ни у кого нет PIN: свой PIN задаётся через POST /pos/pin, затем вход POST /pos/cashier.
+ */
+async function cashierGate(ctx: AuthCtx, outletId: string, cashiersWithPin: number, selfHasPin: boolean) {
+  const self = await db.user.findFirst({ where: { ...(await cashierWhere(ctx, outletId)), id: ctx.user.id }, select: { id: true } });
+  return {
+    code: cashiersWithPin ? ("pick_cashier" as const) : ("no_cashiers_with_pin" as const),
+    selfCanCashier: !!self && ctx.permissions.has("pos.use"),
+    selfHasPin,
+    canSetOwnPin: ctx.permissions.has("pos.use"),
+    canAssignPins: ctx.permissions.has("users.manage"),
   };
 }
 

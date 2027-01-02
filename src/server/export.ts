@@ -14,7 +14,7 @@ const FONT_DIR = path.join(process.cwd(), "assets", "fonts");
 /** Excel: суммы выгружаются числом в рублях с форматом «# ##0,00 ₽», чтобы с ними можно было считать. */
 export async function toXlsx(doc: TableDoc): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "ХЛЕБНО OS";
+  wb.creator = "ладно. OS";
   wb.created = new Date();
   const ws = wb.addWorksheet(doc.title.slice(0, 31).replace(/[\\/?*[\]:]/g, " "));
   ws.addRow([doc.title]).font = { bold: true, size: 14 };
@@ -66,7 +66,7 @@ function cellText(c: Column, v: Row[string]): string {
 
 /** PDF (A4, альбомная) со встроенным кириллическим шрифтом DejaVu Sans. */
 export async function toPdf(doc: TableDoc): Promise<Buffer> {
-  const pdf = new PDFDocument({ size: "A4", layout: "landscape", margin: 36, info: { Title: doc.title, Creator: "ХЛЕБНО OS" } });
+  const pdf = new PDFDocument({ size: "A4", layout: "landscape", margin: 36, info: { Title: doc.title, Creator: "ладно. OS" } });
   pdf.registerFont("regular", path.join(FONT_DIR, "DejaVuSans.ttf"));
   pdf.registerFont("bold", path.join(FONT_DIR, "DejaVuSans-Bold.ttf"));
   const chunks: Buffer[] = [];
@@ -82,7 +82,7 @@ export async function toPdf(doc: TableDoc): Promise<Buffer> {
 
   pdf.font("bold").fontSize(15).fillColor("#2b2b2a").text(doc.title, left, 36);
   if (doc.subtitle) pdf.font("regular").fontSize(9.5).fillColor("#6f6a62").text(doc.subtitle);
-  pdf.font("regular").fontSize(8).fillColor("#8c857b").text(`ХЛЕБНО OS · сформировано ${formatDateTime(new Date())}`);
+  pdf.font("regular").fontSize(8).fillColor("#8c857b").text(`ладно. OS · сформировано ${formatDateTime(new Date())}`);
   pdf.moveDown(0.8);
 
   const drawRow = (vals: string[], opts: { header?: boolean; bold?: boolean }) => {

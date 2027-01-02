@@ -57,7 +57,8 @@ function NavList({ modules, collapsed, pathname, onNavigate, badges = {} }: { mo
           <div key={g} className="flex flex-col gap-0.5">
             {!collapsed && <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/80 uppercase">{GROUP_LABELS[g]}</div>}
             {items.map((m) => {
-              const active = m.href === "/" ? pathname === "/" : pathname === m.href || pathname.startsWith(m.href + "/");
+              const hasMoreSpecific = items.some((o) => o.href !== m.href && o.href.startsWith(m.href + "/") && (pathname === o.href || pathname.startsWith(o.href + "/")));
+              const active = m.href === "/" ? pathname === "/" : !hasMoreSpecific && (pathname === m.href || pathname.startsWith(m.href + "/"));
               const link = (
                 <Link
                   key={m.slug}
@@ -96,13 +97,13 @@ function NavList({ modules, collapsed, pathname, onNavigate, badges = {} }: { mo
   );
 }
 
-function Brand({ collapsed }: { collapsed: boolean }) {
+function Brand({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   return (
-    <Link href="/" className={cn("flex h-12 items-center gap-2 px-3", collapsed && "justify-center px-0")}>
-      <span className="grid size-7 place-items-center rounded-md bg-primary text-[13px] font-bold text-primary-foreground">Х</span>
+    <Link href="/" onClick={() => onNavigate?.()} className={cn("flex h-12 items-center gap-2 px-3", collapsed && "justify-center px-0")}>
+      <span className="grid size-7 place-items-center rounded-md bg-primary text-[13px] font-bold text-primary-foreground">л</span>
       {!collapsed && (
         <span className="text-sm font-semibold tracking-tight">
-          ХЛЕБНО <span className="font-normal text-muted-foreground">OS</span>
+          ладно. <span className="font-normal text-muted-foreground">OS</span>
         </span>
       )}
     </Link>
@@ -264,7 +265,7 @@ export function AppShell(props: ShellProps) {
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetContent side="left" className="w-[264px] bg-sidebar p-0">
             <SheetTitle className="sr-only">Меню</SheetTitle>
-            <Brand collapsed={false} />
+            <Brand collapsed={false} onNavigate={() => setMobileOpen(false)} />
             <div className="overflow-y-auto px-2 pb-6">
               <NavList modules={modules} collapsed={false} pathname={pathname} badges={badges} onNavigate={() => setMobileOpen(false)} />
             </div>
@@ -272,7 +273,7 @@ export function AppShell(props: ShellProps) {
         </Sheet>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:px-4">
+          <header className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b bg-background px-3 sm:px-4">
             <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setMobileOpen(true)} aria-label="Открыть меню">
               <Menu />
             </Button>

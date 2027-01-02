@@ -35,7 +35,7 @@ export function TrackView({ token, data: initial }: { token: string; data: Data 
 
   return (
     <main className="mx-auto min-h-dvh max-w-lg px-4 py-8">
-      <div className="text-sm text-muted-foreground">ХЛЕБНО</div>
+      <div className="text-sm text-muted-foreground">ладно.</div>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">Заказ №{data.number}</h1>
       <p className="mt-2 text-lg">{data.statusLabel}</p>
       {data.totalKop !== null && <p className="text-sm text-muted-foreground">{formatRub(data.totalKop)}{data.address ? ` · ${data.address}` : ""}</p>}

@@ -506,9 +506,9 @@ async function decide(ctx: AuthCtx, id: string, action: "ACCEPTED" | "REJECTED" 
       throw badRequest(`Оператор не ответил: ${e instanceof Error ? e.message : String(e)}`);
     }
   } else {
-    // Документ загружен файлом: ХЛЕБНО OS ничего не подписывает, это только отметка о решении, принятом в кабинете оператора.
+    // Документ загружен файлом: ладно. OS ничего не подписывает, это только отметка о решении, принятом в кабинете оператора.
     emulated = false;
-    note = `${reason ? `${reason}. ` : ""}Решение принято вне ХЛЕБНО OS (отметка вручную).`.trim();
+    note = `${reason ? `${reason}. ` : ""}Решение принято вне ладно. OS (отметка вручную).`.trim();
   }
   const upd = await db.edoDocument.updateMany({ where: { id, status: { in: ["NEW", "NEEDS_CLARIFICATION"] } }, data: { status: action, statusNote: note, decidedAt: new Date(), decidedById: ctx.user.id, emulated } });
   if (upd.count === 0) throw conflict("Документ уже обработан");

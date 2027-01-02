@@ -15,6 +15,21 @@ export const DELIVERY_FLOW: Record<string, string[]> = {
   CANCELLED: ["PLANNED"],
 };
 
+/**
+ * Что может нажать свой курьер: строго по порядку «Назначен → Забрал → В пути → Доставлено», без пропусков и возврата назад.
+ * «Проблема» — с любого активного шага, возобновить можно только с того места, где остановились (pickedUp — был ли заказ забран).
+ * Руководитель с delivery.edit этим списком не ограничен (DELIVERY_FLOW не применяется к его ручке).
+ */
+export function courierAllowedStatuses(status: string, pickedUp: boolean): string[] {
+  switch (status) {
+    case "ASSIGNED": return ["PICKED_UP", "PROBLEM"];
+    case "PICKED_UP": return ["IN_TRANSIT", "PROBLEM"];
+    case "IN_TRANSIT": return ["DELIVERED", "FAILED", "PROBLEM"];
+    case "PROBLEM": return [pickedUp ? "IN_TRANSIT" : "PICKED_UP", "FAILED"];
+    default: return [];
+  }
+}
+
 export type AggregatorStatus = "NEW" | "ACCEPTED_BY_RESTAURANT" | "COOKING" | "READY" | "TAKEN_BY_COURIER" | "DELIVERED" | "CANCELLED";
 
 /** Статусы кухни, которые ставим мы (для заказа агрегатора свой курьер не назначается). */

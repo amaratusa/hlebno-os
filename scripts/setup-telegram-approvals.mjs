@@ -44,9 +44,9 @@ try {
     { command: "status", description: "Проверить привязку" },
     { command: "unlink", description: "Отключить уведомления" },
   ] });
-  await tg("setMyName", { name: "ХЛЕБНО ОС" });
-  await tg("setMyShortDescription", { short_description: "Закупки ХЛЕБНО. Личные уведомления, согласования и переход в рабочий кабинет." });
-  await tg("setMyDescription", { description: "Бот команды ХЛЕБНО. Пришлёт уведомление о закупке и покажет, какие заявки ждут решения и какие уже согласованы. Откройте заявку в ХЛЕБНО ОС, чтобы проверить позиции и подтвердить её. Бот не запрашивает пароли, не оплачивает счета и не подписывает документы." });
+  await tg("setMyName", { name: "ладно. OS" });
+  await tg("setMyShortDescription", { short_description: "Закупки ладно.. Личные уведомления, согласования и переход в рабочий кабинет." });
+  await tg("setMyDescription", { description: "Бот команды ладно.. Пришлёт уведомление о закупке и покажет, какие заявки ждут решения и какие уже согласованы. Откройте заявку в ладно. OS, чтобы проверить позиции и подтвердить её. Бот не запрашивает пароли, не оплачивает счета и не подписывает документы." });
   const image = await readFile(new URL("../assets/telegram/xlebno-os-avatar.jpg", import.meta.url));
   const form = new FormData();
   form.set("photo", JSON.stringify({ type: "static", photo: "attach://avatar" }));

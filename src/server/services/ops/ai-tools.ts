@@ -294,7 +294,7 @@ export async function analystSignals(ctx: AuthCtx): Promise<{ signals: Signal[];
 async function signalsInsight(ctx: AuthCtx): Promise<Insight> {
   const s = await analystSignals(ctx);
   return {
-    intent: "signals", title: "Что требует внимания", period: "на сейчас", href: "/ai",
+    intent: "signals", title: "Что требует внимания", period: "на сейчас", href: "/intelligence?tab=signals",
     source: `Проверено: ${s.checked.join(", ") || "—"}`, method: "Правила по посчитанным системой числам",
     facts: s.signals.map((x) => ({ label: x.title, value: x.detail, href: x.href })),
     empty: s.signals.length === 0,

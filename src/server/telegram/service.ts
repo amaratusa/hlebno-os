@@ -95,7 +95,7 @@ export async function notifyNewPurchaseApprovers(ctx: AuthCtx, id: string) {
   if (!order || order.status !== "DRAFT" || order.createdById !== ctx.user.id) return;
   const links = await db.telegramLink.findMany({ where: { user: { isActive: true } }, include: linkedUser });
   const result = { eligible: 0, sent: 0, alreadyRequested: 0, failed: 0, uncertain: 0 };
-  const button = { text: "Открыть в ХЛЕБНО ОС", url: osButtonUrl(config, `/purchasing/${order.id}`) };
+  const button = { text: "Открыть в ладно. OS", url: osButtonUrl(config, `/purchasing/${order.id}`) };
 
   // В одной заявке обычно 1–3 получателя, обрабатываем параллельно пакетами.
   for (let i = 0; i < links.length; i += 10) {
@@ -115,7 +115,7 @@ export async function notifyNewPurchaseApprovers(ctx: AuthCtx, id: string) {
         throw e;
       }
       if (!reserved.count) { result.alreadyRequested++; return; }
-      const delivery = await sendBotMessage(config, link.chatId, `Закупка №${order.number} ждёт согласования. Решение принимается в ХЛЕБНО ОС.`, [button]);
+      const delivery = await sendBotMessage(config, link.chatId, `Закупка №${order.number} ждёт согласования. Решение принимается в ладно. OS.`, [button]);
       if (delivery === "sent") {
         await db.telegramPurchaseNotice.updateMany({ where, data: { deliveredAt: new Date() } });
         result.sent++;
@@ -138,7 +138,7 @@ export async function handlePrivateCommand(config: TelegramConfig, chatId: strin
   switch (command) {
     case "start":
     case "help":
-      await sendBotMessage(config, chatId, "ХЛЕБНО ОС • Рабочий кабинет\n\nЗакупки и согласования в одном месте.\n\n/link — подключить уведомления\n/pending — ждут решения\n/done — уже согласованы\n/status — проверить подключение\n/unlink — отключить уведомления\n\nБот не просит пароли и коды 2FA. Решения принимаются только в ОС.", [
+      await sendBotMessage(config, chatId, "ладно. OS • Рабочий кабинет\n\nЗакупки и согласования в одном месте.\n\n/link — подключить уведомления\n/pending — ждут решения\n/done — уже согласованы\n/status — проверить подключение\n/unlink — отключить уведомления\n\nБот не просит пароли и коды 2FA. Решения принимаются только в ОС.", [
         { text: "Открыть закупки", url: osButtonUrl(config, "/purchasing") },
         { text: "Открыть профиль", url: osButtonUrl(config, "/settings") },
       ]);
@@ -149,7 +149,7 @@ export async function handlePrivateCommand(config: TelegramConfig, chatId: strin
       const data = { codeHash: hashToken(`telegram:pair:${code}`), expiresAt: new Date(Date.now() + 5 * 60_000) };
       await db.telegramPairCode.deleteMany({ where: { expiresAt: { lt: new Date() } } });
       await db.telegramPairCode.upsert({ where: { chatId }, create: { chatId, ...data }, update: data });
-      await sendBotMessage(config, chatId, `Код привязки (5 минут):\n${code}\nСкопируйте его в профиль ХЛЕБНО ОС → Telegram. Никому не пересылайте.`, [
+      await sendBotMessage(config, chatId, `Код привязки (5 минут):\n${code}\nСкопируйте его в профиль ладно. OS → Telegram. Никому не пересылайте.`, [
         { text: "Открыть свой профиль", url: osButtonUrl(config, "/settings") },
       ]);
       return;
@@ -171,7 +171,7 @@ export async function handlePrivateCommand(config: TelegramConfig, chatId: strin
     case "done": {
       const done = command === "done";
       const link = await findLink(chatId);
-      if (!link || !hasApprovalRole(link.user)) { await say("Нет доступа к согласованиям. Проверьте права и привязку в ХЛЕБНО ОС."); return; }
+      if (!link || !hasApprovalRole(link.user)) { await say("Нет доступа к согласованиям. Проверьте права и привязку в ладно. OS."); return; }
       const notices = await db.telegramPurchaseNotice.findMany({
         where: { userId: link.userId, order: done
           ? { status: { in: ["APPROVED", "SENT", "RECEIVED"] }, approvedAt: { gte: new Date(Date.now() - 14 * 86_400_000) } }
@@ -182,7 +182,7 @@ export async function handlePrivateCommand(config: TelegramConfig, chatId: strin
       const visible = notices.filter((n) => mayReceive(link.user, n.order)).slice(0, 10);
       const heading = done
         ? (visible.length ? "✓ Согласованные за 14 дней из заявок, назначенных вам." : "Нет согласованных заявок за последние 14 дней.")
-        : (visible.length ? "◷ Ждут решения. Проверьте сумму и позиции в ХЛЕБНО ОС." : "Нет заявок, переданных вам на согласование.");
+        : (visible.length ? "◷ Ждут решения. Проверьте сумму и позиции в ладно. OS." : "Нет заявок, переданных вам на согласование.");
       const labels = { DRAFT: "К согласованию", APPROVED: "Согласована", SENT: "Отправлена", RECEIVED: "Принята", CANCELLED: "Отменена" };
       await sendBotMessage(config, chatId, heading, visible.map(({ order }) => ({
         text: `№${order.number} · ${labels[order.status]}`, url: osButtonUrl(config, `/purchasing/${order.id}`),

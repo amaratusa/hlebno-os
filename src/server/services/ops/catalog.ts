@@ -27,6 +27,7 @@ export const productDef: ResourceDef = {
     // Доступность по точкам: только существующие точки.
     const ids = (data.outletIds as string[]) ?? [];
     if (ids.length) data.outletIds = (await db.outlet.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((o) => o.id);
+    if (data.posSort == null) data.posSort = before ? (before.posSort as number) ?? 0 : await nextPosSort((data.categoryId as string | null) ?? null);
     // Артикул присваивается при создании и не меняется при переименовании или смене категории.
     return prepareProductSku(data, before);
   },
@@ -36,6 +37,16 @@ export const productDef: ResourceDef = {
     if (s || o || r) throw conflict("Товар используется в продажах, заказах или техкартах — снимите признак «активен»");
   },
 };
+
+const POS_SORT_STEP = 10;
+const POS_SORT_MAX = 9999;
+
+/** «Порядок на кассе» по умолчанию: после последнего товара той же категории (касса сортирует внутри группы). */
+async function nextPosSort(categoryId: string | null) {
+  const last = await db.product.aggregate({ where: { categoryId }, _max: { posSort: true } });
+  const max = last._max.posSort;
+  return max == null ? 0 : Math.min(POS_SORT_MAX, max + POS_SORT_STEP);
+}
 
 /** Ассортимент с расчётной себестоимостью по активной техкарте и маржинальностью. */
 export async function listProducts(ctx: AuthCtx) {

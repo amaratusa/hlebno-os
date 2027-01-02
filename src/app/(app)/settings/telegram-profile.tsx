@@ -28,7 +28,7 @@ export function TelegramProfile({ username, linked, linkedAt }: { username: stri
 
   return (
     <div className="mt-4">
-      <Section title="Telegram" padded description="Личные уведомления о закупках. Решения остаются в ХЛЕБНО ОС." actions={linked && <Pill tone="olive">Подключён</Pill>}>
+      <Section title="Telegram" padded description="Личные уведомления о закупках. Решения остаются в ладно. OS." actions={linked && <Pill tone="olive">Подключён</Pill>}>
         {linked ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">@{username}{linkedAt ? ` · с ${formatDateTime(linkedAt)}` : ""}</p>

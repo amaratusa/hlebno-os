@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Сборка образа ХЛЕБНО OS (Next.js standalone). Секреты передаются только через переменные окружения.
+# Сборка образа ладно. OS (Next.js standalone). Секреты передаются только через переменные окружения.
 
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app

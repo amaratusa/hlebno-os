@@ -38,16 +38,21 @@ export async function telegramSend(text: string) {
   if (!r.ok) throw new Error(r.description ?? "Сообщение не отправлено");
 }
 
-/** Сайт ХЛЕБНО: входящий ключ для каталога и заказов. Проверить можно только наличие ключа. */
+/** Сайт ладно.: входящий ключ для каталога и заказов. Проверить можно только наличие ключа. */
 export const siteConfigured = () => !!process.env.SITE_API_KEY && process.env.SITE_API_KEY.length >= 24;
 
 /** AI-провайдер, совместимый с OpenAI Chat Completions. */
 export const aiConfigured = () => !!process.env.AI_API_KEY;
 export async function aiCheck() {
-  const base = (process.env.AI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
-  const res = await request(`${base}/models`, { headers: { Authorization: `Bearer ${process.env.AI_API_KEY}` } });
-  if (!res.ok) throw new Error(`AI-провайдер ответил HTTP ${res.status}`);
-  return { ok: true, message: "AI-провайдер доступен", details: {} };
+  // Тот же запрос и та же модель, что в AI-чате: ограниченный ключ может не иметь доступа к /models.
+  const model = analyticsModelName();
+  const chat = await aiChat(
+    [{ role: "user", content: "Ответь одним словом: OK" }],
+    { timeoutMs: 15_000, attempts: 1, maxTokens: 200, model },
+  );
+  await recordAiUsage("integration-check", chat.usage);
+  if (!chat.text.trim()) throw new Error("AI-провайдер вернул пустой ответ");
+  return { ok: true, message: "AI-провайдер доступен", details: { model } };
 }
 /** Убирает ключи и токены из текста ошибки, чтобы они не попали в журнал. */
 export function redactSecrets(text: string): string {

@@ -1,9 +1,9 @@
-/** Обращения программы к серверу ХЛЕБНО OS: проверка адреса, обмен кода привязки, проверка ключа кассы. fetch передаётся снаружи (в тестах — подделка). */
+/** Обращения программы к серверу ладно. OS: проверка адреса, обмен кода привязки, проверка ключа кассы. fetch передаётся снаружи (в тестах — подделка). */
 export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; json(): Promise<unknown> }>;
 
 export const API = "/api/v1";
 
-/** Адрес должен отвечать как ХЛЕБНО OS: GET /terminal без входа возвращает JSON с полем `terminal`. Ловит опечатки вроде «.appl». */
+/** Адрес должен отвечать как ладно. OS: GET /terminal без входа возвращает JSON с полем `terminal`. Ловит опечатки вроде «.appl». */
 export async function checkServer(f: Fetch, origin: string): Promise<{ ok: true } | { ok: false; error: string }> {
   let r;
   try { r = await f(`${origin}${API}/terminal`); } catch { return { ok: false, error: `Адрес ${origin} не отвечает. Проверьте, нет ли опечатки, и подключение к интернету` }; }
@@ -11,7 +11,7 @@ export async function checkServer(f: Fetch, origin: string): Promise<{ ok: true 
     const j = (await r.json()) as Record<string, unknown> | null;
     if (r.status === 200 && j && typeof j === "object" && "terminal" in j) return { ok: true };
   } catch { /* не JSON */ }
-  return { ok: false, error: `По адресу ${origin} отвечает не ХЛЕБНО OS (код ${r.status}). Проверьте адрес` };
+  return { ok: false, error: `По адресу ${origin} отвечает не ладно. OS (код ${r.status}). Проверьте адрес` };
 }
 
 export type ExchangeResult = { ok: true; key: string; terminalName: string; outletName: string } | { ok: false; error: string; network?: boolean };

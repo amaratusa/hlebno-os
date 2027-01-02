@@ -105,6 +105,8 @@ describe("Мой заработок: задачи с наградой и рас�
     expect(tx.status).toBe("PLANNED");
     expect(Number(tx.amountKop)).toBe(sheet.data.totalKop);
     expect((await owner.call("POST", `/earnings/payroll/${month}/approve`, {})).status).toBe(409);
+    // финменеджер согласует расходы, но не расчётный лист ФОТ: ни утвердить, ни вернуть в черновик
+    expect((await fm.call("POST", `/earnings/payroll/${month}/reopen`, {})).status).toBe(403);
     expect((await owner.call("POST", `/earnings/payroll/${month}/reopen`, {})).status).toBe(200);
     const after = await db.transaction.findUnique({ where: { id: ap.data.transactionId } });
     expect(after?.status).toBe("CANCELLED");
@@ -231,5 +233,55 @@ describe("цели коуча: без дубликатов и смена чер�
     // в виджете только цели сегодняшнего дня, вчерашняя выполненная туда не попадает
     expect((coach.data.today.goals as { id: string }[]).some((g) => g.id === goal.id)).toBe(false);
     expect((await t.c.call("POST", `/pos/shifts/${sh.id}/close`, { countedCashKop: 75_000 })).status).toBe(200);
+  });
+});
+
+describe("QA11-BUG-9: оплата доставок и подтверждённые чаевые входят в «Заработано»", () => {
+  it("курьер видит чаевые и оплату доставок в earnedKop и прогнозе", async () => {
+    const k = await userClient("COURIER", { entities: [entityId] });
+    const before = await k.c.call("GET", "/earnings/me");
+    expect(before.status).toBe(200);
+    const today = todayMsk();
+    const base = { legalEntityId: entityId, userId: k.user.id, month: monthOf(today), date: new Date(`${today}T00:00:00Z`), status: "CONFIRMED" as const };
+    await db.earningEntry.create({ data: { ...base, key: `qa11-tip:${randomUUID()}`, kind: "TIP", amountKop: BigInt(15_000), title: "Чаевые за заказ (тест)", sourceType: "TIP", sourceId: randomUUID() } });
+    await db.earningEntry.create({ data: { ...base, key: `qa11-order:${randomUUID()}`, kind: "DELIVERY_ORDER", amountKop: BigInt(5_000), title: "За доставку (тест)", sourceType: "DELIVERY_ORDER", sourceId: randomUUID() } });
+    await db.earningEntry.create({ data: { ...base, key: `qa11-rej:${randomUUID()}`, kind: "TIP", amountKop: BigInt(99_000), title: "Отклонено (тест)", status: "REJECTED", sourceType: "TIP", sourceId: randomUUID() } });
+    const me = await k.c.call("GET", "/earnings/me");
+    expect(me.data.breakdown.tipsKop).toBe(15_000);
+    expect(me.data.breakdown.deliveryKop).toBe(5_000);
+    expect(me.data.earnedKop - before.data.earnedKop).toBe(20_000);
+    expect(me.data.forecastKop - before.data.forecastKop).toBe(20_000);
+  });
+});
+
+describe("QA11: чаевые и оплата доставок не входят в расчётный лист и проводку ФОТ", () => {
+  it("«Заработано» их показывает, а лист, снимок листа и плановый расход «Заработная плата» — только ставка и бонусы", async () => {
+    const month = monthOf(todayMsk());
+    const k = await userClient("COURIER", { entities: [entityId] });
+    expect((await owner.call("PATCH", `/earnings/profiles/${k.user.id}`, { payMode: "MONTHLY", baseKop: 3_000_000 })).status).toBe(200);
+    const today = todayMsk();
+    const base = { legalEntityId: entityId, userId: k.user.id, month, date: new Date(`${today}T00:00:00Z`), status: "CONFIRMED" as const };
+    await db.earningEntry.create({ data: { ...base, key: `qa11-pay-tip:${randomUUID()}`, kind: "TIP", amountKop: BigInt(15_000), title: "Чаевые (тест)", sourceType: "TIP", sourceId: randomUUID() } });
+    await db.earningEntry.create({ data: { ...base, key: `qa11-pay-ord:${randomUUID()}`, kind: "DELIVERY_ORDER", amountKop: BigInt(5_000), title: "За доставку (тест)", sourceType: "DELIVERY_ORDER", sourceId: randomUUID() } });
+    await db.earningEntry.create({ data: { ...base, key: `qa11-pay-km:${randomUUID()}`, kind: "DELIVERY_KM", amountKop: BigInt(700), title: "Километры (тест)", sourceType: "DELIVERY_KM", sourceId: randomUUID() } });
+
+    const me = await k.c.call("GET", "/earnings/me");
+    expect(me.data.breakdown.tipsKop).toBe(15_000);
+    expect(me.data.breakdown.deliveryKop).toBe(5_700);
+
+    const sheet = await owner.call("GET", `/earnings/payroll/${month}`);
+    expect(sheet.status).toBe(200);
+    const line = sheet.data.lines.find((l: { userId: string }) => l.userId === k.user.id);
+    expect(line).toBeTruthy();
+    expect(line.totalKop).toBe(line.baseKop);
+    expect(Object.keys(line).filter((key) => /tip|deliver/i.test(key))).toEqual([]);
+
+    const approved = await owner.call("POST", `/earnings/payroll/${month}/approve`, {});
+    expect(approved.status, JSON.stringify(approved.data)).toBe(200);
+    const saved = await db.payrollSheet.findFirstOrThrow({ where: { legalEntityId: sheet.data.legalEntityId, month } });
+    const savedLine = (saved.lines as { userId: string }[]).find((l) => l.userId === k.user.id)!;
+    expect(Object.keys(savedLine).filter((key) => /tip|deliver/i.test(key))).toEqual([]);
+    expect(Number((await db.transaction.findUniqueOrThrow({ where: { id: approved.data.transactionId } })).amountKop)).toBe(sheet.data.totalKop);
+    expect((await owner.call("POST", `/earnings/payroll/${month}/reopen`, {})).status).toBe(200);
   });
 });

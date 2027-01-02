@@ -21,5 +21,5 @@ export async function sendStorefrontCode(to: string, code: string) {
     ...smtp, connectionTimeout: 7000, greetingTimeout:7000, socketTimeout:10000,
     tls:{rejectUnauthorized:true,minVersion:"TLSv1.2"},
   });
-  await transport.sendMail({from,to,subject:"Код входа ХЛЕБНО",text:`Код входа: ${code}. Действует 10 минут. Если вы не запрашивали код, ничего делать не нужно.`});
+  await transport.sendMail({from,to,subject:"Код входа ладно.",text:`Код входа: ${code}. Действует 10 минут. Если вы не запрашивали код, ничего делать не нужно.`});
 }

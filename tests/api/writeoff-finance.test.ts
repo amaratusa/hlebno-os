@@ -258,3 +258,24 @@ describe("выручка кассы в финансы", () => {
     expect(Number(dayTx!.amountKop)).toBe(10_000);
   });
 });
+
+describe("QA11-BUG-1: перенос выручки кассы — только с финансовыми правами", () => {
+  it("ADMIN (settings.manage без finance.*) получает 403 на GET, PATCH и backfill; бухгалтер — 200", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const outlet = await db.outlet.create({ data: { legalEntityId: entityId, name: `QA11-1-${tag}`, city: "Санкт-Петербург", status: "OPEN" } });
+    const cash = await db.account.create({ data: { legalEntityId: entityId, outletId: outlet.id, name: `Касса ${tag}`, type: "CASH", openingDate: new Date("2026-01-01") } });
+    const bank = await db.account.create({ data: { legalEntityId: entityId, name: `Банк ${tag}`, type: "BANK", openingDate: new Date("2026-01-01") } });
+    const body = { outletId: outlet.id, mode: "SHIFT", cashAccountId: cash.id, cardAccountId: bank.id, enabled: true };
+
+    const { c: admin } = await userClient("ADMIN");
+    expect((await admin.call("GET", "/finance/pos-revenue")).status).toBe(403);
+    expect((await admin.call("PATCH", "/finance/pos-revenue", body)).status).toBe(403);
+    expect((await admin.call("POST", "/finance/pos-revenue/backfill", { outletId: outlet.id })).status).toBe(403);
+    expect(await db.posFinanceSettings.findUnique({ where: { outletId: outlet.id } })).toBeNull();
+
+    const { c: acc } = await userClient("ACCOUNTANT", { entities: [entityId] });
+    expect((await acc.call("GET", "/finance/pos-revenue")).status).toBe(200);
+    expect((await acc.call("PATCH", "/finance/pos-revenue", body)).status).toBe(200);
+    expect((await acc.call("POST", "/finance/pos-revenue/backfill", { outletId: outlet.id })).status).toBe(200);
+  });
+});

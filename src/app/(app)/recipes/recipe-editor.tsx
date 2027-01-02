@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Metric, Section } from "@/components/kit/page";
 import { api, ApiError } from "@/lib/api-client";
+import { humanizeApiMessage, humanizeFieldError } from "@/lib/validation-messages";
 import { costRecipe } from "@/lib/calc/recipe";
 import { formatBp, formatRub, kopToInput, parseRubles } from "@/lib/money";
 import { INGREDIENT_ROLE_LABELS, options, RECIPE_STATUS_LABELS } from "@/lib/labels";
@@ -91,7 +92,7 @@ export function RecipeEditor({ initial, products, items, onDone }: { initial: Re
       if (e instanceof ApiError) {
         const fe = e.details?.fieldErrors ?? {};
         const first = Object.entries(fe)[0];
-        setErr(first ? `${first[0]}: ${first[1]?.[0]}` : e.message);
+        setErr(first ? humanizeFieldError(first[0], first[1]?.[0] ?? "") : humanizeApiMessage(e.message));
       } else setErr("Не удалось сохранить");
     } finally { setBusy(false); }
   }

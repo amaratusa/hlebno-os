@@ -9,7 +9,7 @@ export type TaxationType = "osn" | "usnIncome" | "usnIncomeOutcome" | "esn" | "p
 export type VatType = "none" | "vat0" | "vat5" | "vat7" | "vat10" | "vat20" | "vat22";
 
 export interface AtolSettings {
-  /** emulator — без ККТ, чеки не фискальные; browser — касса сама отправляет задания на веб-сервер АТОЛ на этом ПК; server — сервер ХЛЕБНО OS в одной сети с ККТ. */
+  /** emulator — без ККТ, чеки не фискальные; browser — касса сама отправляет задания на веб-сервер АТОЛ на этом ПК; server — сервер ладно. OS в одной сети с ККТ. */
   mode: FiscalMode;
   baseUrl: string;
   taxationType: TaxationType;

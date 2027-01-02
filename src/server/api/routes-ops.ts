@@ -1,4 +1,6 @@
 import { z } from "zod";
+
+const kdsStatusSchema = z.object({ status: z.enum(["IN_PRODUCTION", "READY"]) });
 import { defineRoute as r, type RouteDef } from "./router";
 import * as O from "@/lib/schemas-ops";
 import { createResource, deleteResource, getResource, listResource, updateResource, type ResourceDef } from "../services/resource";
@@ -18,6 +20,7 @@ import * as sales from "../services/ops/sales";
 import * as modifiers from "../services/modifiers";
 import * as com from "../services/ops/commerce";
 import * as deliv from "../services/ops/delivery-ops";
+import * as kds from "../services/ops/kds";
 import * as ppl from "../services/ops/people";
 import * as plan from "../services/ops/plan";
 import * as ai from "../services/ops/ai";
@@ -171,6 +174,8 @@ export const opsRoutes: RouteDef[] = [
   r({ method: "GET", path: "/orders", tag: "Orders", summary: "Заказы", handler: ({ ctx }) => com.listOrders(ctx) }),
   r({ method: "POST", path: "/orders", tag: "Orders", summary: "Создать заказ", created: true, body: O.orderSchema, handler: ({ ctx, body }) => com.createOrder(ctx, body) }),
   r({ method: "GET", path: "/orders/kitchen", tag: "Orders", summary: "Открытые заказы кухни", handler: ({ ctx }) => deliv.kitchenInbox(ctx) }),
+  r({ method: "GET", path: "/kds", tag: "Kitchen", summary: "Экран кухни (KDS): открытые заказы (?scope=kitchen|all)", handler: ({ ctx, query }) => kds.listKdsOrders(ctx, query.get("scope") === "all" ? "all" : "kitchen") }),
+  r({ method: "PATCH", path: "/kds/:id/status", tag: "Kitchen", summary: "Экран кухни (KDS): «Готовлю» / «Готово» / вернуть в работу", body: kdsStatusSchema, handler: ({ ctx, params, body }) => kds.setKdsStatus(ctx, params.id, body.status) }),
   r({ method: "GET", path: "/orders/:id", tag: "Orders", summary: "Заказ", handler: ({ ctx, params }) => com.getOrder(ctx, params.id) }),
   r({ method: "PATCH", path: "/orders/:id", tag: "Orders", summary: "Изменить заказ", body: O.orderSchema, handler: ({ ctx, params, body }) => com.updateOrder(ctx, params.id, body) }),
   r({ method: "DELETE", path: "/orders/:id", tag: "Orders", summary: "Удалить новый/отменённый заказ", handler: ({ ctx, params }) => com.deleteOrder(ctx, params.id) }),
@@ -268,7 +273,7 @@ export const opsRoutes: RouteDef[] = [
     return fileResponse(format === "pdf" ? await toPdf(doc) : await toXlsx(doc), fileName, format);
   } }),
 
-  // ── Публичное API для сайта ХЛЕБНО (ключ X-Api-Key) ──
+  // ── Публичное API для сайта ладно. (ключ X-Api-Key) ──
   r({ method: "GET", path: "/public/catalog", tag: "Public", summary: "Каталог, цены, точки (X-Api-Key)", auth: false, limit: "publicApi", handler: async ({ req }) => { assertSiteKey(req); return cat.publicCatalog(); } }),
   r({ method: "POST", path: "/public/orders", tag: "Public", summary: "Заказ с сайта, идемпотентно по externalId (X-Api-Key)", auth: false, limit: "publicApi", created: true, body: siteOrderSchema, handler: async ({ req, body }) => {
     assertSiteKey(req);

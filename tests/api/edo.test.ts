@@ -320,7 +320,7 @@ describe("ЭДО: подписание, отклонение, уточнение
     const r = await owner.call("POST", `/edo/documents/${up.data.doc.id}/sign`, { withoutReceipt: true });
     expect(r.status).toBe(200);
     expect(r.data.doc.emulated).toBe(false);
-    expect(r.data.doc.statusNote).toContain("вне ХЛЕБНО OS");
+    expect(r.data.doc.statusNote).toContain("вне ладно. OS");
   });
 });
 

@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "ХЛЕБНО OS",
-    short_name: "ХЛЕБНО OS",
-    description: "Система управления пекарней ХЛЕБНО",
+    name: "ладно. OS",
+    short_name: "ладно. OS",
+    description: "Система управления пекарней ладно.",
     start_url: "/",
     display: "standalone",
     background_color: "#f6f3ec",

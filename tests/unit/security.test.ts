@@ -53,6 +53,12 @@ describe("RBAC", () => {
     expect(resolvePermissions("BAKER", []).has("investments.view")).toBe(false);
     expect(ROLE_PERMISSIONS.TECHNOLOGIST).toContain("recipes.view");
     expect(ROLE_PERMISSIONS.ACCOUNTANT).not.toContain("finance.approve");
+    expect(resolvePermissions("FINANCE_MANAGER", []).has("finance.approve")).toBe(true);
+    for (const role of ["ADMIN", "ACCOUNTANT", "OUTLET_MANAGER", "SELLER"] as const) {
+      // право согласования расходов нельзя выдать индивидуально — только роли OWNER, CEO, FINANCE_MANAGER
+      expect(resolvePermissions(role, [{ permission: "finance.approve", effect: "ALLOW" }]).has("finance.approve"), role).toBe(false);
+    }
+    expect(resolvePermissions("FINANCE_MANAGER", [{ permission: "finance.approve", effect: "DENY" }]).has("finance.approve")).toBe(false);
     const p = resolvePermissions("SELLER", [{ permission: "suppliers.view", effect: "ALLOW" }, { permission: "dashboard.view", effect: "DENY" }, { permission: "bogus", effect: "ALLOW" }]);
     expect(p.has("suppliers.view")).toBe(true);
     expect(p.has("dashboard.view")).toBe(false);

@@ -11,7 +11,7 @@ const fake: Crypter = { available: () => true, encrypt: (s) => Buffer.from([...B
 const tmp = () => join(mkdtempSync(join(tmpdir(), "kassa-key-")), "terminal-key.json");
 
 describe("проверка адреса сервера", () => {
-  it("настоящий ХЛЕБНО OS проходит", async () => expect(await checkServer(reply(200, { terminal: null, cashiers: [] }), "https://x.example")).toEqual({ ok: true }));
+  it("настоящий ладно. OS проходит", async () => expect(await checkServer(reply(200, { terminal: null, cashiers: [] }), "https://x.example")).toEqual({ ok: true }));
   it("опечатка в адресе (нет ответа) ловится и показывает адрес", async () => {
     const r = await checkServer(down, "https://hlebno-demo.vercel.appl");
     expect(r.ok).toBe(false);

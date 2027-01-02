@@ -45,7 +45,7 @@ export function IdleSlides({ content, auth, outlet }: { content: DisplayContent;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="idle-slides">
       <div className="absolute left-6 top-5 z-20 flex items-baseline gap-3 sm:left-10 sm:top-7">
-        <span className="text-2xl font-semibold tracking-tight sm:text-3xl">ХЛЕБНО</span>
+        <span className="text-2xl font-semibold tracking-tight sm:text-3xl">ладно.</span>
         {outlet && <span className="text-sm text-muted-foreground sm:text-base">{outlet}</span>}
       </div>
       <div className="relative min-h-0 flex-1">

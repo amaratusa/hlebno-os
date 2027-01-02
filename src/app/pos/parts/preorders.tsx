@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Ban, CheckCircle2, Loader2, PackageCheck, Search, Wallet } from "lucide-react";
+import { ArrowLeft, Ban, Check, CheckCircle2, Loader2, PackageCheck, Search, Wallet } from "lucide-react";
+import { DueTimeBadge } from "@/components/orders/due-time-badge";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,7 +25,7 @@ import { runAndAck, qtyLabel, type Cashier, type PosSettings } from "../lib";
 
 // ── Типы ответов API ──────────────────────────────────────────────────────────
 
-export interface PosOrderLine { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli: number | null; priceKop: number; amountKop: number; isWeighted: boolean }
+export interface PosOrderLine { id: string; productId: string | null; name: string; qtyMilli: number; packedQtyMilli: number | null; priceKop: number; amountKop: number; isWeighted: boolean; needsKitchen?: boolean }
 export interface PosOrderPayment {
   id: string; kind: "PREPAYMENT" | "SETTLEMENT" | "REFUND"; amountKop: number; cashKop: number; cardKop: number; offsetKop: number; createdAt: string;
   receipt: { id: string; number: number; status: string; fiscalDocNumber: number | null; fiscalMode: string; shift: { number: number } | null } | null;
@@ -32,7 +33,7 @@ export interface PosOrderPayment {
 export interface OrderPayView { prepaidKop: number; prepaidCashKop: number; prepaidCardKop: number; remainingKop: number; overpaymentKop: number; status: keyof typeof ORDER_PAYMENT_LABELS }
 export interface PosOrder {
   id: string; number: number; status: keyof typeof ORDER_STATUS_LABELS; source: string; paymentStatus: keyof typeof ORDER_PAYMENT_LABELS; dueAt: string | null; createdAt: string;
-  isDelivery: boolean; address: string | null; comment: string | null; totalKop: number; orderedTotalKop: number | null; discountKop: number; deliveryFeeKop: number;
+  isDelivery: boolean; needsKitchen?: boolean; address: string | null; comment: string | null; totalKop: number; orderedTotalKop: number | null; discountKop: number; deliveryFeeKop: number;
   assembledAt: string | null; settledAt: string | null; outletId: string | null; outlet?: { id: string; name: string } | null;
   customer: { name: string; phone: string | null } | null;
   zone: { id: string; name: string; priceKop: number; freeFromKop: number | null } | null; promoCode: { id: string; code: string; discountBp: number | null } | null;
@@ -198,10 +199,10 @@ export function OrderPayPanel({ order, ctx, onChanged, className }: { order: Pos
 
       {!closed && (
         <div className="grid grid-cols-2 gap-2">
-          {!legacyPaid && remaining > 0 && <Button className="h-11 rounded-xl" disabled={!hasShift || !!busy} onClick={() => { setAmount(kopToStr(remaining)); setDlg("prepay"); }}><Wallet /> Предоплата</Button>}
-          <Button variant="outline" className="h-11 rounded-xl" disabled={!!busy} onClick={() => setDlg("assemble")}><PackageCheck /> {order.assembledAt ? "Пересобрать" : "Собрать по факту"}</Button>
-          <Button className="h-11 rounded-xl" disabled={!hasShift || !!busy} onClick={() => setDlg("settle")}><CheckCircle2 /> Выдать заказ</Button>
-          <Button variant="outline" className="h-11 rounded-xl text-destructive" disabled={!hasShift || !!busy} onClick={() => setDlg("cancel")}><Ban /> Отменить</Button>
+          {!legacyPaid && remaining > 0 && <Button className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm" disabled={!hasShift || !!busy} onClick={() => { setAmount(kopToStr(remaining)); setDlg("prepay"); }}><Wallet className="shrink-0" /> <span className="truncate">Предоплата</span></Button>}
+          <Button variant="outline" className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm" disabled={!!busy} onClick={() => setDlg("assemble")}><PackageCheck className="shrink-0" /> <span className="truncate">{order.assembledAt ? "Пересобрать" : "Собрать по факту"}</span></Button>
+          <Button className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs sm:text-sm" disabled={!hasShift || !!busy} onClick={() => setDlg("settle")}><CheckCircle2 className="shrink-0" /> <span className="truncate">Выдать заказ</span></Button>
+          <Button variant="outline" className="h-11 min-w-0 gap-1.5 rounded-xl px-2.5 text-xs text-destructive sm:text-sm" disabled={!hasShift || !!busy} onClick={() => setDlg("cancel")}><Ban className="shrink-0" /> <span className="truncate">Отменить</span></Button>
         </div>
       )}
       {busy && <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {busy}</p>}
@@ -363,42 +364,109 @@ function AssembleDialog({ order, onClose, onSave }: { order: PosOrder; onClose: 
 
 // ── Список заказов на кассе ───────────────────────────────────────────────────
 
-interface Row {
-  id: string; number: number; status: PosOrder["status"]; dueAt: string | null; isDelivery: boolean; totalKop: number; customer: { name: string } | null; pay: OrderPayView; settledAt: string | null;
+export interface PosOrderRow {
+  id: string;
+  number: number;
+  status: PosOrder["status"];
+  source?: string;
+  dueAt: string | null;
+  isDelivery: boolean;
+  needsKitchen?: boolean;
+  totalKop: number;
+  customer: { name: string } | null;
+  pay: OrderPayView;
+  settledAt: string | null;
 }
 
-export function PreordersSheet({ open, onOpenChange, outletId, onChanged }: { open: boolean; onOpenChange: (o: boolean) => void; outletId: string; onChanged?: () => void }) {
-  const [list, setList] = useState<Row[] | null>(null);
+export function PreordersSheet({
+  open,
+  onOpenChange,
+  outletId,
+  focusOrderId,
+  onFocusOrderHandled,
+  onOrdersLoaded,
+  onChanged,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  outletId: string;
+  focusOrderId?: string | null;
+  onFocusOrderHandled?: () => void;
+  onOrdersLoaded?: (rows: PosOrderRow[]) => void;
+  onChanged?: () => void;
+}) {
+  const [list, setList] = useState<PosOrderRow[] | null>(null);
   const [selId, setSelId] = useState<string | null>(null);
   const [sel, setSel] = useState<PosOrder | null>(null);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"open" | "done">("open");
+  const [statusBusy, setStatusBusy] = useState(false);
   const { ctx, reload: reloadCtx } = useOrderCtx(open ? outletId : null);
 
   const load = useCallback(async () => {
-    try { setList(await api<Row[]>("GET", `/pos/orders?outletId=${outletId}`)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Не удалось загрузить заказы"); setList([]); }
-  }, [outletId]);
+    try {
+      const rows = await api<PosOrderRow[]>("GET", `/pos/orders?outletId=${outletId}`);
+      setList(rows);
+      onOrdersLoaded?.(rows);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Не удалось загрузить заказы");
+      setList([]);
+    }
+  }, [outletId, onOrdersLoaded]);
+
   const loadSel = useCallback(async (id: string) => {
-    try { setSel(await api<PosOrder>("GET", `/pos/orders/${id}`)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Не удалось открыть заказ"); setSelId(null); }
+    try {
+      setSel(await api<PosOrder>("GET", `/pos/orders/${id}`));
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Не удалось открыть заказ");
+      setSelId(null);
+    }
   }, []);
+
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => { void load(); void reloadCtx(); }, 0);
     return () => clearTimeout(t);
   }, [open, load, reloadCtx]);
+
+  useEffect(() => {
+    if (!open || !focusOrderId) return;
+    const t = setTimeout(() => {
+      setTab("open");
+      setSelId(focusOrderId);
+      onFocusOrderHandled?.();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [open, focusOrderId, onFocusOrderHandled]);
+
   useEffect(() => {
     if (!selId) return;
     const t = setTimeout(() => void loadSel(selId), 0);
     return () => clearTimeout(t);
   }, [selId, loadSel]);
+
   const cur = sel && sel.id === selId ? sel : null;
+
+  async function changeStatus(order: PosOrder, nextStatus: "CONFIRMED" | "READY") {
+    setStatusBusy(true);
+    try {
+      await api("POST", `/orders/${order.id}/status`, { status: nextStatus });
+      toast.success(nextStatus === "CONFIRMED" ? `Заказ №${order.number} принят` : `Заказ №${order.number} готов к выдаче`);
+      await Promise.all([loadSel(order.id), load(), reloadCtx()]);
+      onChanged?.();
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Не удалось обновить статус заказа");
+    } finally {
+      setStatusBusy(false);
+    }
+  }
 
   const shown = (list ?? []).filter((r) => (tab === "open" ? r.status !== "DONE" && r.status !== "CANCELLED" : r.status === "DONE" || r.status === "CANCELLED")).filter((r) => !q.trim() || String(r.number).includes(q.trim().replace("#", "")) || (r.customer?.name ?? "").toLowerCase().includes(q.trim().toLowerCase()));
   const openCount = (list ?? []).filter((r) => r.status !== "DONE" && r.status !== "CANCELLED").length;
 
   return (
     <Sheet open={open} onOpenChange={(o) => { if (!o) { setSelId(null); setSel(null); } onOpenChange(o); }}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
+      <SheetContent side="right" className="flex !w-full !max-w-full flex-col gap-0 p-0 sm:!max-w-lg">
         <SheetHeader className="border-b p-4 pr-12">
           <SheetTitle className="flex items-center gap-2">
             {cur && <button type="button" onClick={() => setSelId(null)} className="rounded-md p-1 hover:bg-muted" aria-label="К списку заказов"><ArrowLeft className="size-4" /></button>}
@@ -419,9 +487,14 @@ export function PreordersSheet({ open, onOpenChange, outletId, onChanged }: { op
                 <p className="p-6 text-center text-sm text-muted-foreground">{tab === "open" ? "Открытых заказов нет." : "За последние сутки закрытых заказов нет."}</p>
               ) : shown.map((r) => (
                 <button key={r.id} type="button" onClick={() => setSelId(r.id)} className="flex w-full items-center justify-between gap-3 border-b px-4 py-3 text-left hover:bg-muted/60">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">№{r.number}<PayPills order={r} /></div>
                     <div className="truncate text-xs text-muted-foreground">{r.customer?.name ?? "Без клиента"}{r.dueAt ? ` · ${formatDateTime(r.dueAt)}` : ""}{r.isDelivery ? " · доставка" : ""}</div>
+                    {r.dueAt && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <DueTimeBadge dueAt={r.dueAt} status={r.status} isDelivery={r.isDelivery} needsKitchen={r.needsKitchen} variant="compact" />
+                      </div>
+                    )}
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="num font-semibold">{formatRub(r.totalKop)}</div>
@@ -432,10 +505,35 @@ export function PreordersSheet({ open, onOpenChange, outletId, onChanged }: { op
             </div>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4">
             {!cur ? <div className="p-6 text-center"><Loader2 className="mx-auto animate-spin text-muted-foreground" /></div> : (
-              <div className="grid gap-4">
+              <div className="grid min-w-0 gap-4">
                 <div className="flex flex-wrap items-center gap-2"><PayPills order={cur} />{cur.isDelivery && <Pill tone="info">Доставка</Pill>}{cur.source === "SITE" && <Pill>С сайта</Pill>}</div>
+                {cur.dueAt && (
+                  <div className="[&>div]:mb-0">
+                    <DueTimeBadge dueAt={cur.dueAt} status={cur.status} isDelivery={cur.isDelivery} needsKitchen={cur.needsKitchen} variant="banner" />
+                  </div>
+                )}
+                {cur.status === "NEW" && (
+                  <Button
+                    data-testid="pos-accept-order-btn"
+                    className="h-11 w-full rounded-xl font-medium"
+                    disabled={statusBusy}
+                    onClick={() => void changeStatus(cur, "CONFIRMED")}
+                  >
+                    {statusBusy ? <Loader2 className="animate-spin" /> : <Check />} Принять заказ
+                  </Button>
+                )}
+                {(cur.status === "CONFIRMED" || cur.status === "IN_PRODUCTION") && (
+                  <Button
+                    data-testid="pos-ready-order-btn"
+                    className="h-11 w-full rounded-xl bg-emerald-600 font-medium text-white hover:bg-emerald-700"
+                    disabled={statusBusy}
+                    onClick={() => void changeStatus(cur, "READY")}
+                  >
+                    {statusBusy ? <Loader2 className="animate-spin" /> : <PackageCheck />} Готов к выдаче
+                  </Button>
+                )}
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                   <dt className="text-muted-foreground">Клиент</dt><dd>{cur.customer ? `${cur.customer.name}${cur.customer.phone ? ` · ${cur.customer.phone}` : ""}` : "—"}</dd>
                   {cur.dueAt && <><dt className="text-muted-foreground">Выдача</dt><dd>{formatDateTime(cur.dueAt)}</dd></>}
@@ -461,4 +559,3 @@ export function PreordersSheet({ open, onOpenChange, outletId, onChanged }: { op
     </Sheet>
   );
 }
-

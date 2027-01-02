@@ -9,11 +9,11 @@ import "./globals.css";
 const inter = Inter({ variable: "--font-sans", subsets: ["latin", "cyrillic"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "ХЛЕБНО OS", template: "%s · ХЛЕБНО OS" },
-  description: "Внутренняя система управления сетью пекарен «ХЛЕБНО»",
-  applicationName: "ХЛЕБНО OS",
+  title: { default: "ладно. OS", template: "%s · ладно. OS" },
+  description: "Внутренняя система управления сетью пекарен «ладно.»",
+  applicationName: "ладно. OS",
   robots: { index: false, follow: false },
-  appleWebApp: { capable: true, title: "ХЛЕБНО OS", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "ладно. OS", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {

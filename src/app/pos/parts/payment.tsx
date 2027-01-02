@@ -47,6 +47,7 @@ export function PaymentDialog({ open, totalKop, pay, onClose, onPay, title = "О
   const [sbpPart, setSbpPart] = useState("");
   const [field, setField] = useState<"cash" | "card" | "sbp">("cash");
   const [contact, setContact] = useState("");
+  const [dataMatrix, setDataMatrix] = useState("");
   const [electronicOnly, setElectronicOnly] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [manualRrn, setManualRrn] = useState("");
@@ -204,6 +205,14 @@ export function PaymentDialog({ open, totalKop, pay, onClose, onPay, title = "О
         cardRrn: cardManual ? manualRrn.trim() || null : cardLeg?.rrn ?? null, cardAuthCode: cardLeg?.authCode ?? null, paymentIds: ids, offlineCard: cardManual && cardOffline,
         customerContact: contact.trim() || null, electronicOnly: electronicOnly && !!contact.trim(),
       });
+      if (dataMatrix.trim()) {
+        void fetch("/api/ops/compliance/znak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "retire", rawCode: dataMatrix.trim(), reasonText: "Выбытие на кассе (POS)" }),
+        }).catch(() => undefined);
+        setDataMatrix("");
+      }
       reset();
     } catch {
       setFailedSubmit(true);
@@ -322,6 +331,13 @@ export function PaymentDialog({ open, totalKop, pay, onClose, onPay, title = "О
                   {contact.trim() && contactOk && (
                     <label className="flex items-center gap-2 text-sm"><Checkbox checked={electronicOnly} onCheckedChange={(v) => setElectronicOnly(v === true)} /> Без бумажного чека</label>
                   )}
+                </div>
+                <div className="grid gap-1.5 rounded-xl border p-3">
+                  <label className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+                    <span className="flex items-center gap-1.5"><QrCode className="size-3.5" /> Честный ЗНАК (DataMatrix, опционально)</span>
+                    <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] text-[color:var(--warning)]">Мок</span>
+                  </label>
+                  <Input value={dataMatrix} onChange={(e) => setDataMatrix(e.target.value)} placeholder="Скан DataMatrix для молочки / воды" className="h-9 rounded-xl font-mono text-xs" />
                 </div>
               </div>
               <div className="grid content-start gap-3">

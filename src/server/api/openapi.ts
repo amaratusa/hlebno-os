@@ -32,7 +32,7 @@ export function buildOpenApi() {
   }
   return {
     openapi: "3.1.0",
-    info: { title: "ХЛЕБНО OS API", version: "1.0.0", description: "Внутренний REST API. Денежные суммы — целые копейки (поля *Kop). Даты — YYYY-MM-DD." },
+    info: { title: "ладно. OS API", version: "1.0.0", description: "Внутренний REST API. Денежные суммы — целые копейки (поля *Kop). Даты — YYYY-MM-DD." },
     components: { securitySchemes: { session: { type: "apiKey", in: "cookie", name: "hos_session" } } },
     paths,
   };

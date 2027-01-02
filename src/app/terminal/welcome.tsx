@@ -135,9 +135,9 @@ export function TerminalWelcome({ state, closed, signedInAs, managerSignedIn = f
       <div className="flex min-h-dvh flex-col bg-background text-foreground">
         <header className="flex items-start justify-between gap-4 px-4 pt-4 sm:px-8 sm:pt-6">
           <div className="flex items-center gap-3">
-            <span className="grid size-10 place-items-center rounded-xl bg-olive text-lg font-bold text-olive-foreground sm:size-12 sm:text-xl">Х</span>
+            <span className="grid size-10 place-items-center rounded-xl bg-olive text-lg font-bold text-olive-foreground sm:size-12 sm:text-xl">л</span>
             <div className="min-w-0">
-              <div className="text-base font-semibold tracking-tight sm:text-lg">ХЛЕБНО</div>
+              <div className="text-base font-semibold tracking-tight sm:text-lg">ладно.</div>
               <div className="truncate text-xs text-muted-foreground sm:text-sm">{t ? `Касса · ${t.outletName}` : "Касса точки"}</div>
             </div>
           </div>
@@ -156,8 +156,8 @@ export function TerminalWelcome({ state, closed, signedInAs, managerSignedIn = f
             <div className="m-auto max-w-md rounded-2xl border bg-card p-6 text-center">
               <MonitorOff className="mx-auto mb-3 size-8 text-muted-foreground" />
               <h1 className="text-lg font-semibold">Этот компьютер не отмечен как касса точки</h1>
-              <p className="mt-2 text-sm text-muted-foreground">Руководитель может включить режим кассы в ХЛЕБНО OS: «Настройки → Кассы точек» или в меню кассы.</p>
-              <Link href="/login" className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground"><LogIn className="size-4" /> Войти в ХЛЕБНО OS</Link>
+              <p className="mt-2 text-sm text-muted-foreground">Руководитель может включить режим кассы в ладно. OS: «Настройки → Кассы точек» или в меню кассы.</p>
+              <Link href="/login" className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground"><LogIn className="size-4" /> Войти в ладно. OS</Link>
             </div>
           ) : (
             <div className="grid flex-1 gap-6 lg:grid-cols-[1fr_380px] lg:items-start">

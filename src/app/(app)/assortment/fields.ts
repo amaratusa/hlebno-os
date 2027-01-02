@@ -27,10 +27,11 @@ export function productFields(o: { categories: Opt[]; suppliers: Opt[]; outlets:
     { name: "nutrition", label: "Пищевая ценность", type: "text", wide: true, placeholder: "Белки, жиры, углеводы, ккал на 100 г" },
     { name: "outletIds", label: "Продаётся в точках", type: "multiselect", options: o.outlets, wide: true, hint: "Пусто — во всех точках" },
     { name: "posColor", label: "Цвет плитки на кассе", type: "select", options: Object.entries(POS_COLORS).map(([value, c]) => ({ value, label: c.label })), allowEmpty: true, emptyLabel: "По группе" },
-    { name: "posSort", label: "Порядок на кассе", type: "integer", hint: "Меньше — ближе к началу группы" },
+    { name: "posSort", label: "Порядок на кассе", type: "integer", omitIfEmpty: true, hint: "Необязательно. Меньше — ближе к началу группы. Пустое поле не отправляется, порядок будет 0." },
     { name: "isActive", label: "Активен (в продаже)", type: "checkbox" },
     { name: "showOnSite", label: "Показывать на сайте", type: "checkbox" },
+    { name: "needsKitchen", label: "Готовится на кухне (показывать на KDS)", type: "checkbox", wide: true, hint: "Включено — заказы с этой позицией попадают на экран кухни «Кухня (KDS)», а сама позиция выделяется как кухонная. Готовый хлеб с полки обычно выключен." },
   ];
 }
 
-export const productDefaults = { writeOffMode: "FINISHED_STOCK", unit: "шт", isActive: true, showOnSite: false, isWeighted: false, requiresMarking: false, outletIds: [] };
+export const productDefaults = { writeOffMode: "FINISHED_STOCK", unit: "шт", isActive: true, showOnSite: false, needsKitchen: false, isWeighted: false, requiresMarking: false, outletIds: [] };
