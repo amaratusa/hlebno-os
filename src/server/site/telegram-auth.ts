@@ -5,7 +5,7 @@ import { AppError, badRequest, unauthorized } from "@/server/errors";
 import { hitStorefrontLimit } from "@/server/services/storefront-rate-limit";
 import { issueSitePhoneSession } from "@/server/services/site-api";
 
-const CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_ATTEMPTS = 5;
 const DEFAULT_BOT_USERNAME = "ladno_agent";
 
@@ -185,15 +185,21 @@ export async function finalizeTelegramAuthLogin(challenge: {
   }
 }
 
-function codeCopyKeyboard(code: string): Record<string, unknown> {
-  return { inline_keyboard: [[{ text: "Скопировать код", copy_text: { text: code } }]] };
+function codeCopyKeyboard(code: string, linkToken?: string | null): Record<string, unknown> {
+  const rows: Record<string, unknown>[][] = [];
+  if (linkToken) {
+    rows.push([{ text: "✅ Подтвердить вход на сайт", callback_data: `confirm_login:${linkToken}` }]);
+  }
+  rows.push([{ text: "Скопировать код", copy_text: { text: code } }]);
+  return { inline_keyboard: rows };
 }
 
 function formatCodeMessage(code: string): string {
   return (
-    `Ваш код для входа на сайт <b>ладно.</b>\n\n` +
+    `Вход на сайт <b>ладно.</b>\n\n` +
+    `Нажмите «Подтвердить вход» ниже — сайт войдёт сам, или введите код:\n\n` +
     `<code>${code}</code>\n\n` +
-    `Код действует 10 минут. Никому его не сообщайте.`
+    `Действует 5 минут. Никому не передавайте код.`
   );
 }
 
@@ -243,8 +249,10 @@ export async function requestSiteTelegramCode(raw: unknown) {
     select: { telegramChatId: true },
   });
 
+  const deepLink = `https://t.me/${botUsername}?start=login_${linkToken}`;
+
   if (link?.telegramChatId && isSiteTgBotTokenConfigured()) {
-    const sent = await sendSiteTelegramMessage(link.telegramChatId, formatCodeMessage(code), codeCopyKeyboard(code));
+    const sent = await sendSiteTelegramMessage(link.telegramChatId, formatCodeMessage(code), codeCopyKeyboard(code, linkToken));
     if (sent.ok) {
       await db.storefrontChallenge.update({
         where: { id: challengeId },
@@ -259,6 +267,7 @@ export async function requestSiteTelegramCode(raw: unknown) {
         mode: "sent" as const,
         challengeId,
         botUsername,
+        deepLink,
         expiresInSec: Math.round(CHALLENGE_TTL_MS / 1000),
       };
     }
@@ -269,7 +278,7 @@ export async function requestSiteTelegramCode(raw: unknown) {
     mode: "link_required" as const,
     challengeId,
     botUsername,
-    deepLink: `https://t.me/${botUsername}?start=auth_${linkToken}`,
+    deepLink,
     expiresInSec: Math.round(CHALLENGE_TTL_MS / 1000),
   };
 }
@@ -289,13 +298,18 @@ export async function getSiteTelegramStatus(challengeId: string) {
   if (ch.used) {
     return { ok: true, status: ch.consentVersion === "verified" ? ("verified" as const) : ("expired" as const) };
   }
-  if (ch.expiresAt <= new Date()) {
-    return { ok: true, status: "expired" as const };
+  const now = new Date();
+  if (ch.expiresAt <= now) {
+    return { ok: true, status: "expired" as const, expiresInSec: 0 };
+  }
+  const expiresInSec = Math.max(0, Math.ceil((ch.expiresAt.getTime() - now.getTime()) / 1000));
+  if (ch.consentVersion === "confirmed") {
+    return { ok: true, status: "confirmed" as const, expiresInSec };
   }
   if (ch.sentAt) {
-    return { ok: true, status: "sent" as const };
+    return { ok: true, status: "sent" as const, expiresInSec };
   }
-  return { ok: true, status: "pending" as const };
+  return { ok: true, status: "pending" as const, expiresInSec };
 }
 
 const verifySchema = z.object({
@@ -362,6 +376,86 @@ export async function verifySiteTelegramCode(raw: unknown) {
     ...session,
   };
 }
+
+const claimSchema = z.object({
+  challengeId: z.string().trim().min(1, "Укажите challengeId").max(64),
+  phone: z.string().trim().min(1, "Укажите телефон"),
+  name: z.string().trim().max(80).optional().nullable(),
+});
+
+export async function claimSiteTelegramSession(raw: unknown) {
+  const input = claimSchema.parse(raw);
+  const phone = normalizeSitePhone(input.phone);
+  const now = new Date();
+
+  const ch = await db.storefrontChallenge.findUnique({
+    where: { id: input.challengeId },
+  });
+
+  if (!ch || ch.channel !== "telegram" || ch.contact !== phone) {
+    throw unauthorized("Сессия входа не найдена. Запросите новую.");
+  }
+  if (ch.used || ch.expiresAt <= now || ch.consentVersion !== "confirmed") {
+    throw unauthorized("Сессия входа истекла или ещё не подтверждена в Telegram.");
+  }
+
+  const consumed = await db.storefrontChallenge.updateMany({
+    where: {
+      id: ch.id,
+      channel: "telegram",
+      contact: phone,
+      used: false,
+      consentVersion: "confirmed",
+      expiresAt: { gt: now },
+    },
+    data: {
+      used: true,
+      consentVersion: "verified",
+    },
+  });
+
+  if (consumed.count === 0) {
+    throw unauthorized("Сессия входа уже использована или истекла. Запросите новую.");
+  }
+
+  const cleanName = input.name?.trim() || "";
+  const session = await issueSitePhoneSession(phone, cleanName);
+  await finalizeTelegramAuthLogin(ch);
+  return {
+    ok: true,
+    ...session,
+  };
+}
+
+async function confirmChallengeInTelegram(challengeId: string, chatId: string, removeKeyboard: boolean): Promise<void> {
+  const now = new Date();
+  await db.storefrontChallenge.update({
+    where: { id: challengeId },
+    data: {
+      consentVersion: "confirmed",
+      sentAt: now,
+      telegramChatId: chatId,
+    },
+  });
+  if (removeKeyboard) {
+    const cleanup = await sendSiteTelegramMessage(chatId, "Номер подтверждён ✅", { remove_keyboard: true });
+    if (cleanup.ok && cleanup.messageId) await deleteSiteTelegramMessage(chatId, cleanup.messageId);
+  }
+  const sent = await sendSiteTelegramMessage(
+    chatId,
+    "Готово! Вход подтверждён — вернитесь на сайт <b>ладно.</b>",
+    {
+      inline_keyboard: [[{ text: "Вернуться на сайт", url: SITE_CATALOG_URL }, { text: "Поддержка", url: supportBotUrl() }]],
+    },
+  );
+  if (sent.ok && sent.messageId) {
+    await db.storefrontChallenge.update({
+      where: { id: challengeId },
+      data: { telegramChatId: chatId, telegramMessageId: sent.messageId },
+    });
+  }
+}
+
 
 type TelegramMessage = {
   chat?: { id?: number | string };
@@ -440,6 +534,28 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
         : cb.from?.id != null
           ? String(cb.from.id)
           : "";
+
+    if (cbData.startsWith("confirm_login:") && cbChatId) {
+      const token = cbData.slice("confirm_login:".length).trim();
+      const nowCb = new Date();
+      const link = await db.siteTelegramLink.findUnique({
+        where: { telegramChatId: cbChatId },
+        select: { phone: true },
+      });
+      const ch = token && link?.phone
+        ? await db.storefrontChallenge.findFirst({
+            where: { linkToken: token, channel: "telegram", contact: link.phone, used: false, expiresAt: { gt: nowCb } },
+            select: { id: true },
+          })
+        : null;
+      if (!ch) {
+        if (cb.id) await answerSiteCallbackQuery(cb.id, "Ссылка устарела — запросите вход на сайте заново");
+        return { ok: true };
+      }
+      if (cb.id) await answerSiteCallbackQuery(cb.id, "Вход подтверждён!");
+      await confirmChallengeInTelegram(ch.id, cbChatId, false);
+      return { ok: true };
+    }
 
     if (cbData === "unsub_promo" && cbChatId) {
       await db.siteTelegramLink.updateMany({
@@ -527,8 +643,12 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
           select: { id: true },
         });
         if (tokenCh) {
-          // Active request exists for a different phone: refuse.
-          await sendSiteTelegramMessage(chatId, NO_SITE_REQUEST_TEXT, { remove_keyboard: true });
+          // Active request exists for a different phone: refuse with clear message.
+          await sendSiteTelegramMessage(
+            chatId,
+            "Этот номер не совпадает с номером, который вы указали на сайте <b>ладно.</b> Проверьте номер и запросите вход заново.",
+            { remove_keyboard: true },
+          );
           return { ok: true };
         }
       }
@@ -570,15 +690,16 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
       });
     });
 
-    await issueFreshCodeAndSend(challenge.id, chatId, true);
+    await confirmChallengeInTelegram(challenge.id, chatId, true);
     return { ok: true };
   }
 
-  // 2) Handle /start or /start auth_<linkToken>
+  // 2) Handle /start, /start login_<nonce> or /start auth_<linkToken>
   const text = typeof msg.text === "string" ? msg.text.trim() : "";
   if (text.startsWith("/start")) {
-    const match = text.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+auth_([a-f0-9]{16}))?/i);
-    const linkToken = match?.[1] ?? null;
+    const match = text.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(login|auth)_([a-f0-9]{16}))?/i);
+    const startMode = match?.[1]?.toLowerCase() ?? null;
+    const linkToken = match?.[2] ?? null;
 
     const existing = await db.siteTelegramLink.findUnique({
       where: { telegramChatId: chatId },
@@ -601,7 +722,11 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
           where: { telegramChatId: chatId },
           data: { telegramUsername: username, telegramFirstName: firstName, pendingLinkToken: null },
         });
-        await issueFreshCodeAndSend(ch.id, chatId, true);
+        if (startMode === "login") {
+          await confirmChallengeInTelegram(ch.id, chatId, true);
+        } else {
+          await issueFreshCodeAndSend(ch.id, chatId, true);
+        }
         return { ok: true };
       }
 
@@ -634,7 +759,7 @@ export async function handleSiteTelegramWebhook(rawUpdate: unknown): Promise<{ o
 
       const prompt = await sendSiteTelegramMessage(
         chatId,
-        "Добро пожаловать в пекарню <b>ладно.</b>!\n\nНажмите кнопку ниже, чтобы поделиться номером телефона — мы сразу пришлём 4-значный код для входа на сайт.",
+        "Добро пожаловать в пекарню <b>ладно.</b>!\n\nНажмите кнопку ниже, чтобы поделиться номером телефона — мы сверим его и сразу подтвердим вход на сайт.",
         SHARE_CONTACT_KEYBOARD,
       );
       if (prompt.ok) {

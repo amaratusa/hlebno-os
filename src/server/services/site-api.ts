@@ -197,6 +197,35 @@ async function resolveSiteOutlet() {
 
 // ── 1. Каталог ──
 
+export type SiteProductNutrition = {
+  kcal: number | null;
+  protein: number | null;
+  fat: number | null;
+  carbs: number | null;
+};
+
+export function parseSiteNutrition(raw: string | null | undefined): SiteProductNutrition | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const num = (v: unknown): number | null => {
+      const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN;
+      return Number.isFinite(n) && n >= 0 ? Math.round(n * 10) / 10 : null;
+    };
+    const res: SiteProductNutrition = {
+      kcal: num(obj.kcal ?? obj.calories),
+      protein: num(obj.protein ?? obj.proteins),
+      fat: num(obj.fat ?? obj.fats),
+      carbs: num(obj.carbs ?? obj.carbohydrates),
+    };
+    if (res.kcal == null && res.protein == null && res.fat == null && res.carbs == null) return null;
+    return res;
+  } catch {
+    return null;
+  }
+}
+
 export async function getSiteCatalog() {
   const outlet = await resolveSiteOutlet();
   const products = await db.product.findMany({
@@ -214,6 +243,12 @@ export async function getSiteCatalog() {
       priceKop: true,
       weightGrams: true,
       unit: true,
+      description: true,
+      composition: true,
+      allergens: true,
+      nutrition: true,
+      shelfLifeHours: true,
+      storage: true,
       category: { select: { name: true } },
       stockItem: { select: { id: true } },
     },
@@ -246,6 +281,12 @@ export async function getSiteCatalog() {
         status,
         weightGrams: p.weightGrams,
         unit: p.unit,
+        description: p.description ?? null,
+        composition: p.composition ?? null,
+        allergens: p.allergens ?? null,
+        nutrition: parseSiteNutrition(p.nutrition),
+        shelfLifeHours: p.shelfLifeHours ?? null,
+        storage: p.storage ?? null,
       };
     }),
   };
