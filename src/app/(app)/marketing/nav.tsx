@@ -6,6 +6,8 @@ export function MarketingNav() {
       label="Маркетинг"
       tabs={[
         { href: "/marketing", label: "Кампании", exact: true },
+        { href: "/marketing/stories", label: "Истории и скидка" },
+        { href: "/marketing/subscriptions", label: "Подписки" },
         { href: "/marketing/broadcasts", label: "Рассылки Telegram" },
         { href: "/marketing/promo-codes", label: "Промокоды" },
       ]}

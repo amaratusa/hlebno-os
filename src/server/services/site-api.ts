@@ -16,6 +16,12 @@ import { parseAndValidateSiteOrder } from "@/lib/delivery/site-order-validation"
 import { validateDeliverySlot } from "@/lib/delivery/site-slot-validation";
 import { resolveSiteBonusRedeem } from "@/lib/loyalty/site-bonus-redeem";
 import { siteCardQrPayload, siteCardShortCode } from "@/lib/loyalty/site-card-code";
+import {
+  applyEveningDiscountKop,
+  buildEveningDiscountPayload,
+  getEveningDiscountConfig,
+  resolveEffectiveMskClock,
+} from "./site-p2";
 
 const SITE_SESSION_TTL_SEC = 30 * 86400;
 const WELCOME_BONUS = 200;
@@ -48,8 +54,8 @@ export function resolveSiteOrigin(req: NextRequest): string | null {
 export function corsHeaders(req: NextRequest): Record<string, string> {
   const origin = resolveSiteOrigin(req);
   const h: Record<string, string> = {
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-QA-Time",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
     "Cache-Control": "no-store",
@@ -229,8 +235,13 @@ export function parseSiteNutrition(raw: string | null | undefined): SiteProductN
   }
 }
 
-export async function getSiteCatalog() {
-  const outlet = await resolveSiteOutlet();
+export async function getSiteCatalog(qaTimeRaw?: string | null) {
+  const [outlet, eveningConfig] = await Promise.all([
+    resolveSiteOutlet(),
+    getEveningDiscountConfig(),
+  ]);
+  const mskClock = resolveEffectiveMskClock(qaTimeRaw);
+  const eveningDiscount = buildEveningDiscountPayload(eveningConfig, mskClock);
   const products = await db.product.findMany({
     where: {
       isActive: true,
@@ -265,20 +276,26 @@ export async function getSiteCatalog() {
 
   return {
     outlet: { id: outlet.id, name: outlet.name, address: outlet.address },
+    eveningDiscount,
     products: products.map((p) => {
       const stock = p.stockItem
         ? Math.max(0, Math.floor((balByItem.get(p.stockItem.id) ?? 0) / 1000))
         : 10;
       const inStock = stock > 0;
       const status = stock <= 0 ? "out" : stock <= 3 ? "low" : "in";
+      const catName = p.category?.name ?? "Витрина";
+      const priced = applyEveningDiscountKop(p.priceKop ?? BigInt(0), catName, eveningConfig, mskClock);
       return {
         id: p.id,
         slug: p.siteSlug ?? p.id,
         sku: p.sku,
         name: p.name,
-        category: p.category?.name ?? "Витрина",
-        price: Math.round(Number(p.priceKop ?? 0) / 100),
-        priceKop: Number(p.priceKop ?? 0),
+        category: catName,
+        price: Math.round(Number(priced.unitPriceKop) / 100),
+        originalPrice: Math.round(Number(priced.originalPriceKop) / 100),
+        priceKop: Number(priced.unitPriceKop),
+        eveningDiscountApplied: priced.applied,
+        eveningDiscountPct: priced.discountPct,
         stock,
         inStock,
         status,
@@ -748,9 +765,13 @@ const PAY_LABELS: Record<string, string> = {
   cash: "Оплата наличными при получении",
 };
 
-export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown) {
+export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown, qaTimeRaw?: string | null) {
   const input = parseAndValidateSiteOrder(raw);
-  const outlet = await resolveSiteOutlet();
+  const [outlet, eveningConfig] = await Promise.all([
+    resolveSiteOutlet(),
+    getEveningDiscountConfig(),
+  ]);
+  const mskClock = resolveEffectiveMskClock(qaTimeRaw);
   const phone = normalizePhone(input.phone);
   const isDelivery = input.isDelivery;
 
@@ -777,7 +798,7 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
         ...(ids.length ? [{ id: { in: ids } }] : []),
       ],
     },
-    select: { id: true, siteSlug: true, name: true, priceKop: true },
+    select: { id: true, siteSlug: true, name: true, priceKop: true, category: { select: { name: true } } },
   });
 
   const byKey = new Map<string, (typeof dbProducts)[number]>();
@@ -788,15 +809,18 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
 
   const lines: { productId: string; name: string; priceKop: bigint; qtyMilli: number; amountKop: bigint }[] = [];
   let subtotalKop = BigInt(0);
+  let eveningDiscountAppliedPct = 0;
   for (const [k, reqItem] of merged.entries()) {
     const p = byKey.get(k);
     if (!p || !p.priceKop) throw badRequest(`Товар «${k}» недоступен для заказа`);
-    const amountKop = p.priceKop * BigInt(reqItem.qty);
+    const priced = applyEveningDiscountKop(p.priceKop, p.category?.name, eveningConfig, mskClock);
+    if (priced.applied) eveningDiscountAppliedPct = priced.discountPct;
+    const amountKop = priced.unitPriceKop * BigInt(reqItem.qty);
     subtotalKop += amountKop;
     lines.push({
       productId: p.id,
       name: p.name,
-      priceKop: p.priceKop,
+      priceKop: priced.unitPriceKop,
       qtyMilli: reqItem.qty * 1000,
       amountKop,
     });
@@ -828,7 +852,8 @@ export async function createSiteOrder(buyer: LoadedAccount | null, raw: unknown)
   }
 
   const payNote = PAY_LABELS[input.paymentMethod] ?? PAY_LABELS.card;
-  const fullComment = [payNote, input.comment?.trim()].filter(Boolean).join(" · ");
+  const eveningNote = eveningDiscountAppliedPct > 0 ? `Спасаем выпечку −${eveningDiscountAppliedPct}%` : "";
+  const fullComment = [payNote, eveningNote, input.comment?.trim()].filter(Boolean).join(" · ");
 
   const created = await db.$transaction(async (tx) => {
     let customerId: string;

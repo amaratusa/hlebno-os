@@ -5,7 +5,8 @@ export const OPTIONS = siteOptions;
 
 export async function GET(req: NextRequest) {
   try {
-    return siteJson(req, await getSiteCatalog());
+    const qaTime = req.nextUrl.searchParams.get("qaTime") ?? req.headers.get("x-qa-time");
+    return siteJson(req, await getSiteCatalog(qaTime));
   } catch (err) {
     return siteError(req, err);
   }

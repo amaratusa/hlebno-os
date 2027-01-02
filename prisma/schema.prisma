@@ -1294,6 +1294,7 @@ model Customer {
   orders Order[]
   reviews OrderReview[]
   storefront StorefrontAccount?
+  subscriptions SiteSubscription[]
 
   @@index([phone])
 }
@@ -2841,6 +2842,7 @@ model StorefrontAccount {
   consentVersion String
   createdAt      DateTime @default(now())
   sessions       StorefrontSession[]
+  subscriptions  SiteSubscription[]
 }
 
 model StorefrontSession {
@@ -3187,4 +3189,51 @@ model JobCandidate {
   @@index([status, submittedAt])
   @@index([vacancy])
   @@index([source])
+}
+
+// ───────────────────────── Витрина сайта: истории и подписки ─────────────────────────
+
+model SiteStory {
+  id         String    @id @default(cuid())
+  title      String
+  badge      String?
+  coverImage String
+  slides     Json
+  sortOrder  Int       @default(0)
+  isActive   Boolean   @default(true)
+  isDemo     Boolean   @default(false)
+  startsAt   DateTime?
+  endsAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+model SiteSubscription {
+  id                  String            @id @default(cuid())
+  number              Int               @unique @default(autoincrement())
+  accountId           String
+  account             StorefrontAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  customerId          String
+  customer            Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  status              String            @default("ACTIVE")
+  items               Json
+  weekdays            Int[]
+  slotStartHour       Int
+  slotEndHour         Int
+  address             String
+  comment             String?
+  pricePerDeliveryKop BigInt
+  deliveryFeeKop      BigInt            @default(0)
+  monthlyEstimateKop  BigInt
+  paymentMode         String            @default("MOCK_SBERBANK")
+  nextDeliveryDate    DateTime?
+  pausedAt            DateTime?
+  cancelledAt         DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([accountId, status])
+  @@index([status, nextDeliveryDate])
 }

@@ -27,7 +27,8 @@ export async function POST(req: NextRequest) {
     await enforceSiteLimit(req, "orders", 30, 900_000);
     const acc = await getSiteSessionAccount(req);
     const body = await req.json().catch(() => ({}));
-    return siteJson(req, await createSiteOrder(acc, body), 201);
+    const qaTime = req.headers.get("x-qa-time");
+    return siteJson(req, await createSiteOrder(acc, body, qaTime), 201);
   } catch (err) {
     return siteError(req, err);
   }
